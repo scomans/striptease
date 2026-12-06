@@ -1,0 +1,6 @@
+dist/
+native/
+node_modules/
+.angular/
+pnpm-lock.yaml
+src/shared/native.d.ts

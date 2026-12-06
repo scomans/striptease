@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "experimentalDecorators": false,
+    "useDefineForClassFields": true,
+    "noPropertyAccessFromIndexSignature": false
+  },
+  "angularCompilerOptions": {
+    "strictTemplates": true,
+    "strictInjectionParameters": true,
+    "strictInputAccessModifiers": true,
+    "typeCheckHostBindings": true
+  },
+  "files": ["main.ts"],
+  "include": ["**/*.ts", "../shared/**/*.ts"]
+}

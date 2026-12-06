@@ -1,4 +1,11 @@
-// Main process: windows, tRPC (Electron features) and wiring of the backend port.
+// Main process: window, protocols, tRPC (Electron features) and wiring of the backend port.
+//
+// Flags:
+//   --selftest   open $STRIPTEASE_INSTANCE, measure, check MCP, print a JSON report, quit
+//   --bench      run the VirtualList benchmark, print a JSON report, quit
+// STRIPTEASE_SCREENSHOT=<file.png> saves a screenshot when the report arrives; in normal
+// mode, STRIPTEASE_SCREENSHOT_AFTER_MS=<ms> takes it after that delay and quits (UI checks).
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -6,11 +13,18 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { BrowserWindow, MessageChannelMain, app, utilityProcess } from 'electron';
 import { createIPCHandler } from 'electron-trpc/main';
 
+import type { StartMode } from '../shared/app-api';
 import type { McpInfo } from '../shared/backend-api';
+import { APP_SCHEME, Themes, handleProtocols, registerSchemes } from './protocols';
 import { createRouter } from './router';
+import { InstanceStore, SettingsStore, configDir } from './store';
 
-const selftest = process.argv.includes('--selftest');
-const defaultInstance = process.env.STRIPTEASE_INSTANCE ?? '';
+const mode: StartMode = process.argv.includes('--selftest') ? 'selftest' : process.argv.includes('--bench') ? 'bench' : 'normal';
+const headless = mode !== 'normal';
+
+// Keep Chromium's profile next to our own config (also isolates tests).
+app.setPath('userData', configDir());
+registerSchemes();
 
 async function checkMcp(info: McpInfo, instanceDir: string) {
   const client = new Client({ name: 'striptease-selftest', version: '0.0.1' });
@@ -20,47 +34,87 @@ async function checkMcp(info: McpInfo, instanceDir: string) {
   const t0 = performance.now();
   await client.connect(transport);
   const tools = await client.listTools();
-  const result = await client.callTool({ name: 'skse_report', arguments: { instanceDir } });
+  const result = await client.callTool({ name: 'tree_stats', arguments: { instanceDir } });
   const ms = performance.now() - t0;
   await client.close();
   const content = result.content as { type: string; text: string }[];
-  return { tools: tools.tools.map((t) => t.name), ms, skseReport: JSON.parse(content[0]?.text ?? 'null') };
+  return { tools: tools.tools.map((t) => t.name), ms, treeStats: JSON.parse(content[0]?.text ?? 'null') as unknown };
 }
 
 async function createWindow() {
+  const themes = new Themes([join(configDir(), 'themes'), join(__dirname, 'themes')]);
+  handleProtocols(join(__dirname, 'renderer'), themes);
+  const settings = new SettingsStore();
+
   const win = new BrowserWindow({
-    width: 1100,
-    height: 760,
-    show: !selftest,
+    width: 1280,
+    height: 820,
+    show: false,
+    backgroundColor: '#15161a',
+    title: 'S.T.R.I.P.T.E.A.S.E.',
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // Measurements in the hidden window must not be throttled.
+      backgroundThrottling: !headless,
     },
+  });
+  // Measurements need a visible window: hidden ones get almost no animation frames.
+  win.once('ready-to-show', () => (headless ? win.showInactive() : win.show()));
+
+  // Backend: utility process with a direct MessagePort to the renderer.
+  const backend = utilityProcess.fork(join(__dirname, 'utility.js'), [], { serviceName: 'striptease-backend' });
+  let mcpInfo: McpInfo | undefined;
+  backend.on('message', (m: { mcp?: McpInfo }) => {
+    if (m.mcp) mcpInfo = m.mcp;
   });
 
   createIPCHandler({
     router: createRouter({
-      selftest,
-      defaultInstance,
-      onSelftestReport: async (report) => {
-        const r = report as { mcpInfo?: McpInfo; instance?: string };
-        const mcp = r.mcpInfo && r.instance ? await checkMcp(r.mcpInfo, r.instance).catch((e) => ({ error: String(e) })) : null;
-        console.log(JSON.stringify({ ...r, mcpInfo: r.mcpInfo ? { url: r.mcpInfo.url } : undefined, mcp }, null, 2));
-        if (selftest) setTimeout(() => app.quit(), 100);
+      mode,
+      defaultInstance: process.env.STRIPTEASE_INSTANCE ?? '',
+      instances: new InstanceStore(),
+      settings,
+      themes,
+      onReport: async (kind, report) => {
+        const r = report as { instance?: string };
+        const mcp =
+          kind === 'selftest' && mcpInfo && r.instance
+            ? await checkMcp(mcpInfo, r.instance).catch((e: unknown) => ({ error: String(e) }))
+            : undefined;
+        console.log(JSON.stringify({ kind, ...r, mcp }, null, 2));
+        const shot = process.env.STRIPTEASE_SCREENSHOT;
+        if (shot) writeFileSync(shot, (await win.webContents.capturePage()).toPNG());
+        if (headless) setTimeout(() => app.quit(), 100);
       },
     }),
+    // We expose electron-trpc from our own preload; only our bundle may call it.
     preload: false,
+    allow: (event) => event.senderFrame?.url.startsWith(`${APP_SCHEME}://`) ?? false,
   });
 
-  // Backend: utility process with a direct MessagePort to the renderer.
-  const backend = utilityProcess.fork(join(__dirname, 'utility.js'), [], { serviceName: 'striptease-backend' });
-  const { port1, port2 } = new MessageChannelMain();
-  backend.postMessage(null, [port2]);
-  win.webContents.once('did-finish-load', () => win.webContents.postMessage('backend-port', null, [port1]));
+  // A fresh channel per page load, so reloading the window reconnects to the backend.
+  win.webContents.on('did-finish-load', () => {
+    const { port1, port2 } = new MessageChannelMain();
+    backend.postMessage(null, [port2]);
+    win.webContents.postMessage('backend-port', null, [port1]);
+  });
 
-  await win.loadFile(join(__dirname, 'index.html'));
+  const shotAfter = Number(process.env.STRIPTEASE_SCREENSHOT_AFTER_MS ?? 0);
+  if (mode === 'normal' && shotAfter > 0 && process.env.STRIPTEASE_SCREENSHOT) {
+    const file = process.env.STRIPTEASE_SCREENSHOT;
+    win.webContents.once('did-finish-load', () =>
+      setTimeout(async () => {
+        writeFileSync(file, (await win.webContents.capturePage()).toPNG());
+        app.quit();
+      }, shotAfter),
+    );
+  }
+
+  const hash = mode === 'normal' ? '' : `#${mode}`;
+  await win.loadURL(`${APP_SCHEME}://bundle/index.html${hash}`);
 }
 
 app.whenReady().then(createWindow);

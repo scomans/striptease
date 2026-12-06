@@ -10,7 +10,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 
-import type { McpInfo } from '../shared/backend-api';
+import type { McpInfo, SkseReport } from '../shared/backend-api';
 import { native } from './native';
 
 function buildServer(): McpServer {
@@ -26,7 +26,7 @@ function buildServer(): McpServer {
       inputSchema: { instanceDir, profile },
     },
     async ({ instanceDir, profile }) => ({
-      content: [{ type: 'text', text: JSON.stringify(native.treeStats(instanceDir, profile ?? null)) }],
+      content: [{ type: 'text', text: JSON.stringify(await native.treeStats(instanceDir, profile)) }],
     }),
   );
 
@@ -40,7 +40,7 @@ function buildServer(): McpServer {
       inputSchema: { instanceDir, profile },
     },
     async ({ instanceDir, profile }) => {
-      const r = native.skseReport(instanceDir, profile ?? null);
+      const r = (await native.skseReport(instanceDir, profile)) as SkseReport;
       const condensed = {
         gameRuntime: r.gameRuntime,
         skseRuntimes: r.skseRuntimes,

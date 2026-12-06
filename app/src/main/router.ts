@@ -1,14 +1,22 @@
-// tRPC router for Electron-specific, low-traffic calls (renderer ↔ main).
+// tRPC router for Electron-specific, low-traffic calls (renderer ↔ main): dialogs,
+// app settings, instance list and themes. Backend work goes through the MessagePort RPC.
 import { initTRPC } from '@trpc/server';
-import { app, dialog } from 'electron';
+import { BrowserWindow, type OpenDialogOptions, app, dialog } from 'electron';
 import { z } from 'zod';
+
+import type { StartMode } from '../shared/app-api';
+import type { Themes } from './protocols';
+import type { InstanceStore, SettingsStore } from './store';
 
 const t = initTRPC.create({ isServer: true });
 
 export interface RouterDeps {
-  selftest: boolean;
+  mode: StartMode;
   defaultInstance: string;
-  onSelftestReport(report: unknown): Promise<void>;
+  instances: InstanceStore;
+  settings: SettingsStore;
+  themes: Themes;
+  onReport(kind: 'selftest' | 'bench', report: unknown): Promise<void>;
 }
 
 export function createRouter(deps: RouterDeps) {
@@ -18,14 +26,38 @@ export function createRouter(deps: RouterDeps) {
       version: app.getVersion(),
       electron: process.versions.electron,
       platform: process.platform,
-      selftest: deps.selftest,
+      mode: deps.mode,
       defaultInstance: deps.defaultInstance,
     })),
-    pickFolder: t.procedure.mutation(async () => {
-      const r = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+    pickFolder: t.procedure.input(z.object({ title: z.string().optional() }).optional()).mutation(async ({ input }) => {
+      const win = BrowserWindow.getFocusedWindow();
+      const opts: OpenDialogOptions = { title: input?.title, properties: ['openDirectory', 'createDirectory'] };
+      const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
       return r.canceled ? null : (r.filePaths[0] ?? null);
     }),
-    selftestReport: t.procedure.input(z.unknown()).mutation(({ input }) => deps.onSelftestReport(input)),
+
+    instances: t.router({
+      list: t.procedure.query(() => deps.instances.list()),
+      add: t.procedure.input(z.string()).mutation(({ input }) => deps.instances.add(input)),
+      remove: t.procedure.input(z.string()).mutation(({ input }) => deps.instances.remove(input)),
+      opened: t.procedure.input(z.string()).mutation(({ input }) => {
+        deps.instances.touch(input);
+        deps.settings.update({ lastInstance: input });
+      }),
+    }),
+
+    settings: t.router({
+      get: t.procedure.query(() => deps.settings.get()),
+      setTheme: t.procedure.input(z.string()).mutation(({ input }) => deps.settings.update({ theme: input })),
+    }),
+
+    themes: t.router({
+      list: t.procedure.query(() => deps.themes.list()),
+    }),
+
+    report: t.procedure
+      .input(z.object({ kind: z.enum(['selftest', 'bench']), data: z.unknown() }))
+      .mutation(({ input }) => deps.onReport(input.kind, input.data)),
   });
 }
 

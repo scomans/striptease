@@ -1,0 +1,24 @@
+:root {
+  color-scheme: dark;
+  --st-color-bg: #000000;
+  --st-color-surface: #000000;
+  --st-color-surface-2: #101010;
+  --st-color-border: #ffffff;
+  --st-color-fg: #ffffff;
+  --st-color-fg-muted: #e0e0e0;
+  --st-color-fg-disabled: #9a9a9a;
+  --st-color-accent: #ffd400;
+  --st-color-accent-hover: #ffe34d;
+  --st-color-accent-fg: #000000;
+  --st-color-focus: #00e5ff;
+  --st-color-row-alt: transparent;
+  --st-color-row-hover: #1f1f1f;
+  --st-color-selection: #00466e;
+  --st-color-separator-bg: #262626;
+  --st-color-separator-fg: #ffd400;
+  --st-color-conflict-win: #00ff66;
+  --st-color-conflict-lose: #ff4d4d;
+  --st-color-conflict-both: #ffd400;
+  --st-color-update: #00e5ff;
+  --st-row-height: 26px;
+}

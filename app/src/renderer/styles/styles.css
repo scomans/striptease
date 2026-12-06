@@ -1,0 +1,183 @@
+/* Global styles: tokens, base elements and the small set of shared components. */
+@import './tokens.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--st-color-bg) var(--st-image-background) center / cover no-repeat fixed;
+  color: var(--st-color-fg);
+  font: var(--st-font-size) / 1.4 var(--st-font-family);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--st-color-focus);
+  outline-offset: 1px;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 600;
+}
+
+h1 {
+  font-size: var(--st-font-size-large);
+}
+
+h2 {
+  font-size: 14px;
+}
+
+.muted {
+  color: var(--st-color-fg-muted);
+}
+
+.mono {
+  font-family: var(--st-font-mono);
+}
+
+/* ----- icon --------------------------------------------------------------------- */
+.st-icon {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+/* ----- button ------------------------------------------------------------------- */
+.st-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--st-space-1);
+  height: 28px;
+  padding: 0 var(--st-space-3);
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+  background: var(--st-color-surface-2);
+  color: var(--st-color-fg);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.st-button:hover:not(:disabled) {
+  border-color: var(--st-color-fg-muted);
+}
+
+.st-button:disabled {
+  color: var(--st-color-fg-disabled);
+  cursor: default;
+}
+
+.st-button.primary {
+  border-color: transparent;
+  background: var(--st-color-accent);
+  color: var(--st-color-accent-fg);
+}
+
+.st-button.primary:hover:not(:disabled) {
+  background: var(--st-color-accent-hover);
+}
+
+.st-button.ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.st-button.danger:hover:not(:disabled) {
+  border-color: var(--st-color-danger);
+  color: var(--st-color-danger);
+}
+
+/* ----- inputs ------------------------------------------------------------------- */
+.st-input,
+.st-select {
+  height: 28px;
+  padding: 0 var(--st-space-2);
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+  background: var(--st-color-surface);
+  color: var(--st-color-fg);
+  font: inherit;
+}
+
+.st-input:focus,
+.st-select:focus {
+  border-color: var(--st-color-focus);
+  outline: none;
+}
+
+/* ----- card, toolbar, badge, banner ----------------------------------------------- */
+.st-card {
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius-large);
+  background: var(--st-color-surface);
+}
+
+.st-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  padding: var(--st-space-2) var(--st-space-3);
+  border-bottom: 1px solid var(--st-color-border);
+  background: var(--st-color-surface);
+}
+
+.st-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--st-color-surface-2);
+  color: var(--st-color-fg-muted);
+  font-size: var(--st-font-size-small);
+}
+
+.st-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  padding: var(--st-space-2) var(--st-space-3);
+  border-radius: var(--st-radius);
+  background: color-mix(in srgb, var(--st-color-danger) 18%, transparent);
+  color: var(--st-color-fg);
+}
+
+.st-spacer {
+  flex: 1;
+}
+
+/* ----- dialog (CDK overlay; base styles from @angular/cdk/overlay-prebuilt.css) ----- */
+.st-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-3);
+  width: min(640px, 90vw);
+  max-height: 85vh;
+  padding: var(--st-space-4);
+  overflow: auto;
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius-large);
+  background: var(--st-color-surface);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+}
+
+.cdk-overlay-dark-backdrop {
+  background: rgb(0 0 0 / 0.55);
+}

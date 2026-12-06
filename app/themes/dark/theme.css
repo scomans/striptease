@@ -1,0 +1,4 @@
+/* Dark (default): the built-in token values; nothing to override. */
+:root {
+  color-scheme: dark;
+}
