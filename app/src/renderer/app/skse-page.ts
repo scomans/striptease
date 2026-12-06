@@ -72,28 +72,26 @@ const STATE_ORDER: SkseState[] = [
             </section>
           }
           <section class="summary">
-            <div class="st-card box">
-              <h3>Installed: {{ r.gameRuntime ?? 'unknown' }}</h3>
-              <p [class.bad]="!r.skseMatchesGame">
-                SKSE {{ r.skseRuntimes.join(', ') || 'missing' }}{{ r.skseMatchesGame ? '' : ' — does not match' }}
-              </p>
-              <p [class.bad]="!r.addressLibraryPresent">Address Library {{ r.addressLibraryPresent ? 'present' : 'missing' }}</p>
-              <ul class="counts">
-                @for (s of states(r.counts); track s.state) {
-                  <li [class]="tone(s.state)">{{ s.count }} {{ label(s.state) }}</li>
-                }
-              </ul>
+            <div class="st-card line">
+              <strong>Installed {{ r.gameRuntime ?? 'unknown' }}</strong>
+              <span [class.bad]="!r.skseMatchesGame"
+                >SKSE {{ r.skseRuntimes.join(', ') || 'missing' }}{{ r.skseMatchesGame ? '' : ' (does not match)' }}</span
+              >
+              <span [class.bad]="!r.addressLibraryPresent">Address Library {{ r.addressLibraryPresent ? 'present' : 'missing' }}</span>
+              @for (s of states(r.counts); track s.state) {
+                <span [class]="tone(s.state)">{{ s.count }} {{ label(s.state) }}</span>
+              }
             </div>
             @if (r.target; as t) {
-              <div class="st-card box">
-                <h3>{{ t.unknownFuture ? 'Next update (hypothetical)' : 'Target ' + t.runtime }}</h3>
-                <p [class.bad]="!t.skseInstalled">SKSE for it {{ t.skseInstalled ? 'installed' : 'not installed' }}</p>
-                <p [class.bad]="!t.addressLibraryPresent">Address Library {{ t.addressLibraryPresent ? 'present' : 'not installed' }}</p>
-                <ul class="counts">
-                  @for (s of states(r.targetCounts); track s.state) {
-                    <li [class]="tone(s.state)">{{ s.count }} {{ label(s.state) }}</li>
-                  }
-                </ul>
+              <div class="st-card line">
+                <strong>{{ t.unknownFuture ? 'Next update (hypothetical)' : 'Target ' + t.runtime }}</strong>
+                <span [class.bad]="!t.skseInstalled">SKSE {{ t.skseInstalled ? 'installed' : 'not installed' }}</span>
+                <span [class.bad]="!t.addressLibraryPresent"
+                  >Address Library {{ t.addressLibraryPresent ? 'present' : 'not installed' }}</span
+                >
+                @for (s of states(r.targetCounts); track s.state) {
+                  <span [class]="tone(s.state)">{{ s.count }} {{ label(s.state) }}</span>
+                }
               </div>
             }
           </section>
@@ -231,17 +229,23 @@ const STATE_ORDER: SkseState[] = [
       margin: var(--st-space-2) 0 0;
     }
     .summary {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-      gap: var(--st-space-3);
+      display: flex;
+      flex-direction: column;
+      gap: var(--st-space-1);
     }
-    .box {
-      padding: var(--st-space-3);
+    .line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      column-gap: var(--st-space-2);
+      row-gap: 2px;
+      padding: var(--st-space-1) var(--st-space-3);
     }
-    p {
-      margin: 2px 0;
+    .line > * + *::before {
+      content: '·';
+      color: var(--st-color-fg-muted);
+      margin-right: var(--st-space-2);
     }
-    .counts,
     .mods {
       list-style: none;
       margin: var(--st-space-1) 0 0;
