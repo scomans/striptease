@@ -69,6 +69,67 @@ export class PromptDialog {
   }
 }
 
+/** Glob patterns whose conflicts do not count (PLAN 4.10). Closes with the new list. */
+@Component({
+  selector: 'st-ignored-conflicts-dialog',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <form class="st-dialog small" role="dialog" aria-label="Ignored conflicts" (submit)="$event.preventDefault(); ok()">
+      <h1>Ignored conflicts</h1>
+      <p class="muted">
+        Files matching one of these patterns still come from the winning mod, but they do not count as a conflict (markers, counts, conflict
+        lists). One pattern per line: <code>*.txt</code> and <code>readme*</code> match file names, <code>fomod/*</code> or
+        <code>textures/**/*.png</code> match paths inside Data. Files hidden with <code>.mohidden</code> never count.
+      </p>
+      <textarea #field class="st-input area" rows="8" [value]="text()" (input)="text.set($any($event.target).value)"></textarea>
+      <div class="buttons">
+        <button type="button" class="st-button ghost" (click)="ref.close()">Cancel</button>
+        <button type="submit" class="st-button primary">Save</button>
+      </div>
+    </form>
+  `,
+  styles: `
+    .small {
+      width: min(520px, 90vw);
+    }
+    h1 {
+      margin: 0;
+      font-size: var(--st-font-size-large);
+    }
+    .area {
+      width: 100%;
+      height: auto;
+      padding: var(--st-space-1) var(--st-space-2);
+      font-family: var(--st-font-mono, monospace);
+      resize: vertical;
+    }
+    .buttons {
+      display: flex;
+      justify-content: flex-end;
+      gap: var(--st-space-2);
+    }
+  `,
+})
+export class IgnoredConflictsDialog {
+  readonly ref = inject<DialogRef<string[]>>(DialogRef);
+  readonly data = inject<{ patterns: string[] }>(DIALOG_DATA);
+  readonly text = signal(this.data.patterns.join('\n'));
+  private readonly field = viewChild.required<ElementRef<HTMLTextAreaElement>>('field');
+
+  constructor() {
+    afterNextRender(() => this.field().nativeElement.focus());
+  }
+
+  ok() {
+    this.ref.close(
+      this.text()
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean),
+    );
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class Dialogs {
   private readonly dialog = inject(Dialog);

@@ -23,6 +23,18 @@ pub struct OverlaySpec {
     /// in the prefix. The game writes straight into the profile; outside the namespace
     /// nothing changes. Missing targets are created empty first.
     pub binds: Vec<(PathBuf, PathBuf)>,
+    /// Root Builder: an overlay on the game folder itself, mounted before the `Data`
+    /// overlay, with the mods' `Root/` files staged in `root.lower[0]`.
+    pub root: Option<Layer>,
+}
+
+/// One extra overlay mount (lower layers highest priority first).
+#[derive(Debug, Clone)]
+pub struct Layer {
+    pub lower: Vec<PathBuf>,
+    pub upper: PathBuf,
+    pub work: PathBuf,
+    pub target: PathBuf,
 }
 
 fn cstr(p: &Path) -> io::Result<CString> {
@@ -73,31 +85,10 @@ pub fn enter_namespace_and_mount(spec: &OverlaySpec) -> io::Result<()> {
             "make / private",
         )?;
 
-        fs::create_dir_all(&spec.upper)?;
-        fs::create_dir_all(&spec.work)?;
-        let lower = spec
-            .lower
-            .iter()
-            .map(|p| escape_opt(p))
-            .collect::<Vec<_>>()
-            .join(":");
-        let opts = format!(
-            "lowerdir={lower},upperdir={},workdir={},userxattr",
-            escape_opt(&spec.upper),
-            escape_opt(&spec.work)
-        );
-        let opts = CString::new(opts).unwrap();
-        let fstype = CString::new("overlay").unwrap();
-        check(
-            libc::mount(
-                fstype.as_ptr(),
-                cstr(&spec.target)?.as_ptr(),
-                fstype.as_ptr(),
-                0,
-                opts.as_ptr().cast(),
-            ),
-            "mount overlay",
-        )?;
+        if let Some(root) = &spec.root {
+            mount_overlay(&root.lower, &root.upper, &root.work, &root.target)?;
+        }
+        mount_overlay(&spec.lower, &spec.upper, &spec.work, &spec.target)?;
         for (src, dst) in &spec.binds {
             if !dst.exists() {
                 if let Some(parent) = dst.parent() {
@@ -122,4 +113,35 @@ pub fn enter_namespace_and_mount(spec: &OverlaySpec) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Mounts one overlay (inside the namespace).
+fn mount_overlay(lower: &[PathBuf], upper: &Path, work: &Path, target: &Path) -> io::Result<()> {
+    fs::create_dir_all(upper)?;
+    fs::create_dir_all(work)?;
+    let lower = lower
+        .iter()
+        .map(|p| escape_opt(p))
+        .collect::<Vec<_>>()
+        .join(":");
+    let opts = format!(
+        "lowerdir={lower},upperdir={},workdir={},userxattr",
+        escape_opt(upper),
+        escape_opt(work)
+    );
+    let opts = CString::new(opts).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let fstype = CString::new("overlay").unwrap();
+    // SAFETY: valid C strings; called inside the private mount namespace.
+    check(
+        unsafe {
+            libc::mount(
+                fstype.as_ptr(),
+                cstr(target)?.as_ptr(),
+                fstype.as_ptr(),
+                0,
+                opts.as_ptr().cast(),
+            )
+        },
+        &format!("mount overlay on {}", target.display()),
+    )
 }

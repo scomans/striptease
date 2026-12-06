@@ -11,6 +11,7 @@ anyhow.workspace = true
 striptease-core.workspace = true
 striptease-index.workspace = true
 striptease-game.workspace = true
+striptease-tree.workspace = true
 serde_json.workspace = true
 striptease-deploy = { path = "../../crates/striptease-deploy" }
 

@@ -32,7 +32,7 @@ import {
   flagCount,
 } from '../../shared/backend-api';
 import type { Client } from '../../shared/rpc';
-import { Dialogs, validateModName } from './dialogs';
+import { Dialogs, IgnoredConflictsDialog, validateModName } from './dialogs';
 import { ModDetailsPanel } from './mod-details';
 import { JumpDialog, LayoutImportDialog, ModHoverCard, MoveDialog, type MoveTarget, separatorTitle } from './mod-overlays';
 import { Backend, Themes } from './services';
@@ -128,6 +128,14 @@ interface MenuState {
       <button class="st-button ghost" title="Expand all separators" (click)="collapseAll(false)">Expand all</button>
       <button class="st-button ghost" title="Jump to mod (Ctrl+G)" (click)="openJump()">Jump…</button>
     </div>
+    @if (pinOffer().length) {
+      <div class="st-banner offer">
+        MO2 Improved has {{ pinOffer().length }} pinned mod(s) for this profile. Pin them here too?
+        <span class="st-spacer"></span>
+        <button class="st-button primary" (click)="answerPinOffer(true)">Take over</button>
+        <button class="st-button ghost" (click)="answerPinOffer(false)">No</button>
+      </div>
+    }
     @if (pins().length) {
       <div class="pins" role="toolbar" aria-label="Pinned mods">
         <span class="muted small">Pinned</span>
@@ -390,6 +398,7 @@ interface MenuState {
             Order from profile ▸
           </button>
           <button role="menuitem" [disabled]="readOnly()" (click)="act(importLayout())">Import separator layout…</button>
+          <button role="menuitem" (click)="act(editIgnoredConflicts())">Ignored conflicts…</button>
           <button role="menuitem" (click)="act(reloadFromDisk())">Reload from disk</button>
         }
       </div>
@@ -759,6 +768,8 @@ export class ModListPage implements AfterViewInit {
   readonly selection = signal<ReadonlySet<number>>(new Set());
   private anchor = 0;
   readonly pins = signal<ModRow[]>([]);
+  /** MO2 Improved's pins for this profile, offered once. */
+  readonly pinOffer = signal<string[]>([]);
   readonly focusCount = signal(0);
   readonly drag = signal<DragState | null>(null);
   readonly menu = signal<MenuState | null>(null);
@@ -937,7 +948,22 @@ export class ModListPage implements AfterViewInit {
   }
 
   private async loadPins() {
-    this.pins.set(await (await this.api()).pinnedRows(this.session().handle));
+    const api = await this.api();
+    const handle = this.session().handle;
+    this.pins.set(await api.pinnedRows(handle));
+    this.pinOffer.set(await api.mo2ImprovedPins(handle));
+  }
+
+  async answerPinOffer(accept: boolean) {
+    this.pinOffer.set([]);
+    this.pins.set(await (await this.api()).importMo2ImprovedPins(this.session().handle, accept));
+  }
+
+  async editIgnoredConflicts() {
+    const api = await this.api();
+    const patterns = await api.ignoredConflicts(this.session().handle);
+    const next = await this.dialogs.open<string[]>(IgnoredConflictsDialog, { patterns });
+    if (next) await this.edited((c, h) => c.setIgnoredConflicts(h, next), false);
   }
 
   conflictTitle(row: ModRow): string {

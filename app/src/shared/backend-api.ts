@@ -308,6 +308,8 @@ export interface Executable {
   toolbar: boolean;
   /** Mod that receives the program's new files instead of overwrite (per profile). */
   outputMod: string | null;
+  /** CPUs the program runs on (`taskset -c` format, e.g. `0-3,6`; empty = all). */
+  cpuAffinity: string;
   /** Read-only, from the backend. */
   exists?: boolean;
   outputModPath?: string | null;
@@ -444,6 +446,12 @@ export type BackendApi = {
   setAllCollapsed(handle: number, collapsed: boolean): number;
   setPinned(handle: number, indices: number[], pinned: boolean): N.ModRow[];
   pinnedRows(handle: number): N.ModRow[];
+  /** Pins MO2 Improved stored for this profile, offered once (empty afterwards). */
+  mo2ImprovedPins(handle: number): string[];
+  importMo2ImprovedPins(handle: number, accept: boolean): N.ModRow[];
+  /** Glob patterns of files whose conflicts do not count (per instance). */
+  ignoredConflicts(handle: number): string[];
+  setIgnoredConflicts(handle: number, patterns: string[]): Promise<N.EditResult>;
   setFocus(handle: number, indices: number[]): number;
   jumpCandidates(handle: number, query: string, limit: number): N.ModRow[];
   revealMod(handle: number, index: number): number | null;

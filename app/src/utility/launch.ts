@@ -70,6 +70,7 @@ export function launch(dir: string, profile: string, title: string): LaunchInfo 
   const upper = process.env.STRIPTEASE_UPPER ?? exe.outputModPath ?? undefined;
   if (upper) args.push('--upper', upper);
   if (exe.workingDirectory) args.push('--cwd', exe.workingDirectory);
+  if (exe.cpuAffinity?.trim()) args.push('--affinity', exe.cpuAffinity.trim());
   const appId = Number(exe.steamAppId);
   if (exe.steamAppId && Number.isInteger(appId) && appId > 0) args.push('--steam-app-id', String(appId));
   args.push('--', exe.binary, ...splitArgs(exe.arguments));

@@ -22,7 +22,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 use striptease_core::{Category, EntryState, Instance, InstanceError, ModEntry, ModMeta};
 use striptease_tree::{
-    FileTree, OriginFiles, OriginId, OriginSummary, ScanResult, dir_mtime, scan_dir,
+    FileTree, IgnorePatterns, OriginFiles, OriginId, OriginSummary, ScanResult, dir_mtime, scan_dir,
 };
 
 pub use cache::IndexCache;
@@ -67,6 +67,8 @@ pub struct OpenStats {
     pub files: u32,
     pub conflicted_files: u32,
     pub cache_used: bool,
+    /// Conflicted files left out by the ignore patterns.
+    pub ignored_conflicts: u32,
 }
 
 pub struct LoadedProfile {
@@ -262,6 +264,40 @@ pub fn open_profile(
     ))
 }
 
+/// Instance settings of S.T.R.I.P.T.E.A.S.E. (`.striptease/settings.json`).
+fn settings_path(instance: &Instance) -> PathBuf {
+    instance.data_dir().join("settings.json")
+}
+
+/// Glob patterns of files whose conflicts do not count (see [`IgnorePatterns`]).
+pub fn ignored_conflicts(instance: &Instance) -> Vec<String> {
+    std::fs::read(settings_path(instance))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| {
+            v.get("ignoredConflicts")?.as_array().map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// Stores the ignore patterns (other settings in the file stay).
+pub fn set_ignored_conflicts(instance: &Instance, patterns: &[String]) -> std::io::Result<()> {
+    let path = settings_path(instance);
+    let mut v: serde_json::Value = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({ "version": 1 }));
+    v["ignoredConflicts"] = serde_json::json!(patterns);
+    std::fs::create_dir_all(instance.data_dir())?;
+    let text = serde_json::to_vec_pretty(&v).map_err(std::io::Error::other)?;
+    striptease_core::fsutil::write_atomic(&path, &text)
+}
+
 /// Builds the conflict tree and the rows from parsed parts. `scans` holds the active
 /// mods in priority order plus the overwrite folder last.
 #[allow(clippy::too_many_arguments)]
@@ -291,7 +327,9 @@ fn assemble(
             files: &s.files,
         })
         .collect();
-    let tree = FileTree::from_files(&files);
+    let mut tree = FileTree::from_files(&files);
+    let patterns = ignored_conflicts(&instance);
+    stats.ignored_conflicts = tree.ignore_conflicts(&IgnorePatterns::new(&patterns)) as u32;
     let fingerprints: Vec<u64> = scans.iter().map(|s| s.fingerprint()).collect();
     let summary = tree.conflict_summary();
     stats.tree_ms = ms(t3.elapsed());

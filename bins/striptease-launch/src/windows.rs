@@ -56,6 +56,7 @@ fn run() -> Result<ExitCode> {
     let mut profile = None;
     let mut upper = None;
     let mut cwd = None;
+    let mut affinity: Option<String> = None;
     let mut program: Vec<String> = Vec::new();
     let mut it = rest.iter();
     while let Some(a) = it.next() {
@@ -63,6 +64,7 @@ fn run() -> Result<ExitCode> {
             "--profile" => profile = it.next().cloned(),
             "--upper" => upper = it.next().map(PathBuf::from),
             "--cwd" => cwd = it.next().map(PathBuf::from),
+            "--affinity" => affinity = it.next().cloned(),
             "--steam-app-id" => {
                 if let Some(id) = it.next() {
                     // SAFETY: single-threaded at this point.
@@ -90,6 +92,16 @@ fn run() -> Result<ExitCode> {
             continue;
         }
         vfs.link_directory(&p.origin_dir(o), &data, flags::RECURSIVE)?;
+    }
+    // Root Builder: each mod's `Root/` folder also goes onto the game folder.
+    for o in 0..p.tree.origins.len() as u32 {
+        if o == p.overwrite_origin {
+            continue;
+        }
+        let root = striptease_core::fsutil::join_case_insensitive(&p.origin_dir(o), "Root");
+        if root.is_dir() {
+            vfs.link_directory(&root, &p.instance.game_path, flags::RECURSIVE)?;
+        }
     }
     let upper = upper.unwrap_or_else(|| p.instance.overwrite_dir.clone());
     std::fs::create_dir_all(&upper)?;
@@ -127,12 +139,24 @@ fn run() -> Result<ExitCode> {
         line.push(' ');
         line.push_str(&quote(a));
     }
+    let mask = match &affinity {
+        Some(list) => {
+            let cpus = striptease_core::cpu::parse_cpu_list(list).map_err(anyhow::Error::msg)?;
+            Some(striptease_core::cpu::cpu_mask(&cpus)).filter(|&m| m != 0)
+        }
+        None => None,
+    };
     let pi = vfs.spawn_hooked(&exe, &line, &cwd)?;
     // The VFS lives as long as this process; wait for the program to end.
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, INFINITE, WaitForSingleObject,
+        GetExitCodeProcess, INFINITE, SetProcessAffinityMask, WaitForSingleObject,
     };
+    if let Some(mask) = mask {
+        // SAFETY: valid process handle from CreateProcess. Children started later by the
+        // program inherit the mask.
+        unsafe { SetProcessAffinityMask(pi.process, mask as usize) };
+    }
     let mut code = 0u32;
     // SAFETY: handles from CreateProcess, closed once.
     unsafe {

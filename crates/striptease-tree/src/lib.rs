@@ -237,6 +237,9 @@ pub struct FileTree {
     /// (parent, lowercase name) → child.
     index: FxHashMap<(NodeId, u32), NodeId>,
     file_count: usize,
+    /// Files whose conflicts do not count (PLAN 4.10 "ignored conflicts"): the winner
+    /// still wins, but no origin counts them as winning or losing.
+    ignored: rustc_hash::FxHashSet<NodeId>,
 }
 
 impl Default for FileTree {
@@ -296,6 +299,7 @@ impl FileTree {
             keys: Interner::default(),
             index: FxHashMap::default(),
             file_count: 0,
+            ignored: Default::default(),
         };
         tree.index.reserve(total / 2);
         let root_key = tree.keys.intern("");
@@ -457,7 +461,26 @@ impl FileTree {
     }
 
     pub fn is_conflicted(&self, node: NodeId) -> bool {
-        self.providers(node).len() > 1
+        self.providers(node).len() > 1 && !self.ignored.contains(&node)
+    }
+
+    /// Marks conflicted files matching any pattern as ignored. Returns how many.
+    /// Replaces earlier marks.
+    pub fn ignore_conflicts(&mut self, patterns: &IgnorePatterns) -> usize {
+        self.ignored.clear();
+        if patterns.is_empty() {
+            return 0;
+        }
+        let hits: Vec<NodeId> = self
+            .files()
+            .filter(|&n| self.providers(n).len() > 1)
+            .filter(|&n| {
+                let name = self.keys.get(self.nodes[n as usize].key);
+                patterns.matches(name, || self.path(n).to_lowercase())
+            })
+            .collect();
+        self.ignored.extend(hits);
+        self.ignored.len()
     }
 
     pub fn file_count(&self) -> usize {
@@ -484,13 +507,14 @@ impl FileTree {
     /// File and conflict counts for every origin (indexed by [`OriginId`]).
     pub fn conflict_summary(&self) -> Vec<OriginSummary> {
         let mut out = vec![OriginSummary::default(); self.origins.len()];
-        for n in self.nodes.iter().filter(|n| !n.is_dir) {
+        for (i, n) in self.nodes.iter().enumerate().filter(|(_, n)| !n.is_dir) {
             let p = &n.providers;
             for &o in p.iter() {
                 out[o as usize].files += 1;
             }
             if let Some((&winner, losers)) = p.split_last()
                 && !losers.is_empty()
+                && !self.ignored.contains(&(i as NodeId))
             {
                 out[winner as usize].winning += 1;
                 for &l in losers {
@@ -507,7 +531,12 @@ impl FileTree {
     pub fn origin_conflicts(&self, origin: OriginId) -> OriginConflicts {
         let mut over: FxHashMap<OriginId, u32> = FxHashMap::default();
         let mut under: FxHashMap<OriginId, u32> = FxHashMap::default();
-        for n in self.nodes.iter().filter(|n| n.providers.len() > 1) {
+        for (_, n) in self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(i, n)| n.providers.len() > 1 && !self.ignored.contains(&(*i as NodeId)))
+        {
             let Some(pos) = n.providers.iter().position(|&o| o == origin) else {
                 continue;
             };
@@ -547,6 +576,78 @@ impl FileTree {
             })
             .take(limit)
             .collect()
+    }
+}
+
+/// Glob patterns for ignored conflicts, matched case-insensitively. A pattern without
+/// `/` matches the file name (`*.txt`, `readme*`); with `/` it matches the whole path
+/// inside `Data` (`fomod/*`, `textures/**/*.png`). `*` and `?` stop at `/`, `**` does not.
+#[derive(Debug, Clone, Default)]
+pub struct IgnorePatterns {
+    names: Vec<Vec<char>>,
+    paths: Vec<Vec<char>>,
+}
+
+impl IgnorePatterns {
+    pub fn new<S: AsRef<str>>(patterns: &[S]) -> Self {
+        let mut out = Self::default();
+        for p in patterns {
+            let p = p.as_ref().trim().replace('\\', "/").to_lowercase();
+            let p = p.trim_start_matches('/');
+            if p.is_empty() {
+                continue;
+            }
+            if p.contains('/') {
+                out.paths.push(p.chars().collect());
+            } else {
+                out.names.push(p.chars().collect());
+            }
+        }
+        out
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty() && self.paths.is_empty()
+    }
+
+    /// `name`: lowercase file name; `path`: lowercase full path, built only if needed.
+    pub fn matches(&self, name: &str, path: impl FnOnce() -> String) -> bool {
+        let n: Vec<char> = name.chars().collect();
+        if self.names.iter().any(|p| glob(p, &n)) {
+            return true;
+        }
+        if self.paths.is_empty() {
+            return false;
+        }
+        let full: Vec<char> = path().chars().collect();
+        self.paths.iter().any(|p| glob(p, &full))
+    }
+}
+
+/// Matches `text` against a glob (`*`, `**`, `?`); both already lowercase.
+fn glob(p: &[char], t: &[char]) -> bool {
+    match p.first() {
+        None => t.is_empty(),
+        Some('*') if p.get(1) == Some(&'*') => {
+            let rest = &p[2..];
+            // `**/` may also match nothing.
+            let rest_no_slash = rest.strip_prefix(&['/']).unwrap_or(rest);
+            (0..=t.len()).any(|i| glob(rest, &t[i..]) || glob(rest_no_slash, &t[i..]))
+        }
+        Some('*') => {
+            let rest = &p[1..];
+            for i in 0..=t.len() {
+                if glob(rest, &t[i..]) {
+                    return true;
+                }
+                if t.get(i) == Some(&'/') {
+                    break;
+                }
+            }
+            false
+        }
+        Some('?') => t.first().is_some_and(|&c| c != '/') && glob(&p[1..], &t[1..]),
+        Some(c) => t.first() == Some(c) && glob(&p[1..], &t[1..]),
     }
 }
 
@@ -678,5 +779,45 @@ mod tests {
         assert_eq!(hits, ["SHARED/one.dds"]);
         assert_eq!(tree.search("Shared/t", 10).len(), 1);
         assert!(tree.search("", 10).is_empty());
+    }
+
+    #[test]
+    fn ignored_conflicts_do_not_count() {
+        let a: Vec<Box<str>> = vec![
+            "readme.txt".into(),
+            "textures/a.dds".into(),
+            "fomod/info.xml".into(),
+        ];
+        let b = a.clone();
+        let mut tree = FileTree::from_files(&[
+            OriginFiles {
+                name: "a",
+                files: &a,
+            },
+            OriginFiles {
+                name: "b",
+                files: &b,
+            },
+        ]);
+        assert_eq!(tree.conflict_summary()[1].winning, 3);
+        let n = tree.ignore_conflicts(&IgnorePatterns::new(&["*.TXT", "fomod/**"]));
+        assert_eq!(n, 2);
+        let s = tree.conflict_summary();
+        assert_eq!((s[1].files, s[1].winning, s[0].losing), (3, 1, 1));
+        assert_eq!(tree.conflicted_files().count(), 1);
+        assert_eq!(tree.origin_conflicts(1).overwrites, vec![(0, 1)]);
+        tree.ignore_conflicts(&IgnorePatterns::default());
+        assert_eq!(tree.conflict_summary()[1].winning, 3);
+    }
+
+    #[test]
+    fn glob_matching() {
+        let p = IgnorePatterns::new(&["readme*", "meshes/*.nif", "textures/**/*.png"]);
+        assert!(p.matches("readme - mod.txt", || unreachable!()));
+        assert!(p.matches("x.nif", || "meshes/x.nif".into()));
+        assert!(!p.matches("x.nif", || "meshes/sub/x.nif".into()));
+        assert!(p.matches("a.png", || "textures/a.png".into()));
+        assert!(p.matches("a.png", || "textures/x/y/a.png".into()));
+        assert!(!p.matches("a.dds", || "textures/a.dds".into()));
     }
 }

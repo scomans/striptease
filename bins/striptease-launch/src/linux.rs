@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use striptease_core::Instance;
-use striptease_deploy::overlay::{OverlaySpec, enter_namespace_and_mount};
+use striptease_deploy::overlay::{Layer, OverlaySpec, enter_namespace_and_mount};
 use striptease_deploy::{staging, userns, whiteout};
 use striptease_index::{OpenOptions, open_profile};
 
@@ -43,6 +43,9 @@ fn run_main() -> Result<ExitCode> {
                 bail!("missing program after --");
             }
             let prepared = prepare(&opts)?;
+            if let Some(list) = &opts.affinity {
+                set_affinity(list)?;
+            }
             exec_mounted(
                 &overlay_spec(&prepared, opts.upper.clone()),
                 &opts.program,
@@ -87,6 +90,8 @@ pub struct Opts {
     pub full: bool,
     pub cwd: Option<PathBuf>,
     pub steam_app_id: Option<u32>,
+    /// CPU list (`taskset -c` format) the program is bound to.
+    pub affinity: Option<String>,
     pub program: Vec<String>,
 }
 
@@ -109,6 +114,9 @@ impl Opts {
                             .parse()
                             .context("--steam-app-id must be a number")?,
                     )
+                }
+                "--affinity" => {
+                    o.affinity = Some(it.next().context("--affinity needs a value")?.clone())
                 }
                 "--" => {
                     o.program = it.by_ref().cloned().collect();
@@ -133,6 +141,8 @@ pub struct Prepared {
     pub install: Option<striptease_game::GameInstall>,
     /// Profile files bind-mounted over the game's copies in the prefix.
     pub binds: Vec<(PathBuf, PathBuf)>,
+    /// Root Builder: staging folder of the mods' `Root/` files (`None` = no mod has one).
+    pub root_staging: Option<PathBuf>,
 }
 
 /// Profile files the game must see instead of its own (MO2 virtualizes the same):
@@ -203,6 +213,12 @@ pub fn prepare(opts: &Opts) -> Result<Prepared> {
         .collect();
     let origin_names: Vec<&str> = p.tree.origins.iter().map(|o| o.name.as_str()).collect();
     // The overwrite folder is the overlay's upper layer, so it is not staged.
+    // Root Builder: files under a mod's `Root/` folder belong next to the game's
+    // executable, not into `Data`. They get their own staging folder and overlay.
+    let root_node = p
+        .tree
+        .lookup(ROOT_FOLDER)
+        .filter(|&n| p.tree.is_dir(n) && has_staged_files(&p.tree, n, p.overwrite_origin));
     let stats = staging::sync_staging(&staging::StageInput {
         tree: &p.tree,
         origin_dirs: &origin_dirs,
@@ -211,8 +227,37 @@ pub fn prepare(opts: &Opts) -> Result<Prepared> {
         skip_origin: Some(p.overwrite_origin),
         data_dir: &data_dir,
         staging_dir: &staging,
+        start: striptease_tree::ROOT,
+        exclude: root_node,
         force_full: opts.full,
     })?;
+    let root_staging = match root_node {
+        Some(node) => {
+            let dir = work_root.join("staging-root").join(&p.profile);
+            let r = staging::sync_staging(&staging::StageInput {
+                tree: &p.tree,
+                origin_dirs: &origin_dirs,
+                origin_names: &origin_names,
+                fingerprints: &p.fingerprints,
+                skip_origin: Some(p.overwrite_origin),
+                data_dir: &p.instance.game_path,
+                staging_dir: &dir,
+                start: node,
+                exclude: None,
+                force_full: opts.full,
+            })?;
+            log(&format!(
+                "root builder: {} files for the game folder",
+                r.files
+            ));
+            Some(dir)
+        }
+        None => {
+            // A stale root staging folder would only waste space.
+            let _ = fs::remove_dir_all(work_root.join("staging-root").join(&p.profile));
+            None
+        }
+    };
     log(&format!(
         "staged profile '{}': {} files ({} kept, {} linked, {} copied, {} removed{}) in {:?} (open {:?}, {} of {} folders rescanned)",
         p.profile,
@@ -245,7 +290,26 @@ pub fn prepare(opts: &Opts) -> Result<Prepared> {
         data_dir,
         install,
         binds,
+        root_staging,
     })
+}
+
+/// Top-level folder whose contents Root Builder deploys into the game folder.
+pub const ROOT_FOLDER: &str = "root";
+
+/// Does the folder hold a file of a mod (not only of the overwrite folder)?
+fn has_staged_files(tree: &striptease_tree::FileTree, dir: u32, skip: u32) -> bool {
+    let mut stack = vec![dir];
+    while let Some(d) = stack.pop() {
+        for &c in tree.children(d) {
+            if tree.is_dir(c) {
+                stack.push(c);
+            } else if tree.winner(c).is_some_and(|w| w != skip) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn overlay_spec(p: &Prepared, upper: Option<PathBuf>) -> OverlaySpec {
@@ -267,6 +331,13 @@ pub fn overlay_spec(p: &Prepared, upper: Option<PathBuf>) -> OverlaySpec {
         upper,
         target: p.data_dir.clone(),
         binds: p.binds.clone(),
+        root: p.root_staging.as_ref().map(|staging| Layer {
+            lower: vec![staging.clone(), p.instance.game_path.clone()],
+            // Files the game or a tool writes next to the executable.
+            upper: p.work_root.join("root-overwrite"),
+            work: p.work_root.join("root-work"),
+            target: p.instance.game_path.clone(),
+        }),
     }
 }
 
@@ -296,12 +367,40 @@ fn tool(args: &[String]) -> Result<ExitCode> {
         .cwd
         .clone()
         .or_else(|| std::path::Path::new(exe).parent().map(PathBuf::from));
+    if let Some(list) = &opts.affinity {
+        set_affinity(list)?;
+    }
     exec_mounted(
         &overlay_spec(&prepared, opts.upper.clone()),
         &plan.program,
         &plan.env,
         cwd.as_deref(),
     )
+}
+
+/// Binds this process (and everything it starts, the game included) to the CPUs in
+/// `list`. The affinity survives `exec` and is inherited by child processes.
+fn set_affinity(list: &str) -> Result<()> {
+    let cpus = striptease_core::cpu::parse_cpu_list(list).map_err(anyhow::Error::msg)?;
+    if cpus.is_empty() {
+        bail!("empty CPU list");
+    }
+    // SAFETY: cpu_set_t is plain data; CPU_SET checks nothing, so indices stay below
+    // CPU_SETSIZE (parse_cpu_list caps them at 1023).
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        for &c in &cpus {
+            libc::CPU_SET(c, &mut set);
+        }
+        if libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set) != 0 {
+            bail!(
+                "setting the CPU affinity to {list}: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+    log(&format!("CPU affinity: {list}"));
+    Ok(())
 }
 
 /// Re-executes this binary as `__ns-exec`, which mounts the overlay in a private
@@ -320,6 +419,17 @@ pub fn exec_mounted(
     }
     for (src, dst) in &spec.binds {
         cmd.arg("--bind").arg(src).arg("--to").arg(dst);
+    }
+    if let Some(r) = &spec.root {
+        for l in &r.lower {
+            cmd.arg("--root-lower").arg(l);
+        }
+        cmd.arg("--root-upper")
+            .arg(&r.upper)
+            .arg("--root-work")
+            .arg(&r.work)
+            .arg("--root-target")
+            .arg(&r.target);
     }
     for l in &spec.lower {
         cmd.arg("--lower").arg(l);
@@ -342,6 +452,13 @@ fn ns_exec(args: &[String]) -> Result<ExitCode> {
         work: PathBuf::new(),
         target: PathBuf::new(),
         binds: vec![],
+        root: None,
+    };
+    let mut root = Layer {
+        lower: vec![],
+        upper: PathBuf::new(),
+        work: PathBuf::new(),
+        target: PathBuf::new(),
     };
     let mut it = args.iter();
     let mut program = Vec::new();
@@ -360,6 +477,10 @@ fn ns_exec(args: &[String]) -> Result<ExitCode> {
                 spec.binds.push((src, dst));
             }
             "--lower" => spec.lower.push(val()?),
+            "--root-lower" => root.lower.push(val()?),
+            "--root-upper" => root.upper = val()?,
+            "--root-work" => root.work = val()?,
+            "--root-target" => root.target = val()?,
             "--upper" => spec.upper = val()?,
             "--work" => spec.work = val()?,
             "--target" => spec.target = val()?,
@@ -371,6 +492,9 @@ fn ns_exec(args: &[String]) -> Result<ExitCode> {
         }
     }
     let (prog, prog_args) = program.split_first().context("missing program")?;
+    if !root.lower.is_empty() {
+        spec.root = Some(root);
+    }
     if let Err(e) = enter_namespace_and_mount(&spec) {
         let status = userns::check();
         let hint = status

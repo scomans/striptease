@@ -50,6 +50,11 @@ pub struct StageInput<'a> {
     pub staging_dir: &'a Path,
     /// Rebuild from scratch even if a valid manifest exists.
     pub force_full: bool,
+    /// Folder of the tree to stage (`ROOT` = everything). Its contents land at the top
+    /// of the staging folder; Root Builder uses the mods' `Root/` folder here.
+    pub start: NodeId,
+    /// Folder left out (the `Root/` folder when it is staged separately).
+    pub exclude: Option<NodeId>,
 }
 
 const MANIFEST_MAGIC: &str = "striptease-staging 1";
@@ -128,7 +133,12 @@ fn collect_entries(input: &StageInput<'_>) -> Vec<Entry> {
     let tree = input.tree;
     let mut out = Vec::with_capacity(tree.file_count());
     // (node, staged dir, source dir, Data listing of the staged dir if it exists)
-    let mut stack: Vec<(NodeId, String, String)> = vec![(ROOT, String::new(), String::new())];
+    let src_root = if input.start == ROOT {
+        String::new()
+    } else {
+        tree.path(input.start)
+    };
+    let mut stack: Vec<(NodeId, String, String)> = vec![(input.start, String::new(), src_root)];
     while let Some((dir, staged_dir, src_dir)) = stack.pop() {
         let listing: Option<HashMap<String, String>> =
             fs::read_dir(input.data_dir.join(&staged_dir))
@@ -150,6 +160,9 @@ fn collect_entries(input: &StageInput<'_>) -> Vec<Entry> {
             }
         };
         for &child in tree.children(dir) {
+            if Some(child) == input.exclude {
+                continue;
+            }
             let name = tree.name(child);
             if tree.is_dir(child) {
                 let chosen = listing
@@ -367,6 +380,8 @@ mod tests {
             skip_origin: None,
             data_dir: &root.join("data"),
             staging_dir: &staging,
+            start: ROOT,
+            exclude: None,
             force_full: false,
         })
         .unwrap();
@@ -377,6 +392,54 @@ mod tests {
         );
         assert!(!staging.join("textures").exists());
         assert!(staging.join("b.esp").is_file());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn stages_root_folder_separately() {
+        let root = std::env::temp_dir().join(format!("striptease-rootb-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let w = |p: &str| {
+            let p = root.join(p);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "x").unwrap();
+        };
+        w("a/Root/d3d11.dll");
+        w("a/Root/enbseries/a.fx");
+        w("a/a.esp");
+        let dirs = [root.join("a")];
+        let (tree, _) = FileTree::build(&[OriginSource {
+            name: "a",
+            dir: &dirs[0],
+        }]);
+        let node = tree.lookup("root").unwrap();
+        let input = |staging: &Path, start, exclude, data: &Path| {
+            sync_staging(&StageInput {
+                tree: &tree,
+                origin_dirs: &dirs,
+                origin_names: &["a"],
+                fingerprints: &[0],
+                skip_origin: None,
+                data_dir: data,
+                staging_dir: staging,
+                start,
+                exclude,
+                force_full: false,
+            })
+            .unwrap()
+        };
+        let data = input(
+            &root.join("data"),
+            ROOT,
+            Some(node),
+            &root.join("game/Data"),
+        );
+        assert_eq!(data.files, 1);
+        assert!(!root.join("data/Root").exists());
+        let game = input(&root.join("rootstage"), node, None, &root.join("game"));
+        assert_eq!(game.files, 2);
+        assert!(root.join("rootstage/d3d11.dll").is_file());
+        assert!(root.join("rootstage/enbseries/a.fx").is_file());
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -421,6 +484,8 @@ mod tests {
                 skip_origin: Some(2),
                 data_dir: &root.join("data"),
                 staging_dir: &staging,
+                start: ROOT,
+                exclude: None,
                 force_full: force,
             })
             .unwrap()

@@ -982,6 +982,87 @@ pub fn set_pinned(handle: u32, indices_: Vec<u32>, pinned: bool) -> napi::Result
     pinned_rows(handle)
 }
 
+/// MO2 Improved keeps its pins per profile in `<MO2>/plugins/data/mo2_improved_state.json`
+/// under `pinned/<profile>`. For a portable instance the MO2 folder is the instance folder.
+fn mo2_improved_pins_of(s: &Session) -> Vec<String> {
+    let file = s
+        .profile
+        .instance
+        .root
+        .join("plugins/data/mo2_improved_state.json");
+    let Some(v) = fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    else {
+        return Vec::new();
+    };
+    let list = v
+        .get(format!("pinned/{}", s.profile.profile))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let pinned = s.shared.pins.read().map(|p| p.clone()).unwrap_or_default();
+    list.iter()
+        .filter_map(Value::as_str)
+        .filter(|n| s.profile.mods.iter().any(|m| m.name == *n))
+        .filter(|n| !pinned.iter().any(|p| p == n))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Was the MO2 Improved import already offered for this profile?
+fn mo2_improved_offered(s: &Session) -> bool {
+    fs::read(pins_path(&s.profile.instance.data_dir()))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.get("offeredMo2Improved")?.as_array().cloned())
+        .is_some_and(|a| a.iter().any(|p| p.as_str() == Some(&s.profile.profile)))
+}
+
+/// Pins from MO2 Improved that could be taken over (offered once per profile; empty
+/// after it was answered or when there are none).
+#[napi(catch_unwind)]
+pub fn mo2_improved_pins(handle: u32) -> napi::Result<Vec<String>> {
+    let s = session(handle)?;
+    if mo2_improved_offered(&s) {
+        return Ok(Vec::new());
+    }
+    Ok(mo2_improved_pins_of(&s))
+}
+
+/// Answers the offer: with `accept`, adds MO2 Improved's pins of this profile after the
+/// own ones. Either way the offer is not shown again. Returns the pinned rows.
+#[napi(catch_unwind)]
+pub fn import_mo2_improved_pins(handle: u32, accept: bool) -> napi::Result<Vec<ModRow>> {
+    let s = session(handle)?;
+    if accept {
+        let add = mo2_improved_pins_of(&s);
+        s.shared.pins.write().map_err(err)?.extend(add);
+    }
+    save_pins(&s);
+    let path = pins_path(&s.profile.instance.data_dir());
+    let mut v: Value = fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| json!({ "version": 1, "profiles": {} }));
+    let mut offered: Vec<Value> = v
+        .get("offeredMo2Improved")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if !offered
+        .iter()
+        .any(|p| p.as_str() == Some(&s.profile.profile))
+    {
+        offered.push(json!(s.profile.profile));
+    }
+    v["offeredMo2Improved"] = json!(offered);
+    if let Ok(text) = serde_json::to_vec_pretty(&v) {
+        striptease_core::fsutil::write_atomic(&path, &text).map_err(err)?;
+    }
+    pinned_rows(handle)
+}
+
 /// Rows of the pinned mods (in pin order; missing mods are skipped).
 #[napi(catch_unwind)]
 pub fn pinned_rows(handle: u32) -> napi::Result<Vec<ModRow>> {
@@ -1511,6 +1592,30 @@ pub fn refresh_session(handle: u32) -> AsyncTask<Job<EditResult>> {
             let fresh = Shared::load(&p);
             *s.shared.layouts.write().map_err(err)? = fresh.layouts.into_inner().map_err(err)?;
         }
+        s.shared.hover.lock().map_err(err)?.clear();
+        install(handle, derive(s, Arc::new(p))?)
+    })
+}
+
+/// Glob patterns of files whose conflicts do not count (PLAN 4.10), per instance in
+/// `.striptease/settings.json`. `.mohidden` files never count: the scan skips them.
+#[napi(catch_unwind)]
+pub fn ignored_conflicts(handle: u32) -> napi::Result<Vec<String>> {
+    let s = session(handle)?;
+    Ok(striptease_index::ignored_conflicts(&s.profile.instance))
+}
+
+/// Stores the ignore patterns and rebuilds the conflict tree (no files are read again).
+#[napi(ts_return_type = "Promise<EditResult>")]
+pub fn set_ignored_conflicts(handle: u32, patterns: Vec<String>) -> AsyncTask<Job<EditResult>> {
+    edit_job(handle, move |s| {
+        let patterns: Vec<String> = patterns
+            .iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+        striptease_index::set_ignored_conflicts(&s.profile.instance, &patterns).map_err(err)?;
+        let p = striptease_index::rebuild(&s.profile, s.profile.entries(), &[]);
         s.shared.hover.lock().map_err(err)?.clear();
         install(handle, derive(s, Arc::new(p))?)
     })

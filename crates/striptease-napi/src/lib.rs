@@ -185,6 +185,8 @@ pub struct OpenStats {
     pub files: u32,
     pub conflicted_files: u32,
     pub cache_used: bool,
+    /// Conflicted files left out by the instance's ignore patterns.
+    pub ignored_conflicts: u32,
 }
 
 #[napi(object)]
@@ -289,6 +291,7 @@ pub fn open_session(
                 files: s.files,
                 conflicted_files: s.conflicted_files,
                 cache_used: s.cache_used,
+                ignored_conflicts: s.ignored_conflicts,
             },
         };
         let shared = Arc::new(edit::Shared::load(&profile));

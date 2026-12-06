@@ -16,6 +16,7 @@ const EMPTY: Executable = {
   hide: false,
   toolbar: false,
   outputMod: null,
+  cpuAffinity: '',
 };
 
 @Component({
@@ -110,6 +111,16 @@ const EMPTY: Executable = {
               placeholder="the game's"
               (input)="patch({ steamAppId: $any($event.target).value })"
             />
+          </label>
+          <label
+            >CPU affinity
+            <input
+              class="st-input"
+              [value]="e.cpuAffinity"
+              placeholder="all CPUs, or e.g. 0-7 or 0,2,4"
+              (input)="patch({ cpuAffinity: $any($event.target).value })"
+            />
+            <span class="muted small">The program and everything it starts run only on these CPUs (stored by S.T.R.I.P.T.E.A.S.E.).</span>
           </label>
           <label class="check"
             ><input type="checkbox" [checked]="e.hide" (change)="patch({ hide: $any($event.target).checked })" /> Hide in MO2's list</label

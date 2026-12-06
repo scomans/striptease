@@ -3,7 +3,7 @@
 //!
 //! Commands:
 //!   stage <instance> [--profile P] [--full]
-//!   run   <instance> [--profile P] [--upper DIR] [--full] -- <program> [args…]
+//!   run   <instance> [--profile P] [--upper DIR] [--full] [--affinity CPUS] -- <program> [args…]
 //!   whiteouts <instance> [--upper DIR]      list overlay deletion markers
 //!   doctor                                  check user namespaces / AppArmor
 //!   apparmor-profile                        print the AppArmor profile (Ubuntu ≥ 23.10)
@@ -11,8 +11,12 @@
 //!   install-compat-tool --instance DIR [--outside-container]
 //!   uninstall-compat-tool
 //!
-//!   tool  <instance> [--profile P] [--upper DIR] [--cwd DIR] [--steam-app-id N] -- <exe> [args…]
+//!   tool  <instance> [--profile P] [--upper DIR] [--cwd DIR] [--steam-app-id N]
+//!         [--affinity CPUS] -- <exe> [args…]
 //!         runs a Windows program of the instance through the game's runner
+//!
+//! Mods with a `Root/` folder (Root Builder layout) get it deployed into the game
+//! folder: on Linux as a second overlay on the game folder, on Windows as usvfs links.
 //!
 //! On Windows only `tool` exists; it uses usvfs instead of the overlay.
 

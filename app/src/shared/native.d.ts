@@ -85,6 +85,18 @@ export interface EditResult {
   activeCount: number
 }
 
+/**
+ * Glob patterns of files whose conflicts do not count (PLAN 4.10), per instance in
+ * `.striptease/settings.json`. `.mohidden` files never count: the scan skips them.
+ */
+export declare function ignoredConflicts(handle: number): Array<string>
+
+/**
+ * Answers the offer: with `accept`, adds MO2 Improved's pins of this profile after the
+ * own ones. Either way the offer is not shown again. Returns the pinned rows.
+ */
+export declare function importMo2ImprovedPins(handle: number, accept: boolean): Array<ModRow>
+
 export interface InstanceInfo {
   dir: string
   gameName: string
@@ -122,6 +134,12 @@ export declare function listProfiles(dir: string): Array<ProfileInfo>
  * `{ moved, order }` (order = all plugins).
  */
 export declare function lootSortPlugins(handle: number, masterlist: string | undefined | null, prelude: string | undefined | null, apply: boolean): Promise<unknown>
+
+/**
+ * Pins from MO2 Improved that could be taken over (offered once per profile; empty
+ * after it was answered or when there are none).
+ */
+export declare function mo2ImprovedPins(handle: number): Array<string>
 
 /**
  * Conflicting files of a mod (by full-list index): `kind` = `all`, `winning` or
@@ -260,6 +278,8 @@ export interface OpenStats {
   files: number
   conflictedFiles: number
   cacheUsed: boolean
+  /** Conflicted files left out by the instance's ignore patterns. */
+  ignoredConflicts: number
 }
 
 /**
@@ -468,6 +488,9 @@ export declare function setFocus(handle: number, indices: Array<number>): number
 
 /** Turns a separator into a mod group or back. */
 export declare function setGroup(handle: number, index: number, group: boolean): Promise<EditResult>
+
+/** Stores the ignore patterns and rebuilds the conflict tree (no files are read again). */
+export declare function setIgnoredConflicts(handle: number, patterns: Array<string>): Promise<EditResult>
 
 /**
  * Filters the mod list: `text` matches names, tags, notes and plugin names; `flags`

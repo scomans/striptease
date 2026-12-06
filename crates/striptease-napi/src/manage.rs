@@ -397,6 +397,29 @@ pub fn set_profile_settings(
 
 // ----- executables --------------------------------------------------------------------------------
 
+/// `.striptease/executables.json`: what S.T.R.I.P.T.E.A.S.E. stores per executable
+/// beyond MO2's fields (title → `{ "cpuAffinity": "0-3,6" }`).
+fn exe_extras_path(inst: &Instance) -> PathBuf {
+    inst.data_dir().join("executables.json")
+}
+
+fn exe_extras(inst: &Instance) -> serde_json::Map<String, Value> {
+    fs::read(exe_extras_path(inst))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.get("executables")?.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn cpu_affinity(extras: &serde_json::Map<String, Value>, title: &str) -> String {
+    extras
+        .get(title)
+        .and_then(|e| e.get("cpuAffinity"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
 fn exe_json(inst: &Instance, e: &Executable, output: Option<&String>) -> Value {
     json!({
         "title": e.title,
@@ -410,6 +433,7 @@ fn exe_json(inst: &Instance, e: &Executable, output: Option<&String>) -> Value {
         "outputMod": output,
         "outputModPath": output.map(|m| inst.mods_dir.join(m).to_string_lossy().into_owned()),
         "insideGame": e.binary.starts_with(&inst.game_path),
+        "cpuAffinity": "",
     })
 }
 
@@ -453,12 +477,15 @@ fn percent_decode(s: &str) -> String {
 pub fn list_executables(dir: String, profile: String) -> napi::Result<Json> {
     let inst = Instance::open(&dir).map_err(err)?;
     let outputs = custom_overwrites(&inst, &profile);
+    let extras = exe_extras(&inst);
     let list: Vec<Value> = inst
         .executables
         .iter()
         .map(|e| {
             let out = outputs.iter().find(|(t, _)| t == &e.title).map(|(_, m)| m);
-            exe_json(&inst, e, out)
+            let mut v = exe_json(&inst, e, out);
+            v["cpuAffinity"] = json!(cpu_affinity(&extras, &e.title));
+            v
         })
         .collect();
     Ok(Json(json!(list)))
@@ -518,6 +545,7 @@ pub fn save_executables(
     let mut titles = HashSet::new();
     let mut exes = Vec::new();
     let mut outputs = Vec::new();
+    let mut extras = serde_json::Map::new();
     for v in &list {
         let title = str_of(v, "title").trim().to_string();
         if title.is_empty() {
@@ -540,12 +568,30 @@ pub fn save_executables(
             hide: v.get("hide").and_then(Value::as_bool).unwrap_or(false),
             toolbar: v.get("toolbar").and_then(Value::as_bool).unwrap_or(false),
         });
+        let affinity = str_of(v, "cpuAffinity").trim().to_string();
+        if !affinity.is_empty() {
+            let cpus = striptease_core::cpu::parse_cpu_list(&affinity)
+                .map_err(|e| err(format!("'{title}': {e}")))?;
+            if cpus.is_empty() {
+                return Err(err(format!("'{title}': the CPU list is empty")));
+            }
+            extras.insert(title.clone(), json!({ "cpuAffinity": affinity }));
+        }
         let out = str_of(v, "outputMod");
         if !out.trim().is_empty() {
             outputs.push((title, out.trim().to_string()));
         }
     }
     inst.write_executables(&exes).map_err(err)?;
+    let extras_file = exe_extras_path(&inst);
+    if extras.is_empty() {
+        let _ = fs::remove_file(&extras_file);
+    } else {
+        fs::create_dir_all(inst.data_dir()).map_err(err)?;
+        let text = serde_json::to_vec_pretty(&json!({ "version": 1, "executables": extras }))
+            .map_err(err)?;
+        striptease_core::fsutil::write_atomic(&extras_file, &text).map_err(err)?;
+    }
     // [custom_overwrites] lives in the profile's settings.ini.
     let settings = inst.profile_dir(&profile).join("settings.ini");
     let text = fs::read(&settings)

@@ -1145,6 +1145,7 @@ dependencies = [
  "rayon",
  "rusqlite",
  "serde",
+ "serde_json",
  "striptease-core",
  "striptease-tree",
  "thiserror 2.0.21",
