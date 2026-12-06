@@ -78,6 +78,14 @@ export function createRouter(deps: RouterDeps) {
     settings: t.router({
       get: t.procedure.query(() => deps.settings.get()),
       setTheme: t.procedure.input(z.string()).mutation(({ input }) => deps.settings.update({ theme: input })),
+      setAccent: t.procedure
+        .input(
+          z
+            .string()
+            .regex(/^#[0-9a-f]{6}$/i)
+            .nullable(),
+        )
+        .mutation(({ input }) => deps.settings.update({ accent: input })),
     }),
 
     themes: t.router({

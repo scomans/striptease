@@ -38,6 +38,8 @@ export class Workspace {
   readonly editError = signal('');
   /** Open change sets, questions and autonomy of the instance (live, see `watchAi`). */
   readonly ai = signal<AiState | null>(null);
+  /** Increases when the executables list was saved (the header's Run button reloads). */
+  readonly executablesSeq = signal(0);
   private seq = 0;
   private aiLoop = 0;
   private analyzeTimer?: ReturnType<typeof setTimeout>;

@@ -1,8 +1,9 @@
-// App shell: header with page tabs, instance selection, the pages of the opened profile
+// App shell: two-row header (instance and profile, then page tabs), instance selection, the pages of the opened profile
 // and the terminal panel.
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 
 import type { StartMode } from '../../shared/app-api';
+import type { Executable, LaunchInfo, OpenResult } from '../../shared/backend-api';
 import { AiQuestions } from './ai-questions';
 import { type BenchResult, BenchPage } from './bench-page';
 import { ChangesPage } from './changes-page';
@@ -15,6 +16,7 @@ import { OverwritePage } from './overwrite-page';
 import { PluginsPage } from './plugins-page';
 import { ProfilesDialog, type ProfilesData } from './profiles-dialog';
 import { Backend, Themes, Trpc } from './services';
+import { SettingsDialog } from './settings-dialog';
 import { SksePage } from './skse-page';
 import { TerminalPanel } from './terminal-panel';
 import { type Page, Workspace } from './workspace';
@@ -47,20 +49,54 @@ const PAGES: { id: Page; label: string }[] = [
   ],
   template: `
     <header class="appbar">
-      @if (session(); as s) {
-        <button class="st-button ghost" title="Back to instances" (click)="close()">
-          <span class="st-icon" style="--icon: var(--st-icon-back)"></span>
+      <div class="bar">
+        @if (session(); as s) {
+          <button class="st-button ghost icon" title="Back to instances" (click)="close()">
+            <span class="st-icon" style="--icon: var(--st-icon-back)"></span>
+          </button>
+          <div class="title">
+            <strong>{{ instanceName() }}</strong>
+            <span class="muted">{{ s.gameName }}</span>
+          </div>
+          <select class="st-select" title="Profile" [value]="s.profile" (change)="switchProfile($any($event.target).value)">
+            @for (p of s.profiles; track p) {
+              <option [value]="p" [selected]="p === s.profile">{{ p }}</option>
+            }
+          </select>
+          <button
+            class="st-button ghost icon"
+            title="Profiles: create, copy, rename or remove"
+            aria-label="Manage profiles"
+            (click)="manageProfiles()"
+          >
+            <span class="st-icon" style="--icon: var(--st-icon-profiles)"></span>
+          </button>
+          <span class="st-spacer"></span>
+          <span class="muted stats" [title]="statsTitle()">
+            {{ s.activeCount }} active · {{ s.stats.files.toLocaleString() }} files ·
+            {{ s.stats.conflictedFiles.toLocaleString() }} conflicts · opened in {{ s.stats.totalMs.toFixed(0) }} ms
+          </span>
+          <button
+            class="st-button icon"
+            [class.ghost]="!ws.terminalOpen()"
+            [class.primary]="ws.terminalOpen()"
+            [attr.aria-pressed]="ws.terminalOpen()"
+            title="Terminal in the instance folder"
+            aria-label="Terminal"
+            (click)="toggleTerminal()"
+          >
+            <span class="st-icon" style="--icon: var(--st-icon-terminal)"></span>
+          </button>
+        } @else {
+          <div class="logo" aria-label="S.T.R.I.P.T.E.A.S.E."></div>
+          <strong class="brand">S.T.R.I.P.T.E.A.S.E.</strong>
+          <span class="st-spacer"></span>
+        }
+        <button class="st-button ghost icon" title="Settings" aria-label="Settings" (click)="openSettings()">
+          <span class="st-icon" style="--icon: var(--st-icon-settings)"></span>
         </button>
-        <div class="title">
-          <strong>{{ instanceName() }}</strong>
-          <span class="muted">{{ s.gameName }}</span>
-        </div>
-        <select class="st-select" title="Profile" [value]="s.profile" (change)="switchProfile($any($event.target).value)">
-          @for (p of s.profiles; track p) {
-            <option [value]="p" [selected]="p === s.profile">{{ p }}</option>
-          }
-        </select>
-        <button class="st-button ghost" title="Create, copy, rename or remove profiles" (click)="manageProfiles()">Profiles…</button>
+      </div>
+      @if (session()) {
         <nav class="tabs">
           @for (p of pages; track p.id) {
             <button class="tab" [class.active]="ws.page() === p.id" (click)="ws.page.set(p.id)">
@@ -70,29 +106,29 @@ const PAGES: { id: Page; label: string }[] = [
               }
             </button>
           }
+          @if (ws.analyzing()) {
+            <span class="muted stats analyzing">analyzing…</span>
+          }
+          <span class="st-spacer"></span>
+          @if (defaultExe(); as exe) {
+            <button
+              class="st-button primary run"
+              [disabled]="exe.exists === false || !!running() || starting()"
+              [title]="
+                exe.exists === false
+                  ? exe.binary + ' does not exist'
+                  : running()
+                    ? exe.title + ' is running (pid ' + running()?.pid + ')'
+                    : 'Start ' + exe.title + ' with the mods of this profile (the first entry on the Run page)'
+              "
+              (click)="runDefault(exe.title)"
+            >
+              <span class="st-icon" style="--icon: var(--st-icon-play)"></span>
+              <span class="run-label">{{ running() ? 'Running…' : exe.title }}</span>
+            </button>
+          }
         </nav>
-        @if (ws.analyzing()) {
-          <span class="muted stats">analyzing…</span>
-        }
-      } @else {
-        <div class="logo" aria-label="S.T.R.I.P.T.E.A.S.E."></div>
-        <strong class="brand">S.T.R.I.P.T.E.A.S.E.</strong>
       }
-      <span class="st-spacer"></span>
-      @if (session(); as s) {
-        <button class="st-button" [class.primary]="ws.terminalOpen()" title="Terminal in the instance folder" (click)="toggleTerminal()">
-          Terminal
-        </button>
-        <span class="muted stats" [title]="statsTitle()">
-          {{ s.activeCount }} active · {{ s.stats.files.toLocaleString() }} files · {{ s.stats.conflictedFiles.toLocaleString() }} conflicts
-          · opened in {{ s.stats.totalMs.toFixed(0) }} ms
-        </span>
-      }
-      <select class="st-select" title="Theme" (change)="themes.select($any($event.target).value)">
-        @for (t of themes.available(); track t.id) {
-          <option [value]="t.id" [selected]="t.id === themes.current()">{{ t.name }}</option>
-        }
-      </select>
     </header>
     @if (error()) {
       <div class="st-banner error">
@@ -164,18 +200,41 @@ const PAGES: { id: Page; label: string }[] = [
     }
     .appbar {
       display: flex;
+      flex-direction: column;
+      border-bottom: 1px solid var(--st-color-border);
+      background: var(--st-color-surface);
+      flex: none;
+    }
+    .bar {
+      display: flex;
       align-items: center;
       gap: var(--st-space-2);
       height: var(--st-header-height);
       padding: 0 var(--st-space-3);
-      border-bottom: 1px solid var(--st-color-border);
-      background: var(--st-color-surface);
+    }
+    .icon {
+      padding: 0 var(--st-space-2);
+    }
+    .run {
+      align-self: center;
       flex: none;
+      max-width: 200px;
+      height: 26px;
+      margin: 0 var(--st-space-1) 0 var(--st-space-3);
+    }
+    .run-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .icon .st-icon {
+      width: 16px;
+      height: 16px;
     }
     .title {
       display: flex;
       flex-direction: column;
       line-height: 1.2;
+      white-space: nowrap;
     }
     .title .muted {
       font-size: var(--st-font-size-small);
@@ -191,7 +250,11 @@ const PAGES: { id: Page; label: string }[] = [
       letter-spacing: 0.08em;
     }
     .stats {
+      overflow: hidden;
+      min-width: 0;
       font-size: var(--st-font-size-small);
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .error,
     .waiting,
@@ -223,18 +286,31 @@ const PAGES: { id: Page; label: string }[] = [
     }
     .tabs {
       display: flex;
+      align-items: flex-end;
       gap: 2px;
+      padding: 0 var(--st-space-2);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .analyzing {
+      align-self: center;
       margin-left: var(--st-space-3);
     }
     .tab {
-      height: 28px;
+      display: inline-flex;
+      align-items: center;
+      height: 32px;
       padding: 0 var(--st-space-3);
       border: none;
       border-bottom: 2px solid transparent;
       background: transparent;
       color: var(--st-color-fg-muted);
       font: inherit;
+      white-space: nowrap;
       cursor: pointer;
+    }
+    .tab:hover {
+      color: var(--st-color-fg);
     }
     .pending {
       margin-left: 4px;
@@ -269,6 +345,11 @@ export class App {
   readonly error = signal('');
   private readonly modList = viewChild(ModListPage);
 
+  /** The default executable (first of the Run page) and its launch while it runs. */
+  readonly defaultExe = signal<Executable | null>(null);
+  readonly running = signal<LaunchInfo | null>(null);
+  readonly starting = signal(false);
+
   readonly pendingCount = computed(() => this.ws.ai()?.open.filter((c) => c.status === 'pending').length ?? 0);
 
   readonly instanceName = computed(() => {
@@ -292,6 +373,14 @@ export class App {
     effect(() => {
       if (this.ws.terminalOpen()) this.terminalWasOpen.set(true);
     });
+    effect(() => {
+      const s = this.session();
+      this.ws.executablesSeq();
+      this.ws.editSeq();
+      untracked(() => void this.loadDefaultExe(s));
+    });
+    const launchTimer = setInterval(() => void this.refreshRunning(), 3000);
+    inject(DestroyRef).onDestroy(() => clearInterval(launchTimer));
     void this.init();
   }
 
@@ -342,6 +431,49 @@ export class App {
     const info = await (await this.backend.ready).instanceInfo(s.instanceDir);
     const cur = this.session();
     if (cur?.handle === s.handle) this.session.set({ ...cur, profiles: info.profiles });
+  }
+
+  private async loadDefaultExe(s: OpenResult | null) {
+    if (!s) {
+      this.defaultExe.set(null);
+      this.running.set(null);
+      return;
+    }
+    try {
+      const list = await (await this.backend.ready).listExecutables(s.instanceDir, s.profile);
+      if (this.session()?.handle === s.handle) this.defaultExe.set(list[0] ?? null);
+    } catch {
+      this.defaultExe.set(null);
+    }
+    void this.refreshRunning();
+  }
+
+  private async refreshRunning() {
+    const exe = this.defaultExe();
+    const s = this.session();
+    if (!exe || !s) return;
+    const launches = await (await this.backend.ready).launches();
+    const run = launches.find((l) => l.exitCode === null && l.title === exe.title && l.profile === s.profile) ?? null;
+    if (run?.pid !== this.running()?.pid) this.running.set(run);
+  }
+
+  async runDefault(title: string) {
+    const s = this.session();
+    if (!s) return;
+    this.error.set('');
+    this.starting.set(true);
+    try {
+      await (await this.backend.ready).launch(s.instanceDir, s.profile, title);
+      await this.refreshRunning();
+    } catch (e) {
+      this.error.set((e as Error).message);
+    } finally {
+      this.starting.set(false);
+    }
+  }
+
+  openSettings() {
+    void this.dialogs.open(SettingsDialog);
   }
 
   toggleTerminal() {

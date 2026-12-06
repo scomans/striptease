@@ -10,6 +10,8 @@ export interface InstanceListItem {
 
 export interface AppSettings {
   theme: string;
+  /** Accent color (`#rrggbb`) that overrides the theme's; `null` keeps the theme's. */
+  accent: string | null;
   lastInstance: string | null;
 }
 

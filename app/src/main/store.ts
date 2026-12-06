@@ -79,11 +79,11 @@ export class InstanceStore {
   }
 }
 
-const defaultSettings: AppSettings = { theme: 'dark', lastInstance: null };
+const defaultSettings: AppSettings = { theme: 'dark', accent: null, lastInstance: null };
 
 export class SettingsStore {
   private readonly file = join(configDir(), 'settings.json');
-  private data: AppSettings = readJson(this.file, defaultSettings);
+  private data: AppSettings = { ...defaultSettings, ...readJson<Partial<AppSettings>>(this.file, {}) };
 
   get(): AppSettings {
     return { ...this.data };

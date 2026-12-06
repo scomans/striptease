@@ -132,28 +132,17 @@ interface MenuState {
   imports: [VirtualList, ModDetailsPanel, ModHoverCard, DownloadsPanel],
   template: `
     <div class="st-toolbar">
-      <label class="filter">
-        <span class="st-icon" style="--icon: var(--st-icon-search)"></span>
-        <input
-          class="st-input"
-          placeholder="Filter: name, tag, note, plugin"
-          [value]="filter()"
-          (input)="setFilter($any($event.target).value)"
-        />
-      </label>
-      <div class="chips">
-        @for (c of chips; track c.flag) {
-          @let n = chipCount(c.flag);
-          <button class="chip" [class.on]="has(flags(), c.flag)" [disabled]="!n && !has(flags(), c.flag)" (click)="toggleFlag(c.flag)">
-            {{ c.label }} <span class="muted">{{ n }}</span>
-          </button>
-        }
-      </div>
-      <span class="muted">{{ visibleLabel() }}</span>
+      <button class="st-button ghost icon" title="Collapse all separators" aria-label="Collapse all" (click)="collapseAll(true)">
+        <span class="st-icon" style="--icon: var(--st-icon-collapse)"></span>
+      </button>
+      <button class="st-button ghost icon" title="Expand all separators" aria-label="Expand all" (click)="collapseAll(false)">
+        <span class="st-icon" style="--icon: var(--st-icon-expand)"></span>
+      </button>
+      <button class="st-button ghost icon" title="Jump to mod (Ctrl+G)" aria-label="Jump to mod" (click)="openJump()">
+        <span class="st-icon" style="--icon: var(--st-icon-jump)"></span>
+      </button>
+      <span class="muted count">{{ visibleLabel() }}</span>
       <span class="st-spacer"></span>
-      <button class="st-button ghost" title="Collapse all separators" (click)="collapseAll(true)">Collapse all</button>
-      <button class="st-button ghost" title="Expand all separators" (click)="collapseAll(false)">Expand all</button>
-      <button class="st-button ghost" title="Jump to mod (Ctrl+G)" (click)="openJump()">Jump…</button>
       <button
         class="st-button ghost"
         title="Opens the terminal: Claude Code proposes a better mod priority as a change set (/sort-mods). You approve it on the Changes page."
@@ -389,6 +378,36 @@ interface MenuState {
             }
           }
         </div>
+        <div class="filterbar">
+          <label class="filter">
+            <span class="st-icon" style="--icon: var(--st-icon-search)"></span>
+            <input
+              class="st-input"
+              placeholder="Filter: name, tag, note, plugin"
+              [value]="filter()"
+              (input)="setFilter($any($event.target).value)"
+            />
+          </label>
+          <button
+            class="st-button"
+            [class.primary]="activeChips().length"
+            title="Quick filters: show mods with any of the selected properties"
+            aria-haspopup="menu"
+            [attr.aria-expanded]="!!filterMenu()"
+            (click)="openFilterMenu($event)"
+          >
+            <span class="st-icon" style="--icon: var(--st-icon-filter)"></span>
+            Filters
+            @if (activeChips().length) {
+              <span class="filter-count">{{ activeChips().length }}</span>
+            }
+          </button>
+          <div class="chips">
+            @for (c of activeChips(); track c.flag) {
+              <button class="chip on" [title]="'Remove filter: ' + c.label" (click)="toggleFlag(c.flag)">{{ c.label }} ✕</button>
+            }
+          </div>
+        </div>
       </div>
       @if (downloadsOpen()) {
         <st-downloads-panel
@@ -433,6 +452,25 @@ interface MenuState {
     }
     @if (hover(); as h) {
       <st-mod-hover-card [data]="h.data" [style.left.px]="h.x" [style.top.px]="h.y" />
+    }
+    @if (filterMenu(); as fm) {
+      <div class="menu-backdrop" (mousedown)="filterMenu.set(null)"></div>
+      <div class="menu filter-menu" role="menu" aria-label="Quick filters" [style.left.px]="fm.x" [style.bottom.px]="fm.bottom">
+        <div class="menu-head muted">Show mods with any of</div>
+        @for (c of chips; track c.flag) {
+          @let n = chipCount(c.flag);
+          @let on = has(flags(), c.flag);
+          <button role="menuitemcheckbox" [attr.aria-checked]="on" [disabled]="!n && !on" (click)="toggleFlag(c.flag)">
+            <span class="check" [class.on]="on">{{ on ? '✓' : '' }}</span>
+            <span class="st-spacer">{{ c.label }}</span>
+            <span class="muted">{{ n }}</span>
+          </button>
+        }
+        @if (flags()) {
+          <hr />
+          <button (click)="clearFlags()">Clear filters</button>
+        }
+      </div>
     }
     @if (menu(); as m) {
       <div class="menu-backdrop" (mousedown)="menu.set(null)" (contextmenu)="$event.preventDefault(); menu.set(null)"></div>
@@ -522,9 +560,26 @@ interface MenuState {
       gap: var(--st-space-1);
       color: var(--st-color-fg-muted);
     }
-    .filter .st-input {
-      width: 260px;
+    /* Search and quick filters, below the list. */
+    .filterbar {
+      display: flex;
+      flex: none;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--st-space-2);
+      padding: var(--st-space-2) var(--st-space-3);
+      border-top: 1px solid var(--st-color-border);
+      background: var(--st-color-surface);
     }
+    .filter {
+      flex: 0 1 290px;
+      min-width: 180px;
+    }
+    .filter .st-input {
+      flex: 1;
+      min-width: 0;
+    }
+
     .cols {
       display: grid;
       grid-template-columns: 24px 48px minmax(240px, 1fr) 64px 140px 180px 110px 72px;
@@ -693,9 +748,31 @@ interface MenuState {
       min-width: 0;
       display: flex;
       flex-direction: column;
+      container: modlist / inline-size;
+    }
+    /*
+     * Narrow list (small window or the downloads panel open): columns shrink first, then
+     * the least important ones go; only below that the list scrolls sideways.
+     */
+    @container modlist (width < 960px) {
+      .cols {
+        grid-template-columns: 24px 40px minmax(200px, 1fr) 64px 120px 150px 96px;
+        min-width: 0;
+      }
+      .cols > .c-id {
+        display: none;
+      }
+    }
+    @container modlist (width < 720px) {
+      .cols {
+        grid-template-columns: 24px 40px minmax(180px, 1fr) 64px 110px 90px;
+        min-width: 560px;
+      }
+      .cols > .c-cat {
+        display: none;
+      }
     }
     .downloads {
-      width: 360px;
       flex: none;
     }
     .badge.fomod {
@@ -708,7 +785,47 @@ interface MenuState {
     .chips {
       display: flex;
       flex-wrap: wrap;
-      gap: 3px;
+      gap: 4px;
+    }
+    .icon {
+      padding: 0 var(--st-space-2);
+    }
+    .icon .st-icon {
+      width: 16px;
+      height: 16px;
+    }
+    .count {
+      margin-left: var(--st-space-2);
+      white-space: nowrap;
+    }
+    .filter-count {
+      min-width: 16px;
+      padding: 0 4px;
+      border-radius: 8px;
+      background: rgb(0 0 0 / 0.25);
+      font-size: var(--st-font-size-small);
+      text-align: center;
+    }
+    .filter-menu {
+      min-width: 220px;
+    }
+    .filter-menu button {
+      justify-content: flex-start;
+      gap: var(--st-space-2);
+    }
+    .check {
+      width: 14px;
+      height: 14px;
+      border: 1px solid var(--st-color-border);
+      border-radius: 3px;
+      font-size: 11px;
+      line-height: 12px;
+      text-align: center;
+    }
+    .check.on {
+      border-color: var(--st-color-accent);
+      background: var(--st-color-accent);
+      color: var(--st-color-accent-fg);
     }
     .chip {
       height: 22px;
@@ -719,6 +836,7 @@ interface MenuState {
       color: var(--st-color-fg);
       font: inherit;
       font-size: var(--st-font-size-small);
+      white-space: nowrap;
       cursor: pointer;
     }
     .chip.on {
@@ -888,6 +1006,9 @@ export class ModListPage implements AfterViewInit {
   readonly rows = signal<(ModRow | undefined)[]>([]);
   readonly filter = signal('');
   readonly flags = signal(0);
+  /** Quick filter popup, opened above its button (the filter bar is at the bottom). */
+  readonly filterMenu = signal<{ x: number; bottom: number } | null>(null);
+  readonly activeChips = computed(() => CHIPS.filter((c) => (this.flags() & c.flag) !== 0));
   readonly sort = signal<{ key: ModSortKey; desc: boolean }>({ key: 'priority', desc: false });
   /** Row shown in the details panel. */
   readonly selected = signal<ModRow | null>(null);
@@ -975,6 +1096,17 @@ export class ModListPage implements AfterViewInit {
 
   chipCount(flag: number): number {
     return flagCount(this.ws.analysis()?.flagCounts ?? [], flag);
+  }
+
+  openFilterMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    this.filterMenu.set(this.filterMenu() ? null : { x: r.left, bottom: window.innerHeight - r.top + 4 });
+  }
+
+  clearFlags() {
+    this.filterMenu.set(null);
+    this.flags.set(0);
+    void this.applyFilter();
   }
 
   toggleFlag(flag: number) {
@@ -1704,7 +1836,8 @@ export class ModListPage implements AfterViewInit {
       e.preventDefault();
       void (this.focusCount() ? this.endFocus() : sel.length ? this.focusOn(sel) : undefined);
     } else if (e.key === 'Escape') {
-      if (this.menu()) this.menu.set(null);
+      if (this.filterMenu()) this.filterMenu.set(null);
+      else if (this.menu()) this.menu.set(null);
       else this.selection.set(new Set());
     } else if (!sel.length || this.readOnly()) {
       return;

@@ -14,6 +14,10 @@ export interface DownloadDrag {
   event: MouseEvent;
 }
 
+const WIDTH_KEY = 'striptease.downloads.width';
+const DEFAULT_WIDTH = 360;
+const MIN_WIDTH = 260;
+
 const KIND_BADGE: Record<string, { text: string; title: string }> = {
   fomod: { text: 'FOMOD', title: 'Has a FOMOD installer' },
   bain: { text: 'BAIN', title: 'BAIN packages (numbered folders)' },
@@ -26,7 +30,9 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
   selector: 'st-downloads-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [VirtualList],
+  host: { '[style.width.px]': 'width()' },
   template: `
+    <div class="grip" title="Drag to resize, double-click to reset" (pointerdown)="startResize($event)" (dblclick)="resetWidth()"></div>
     <div class="head">
       <strong>Downloads</strong>
       <span class="muted small">{{ shown().length }}{{ shown().length !== rows().length ? ' of ' + rows().length : '' }}</span>
@@ -81,11 +87,24 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
   `,
   styles: `
     :host {
+      position: relative;
       display: flex;
       flex-direction: column;
       min-height: 0;
       border-left: 1px solid var(--st-color-border);
       background: var(--st-color-surface);
+    }
+    .grip {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: -3px;
+      z-index: 1;
+      width: 5px;
+      cursor: ew-resize;
+    }
+    .grip:hover {
+      background: var(--st-color-accent);
     }
     .head,
     .tools,
@@ -175,6 +194,8 @@ export class DownloadsPanel {
   readonly install = output<string[]>();
   readonly dragStart = output<DownloadDrag>();
 
+  /** Width set by dragging the left edge; remembered across sessions. */
+  readonly width = signal(loadWidth());
   readonly rows = signal<DownloadRow[]>([]);
   readonly filter = signal('');
   readonly hideInstalled = signal(false);
@@ -283,5 +304,53 @@ export class DownloadsPanel {
     if (!keep) this.selection.set(new Set([d.file]));
     this.anchor = pos;
     if (!this.readOnly()) this.dragStart.emit({ files: keep ? this.selectedFiles() : [d.file], event: e });
+  }
+
+  startResize(down: PointerEvent) {
+    if (down.button !== 0) return;
+    down.preventDefault();
+    const grip = down.target as HTMLElement;
+    grip.setPointerCapture(down.pointerId);
+    const startX = down.clientX;
+    const startWidth = this.width();
+    const move = (ev: PointerEvent) => this.width.set(clampWidth(startWidth + startX - ev.clientX));
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      grip.removeEventListener('pointercancel', up);
+      saveWidth(this.width());
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
+  }
+
+  resetWidth() {
+    this.width.set(DEFAULT_WIDTH);
+    saveWidth(null);
+  }
+}
+
+/** Keeps at least this much room for the mod list next to the panel. */
+function clampWidth(w: number): number {
+  const max = Math.max(MIN_WIDTH, window.innerWidth - 420);
+  return Math.round(Math.min(max, Math.max(MIN_WIDTH, w)));
+}
+
+function loadWidth(): number {
+  try {
+    const v = Number(localStorage.getItem(WIDTH_KEY));
+    return v >= MIN_WIDTH ? clampWidth(v) : DEFAULT_WIDTH;
+  } catch {
+    return DEFAULT_WIDTH;
+  }
+}
+
+function saveWidth(width: number | null) {
+  try {
+    if (width === null) localStorage.removeItem(WIDTH_KEY);
+    else localStorage.setItem(WIDTH_KEY, String(width));
+  } catch {
+    // Storage unavailable: the width just is not remembered.
   }
 }

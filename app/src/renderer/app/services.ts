@@ -84,17 +84,36 @@ export class Themes {
 
   readonly available = signal<ThemeInfo[]>([]);
   readonly current = signal('dark');
+  /** User accent color; `null` uses the theme's `--st-color-accent`. */
+  readonly accent = signal<string | null>(null);
   readonly rowHeight = signal(24);
 
   async init(): Promise<void> {
     const [themes, settings] = await Promise.all([this.trpc.themes.list.query(), this.trpc.settings.get.query()]);
     this.available.set(themes);
+    this.applyAccent(settings.accent);
     await this.apply(themes.some((t) => t.id === settings.theme) ? settings.theme : 'dark');
   }
 
   async select(id: string): Promise<void> {
     await this.apply(id);
     await this.trpc.settings.setTheme.mutate(id);
+  }
+
+  async setAccent(color: string | null): Promise<void> {
+    this.applyAccent(color);
+    await this.trpc.settings.setAccent.mutate(color);
+  }
+
+  /**
+   * An inline custom property on <html> beats the theme's stylesheet. Hover, focus and
+   * selection derive from the accent in the tokens, so they follow along.
+   */
+  private applyAccent(color: string | null) {
+    const style = this.doc.documentElement.style;
+    if (color) style.setProperty('--st-color-accent', color);
+    else style.removeProperty('--st-color-accent');
+    this.accent.set(color);
   }
 
   private apply(id: string): Promise<void> {

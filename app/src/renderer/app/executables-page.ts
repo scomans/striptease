@@ -370,6 +370,7 @@ export class ExecutablesPage {
     try {
       await (await this.backend.ready).saveExecutables(s.instanceDir, s.profile, this.list());
       this.dirty.set(false);
+      this.ws.executablesSeq.update((n) => n + 1);
       this.info.set('Saved.');
       setTimeout(() => this.info.set(''), 2000);
       await this.load();
