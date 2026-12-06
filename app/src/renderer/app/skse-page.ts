@@ -95,63 +95,72 @@ const STATE_ORDER: SkseState[] = [
         </section>
 
         <h2>All SKSE plugins ({{ dlls().length }})</h2>
-        <table>
-          <thead>
-            <tr>
-              <th>Plugin</th>
-              <th>Mod</th>
-              <th>Now</th>
-              @if (r.target) {
-                <th>Target</th>
-              }
-              <th>Type</th>
-              <th>Why</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (d of dlls(); track d.mod + d.file) {
+        <div class="table-wrap">
+          <table>
+            <thead>
               <tr>
-                <td [title]="d.file">{{ d.name }}</td>
-                <td class="muted">{{ d.mod }}</td>
-                <td [class]="tone(d.state)" [title]="d.reason ?? ''">{{ label(d.state) }}</td>
+                <th>Plugin</th>
+                <th>Mod</th>
+                <th>Now</th>
                 @if (r.target) {
-                  <td [class]="d.targetState ? tone(d.targetState) : ''" [title]="d.targetReason ?? ''">
-                    {{ d.targetState ? label(d.targetState) : '' }}
-                  </td>
+                  <th>Target</th>
                 }
-                <td class="muted" [title]="d.compatibleVersions.length ? 'Built for ' + d.compatibleVersions.join(', ') : ''">
-                  {{ kind(d) }}
-                </td>
-                <td class="why-cell muted small" [title]="d.reason ?? d.targetReason ?? ''">{{ d.reason ?? d.targetReason ?? '' }}</td>
+                <th>Type</th>
+                <th>Why</th>
               </tr>
-            }
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              @for (d of dlls(); track d.mod + d.file) {
+                <tr>
+                  <td [title]="d.file">{{ d.name }}</td>
+                  <td class="muted">{{ d.mod }}</td>
+                  <td [class]="tone(d.state)" [title]="d.reason ?? ''">{{ label(d.state) }}</td>
+                  @if (r.target) {
+                    <td [class]="d.targetState ? tone(d.targetState) : ''" [title]="d.targetReason ?? ''">
+                      {{ d.targetState ? label(d.targetState) : '' }}
+                    </td>
+                  }
+                  <td class="muted" [title]="d.compatibleVersions.length ? 'Built for ' + d.compatibleVersions.join(', ') : ''">
+                    {{ kind(d) }}
+                  </td>
+                  <td class="why-cell muted small" [title]="d.reason ?? d.targetReason ?? ''">{{ d.reason ?? d.targetReason ?? '' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
 
-        @if (r.brokenMods.length) {
-          <h2>Broken now ({{ r.brokenMods.length }} mods)</h2>
-          <ul class="mods">
-            @for (m of r.brokenMods; track m.mod) {
-              <li>
-                <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
-                <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
-              </li>
+        <details class="by-mod">
+          <summary>
+            By mod: {{ r.brokenMods.length }} broken now{{ r.target ? ' · ' + r.breakingMods.length + ' break on the target' : '' }}
+          </summary>
+          <div class="by-mod-body">
+            @if (r.brokenMods.length) {
+              <h3>Broken now ({{ r.brokenMods.length }} mods)</h3>
+              <ul class="mods">
+                @for (m of r.brokenMods; track m.mod) {
+                  <li>
+                    <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                    <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
+                  </li>
+                }
+              </ul>
             }
-          </ul>
-        }
-        @if (r.target) {
-          <h2>Break on the target ({{ r.breakingMods.length }} more mods)</h2>
-          <ul class="mods">
-            @for (m of r.breakingMods; track m.mod) {
-              <li>
-                <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
-                <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
-              </li>
-            } @empty {
-              <li class="muted">None of the currently working plugins lists fixed game versions.</li>
+            @if (r.target) {
+              <h3>Break on the target ({{ r.breakingMods.length }} more mods)</h3>
+              <ul class="mods">
+                @for (m of r.breakingMods; track m.mod) {
+                  <li>
+                    <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                    <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
+                  </li>
+                } @empty {
+                  <li class="muted">None of the currently working plugins lists fixed game versions.</li>
+                }
+              </ul>
             }
-          </ul>
-        }
+          </div>
+        </details>
       </div>
     } @else if (!error()) {
       <div class="center muted">{{ ws.analyzing() ? 'Analyzing…' : 'No analysis yet' }}</div>
@@ -166,11 +175,35 @@ const STATE_ORDER: SkseState[] = [
     }
     .page {
       flex: 1;
+      min-height: 0;
+      /* Only the plugin table scrolls; the page itself scrolls only when the window is
+         too small for the summary and a minimal table. */
       overflow: auto;
       padding: var(--st-space-3);
       display: flex;
       flex-direction: column;
       gap: var(--st-space-2);
+    }
+    .page > * {
+      flex: none;
+    }
+    .page > .table-wrap {
+      flex: 1 1 0;
+      min-height: 160px;
+      overflow: auto;
+      border: 1px solid var(--st-color-border);
+    }
+    .by-mod summary {
+      cursor: pointer;
+      color: var(--st-color-fg-muted);
+      padding: var(--st-space-1) 0;
+    }
+    .by-mod-body {
+      max-height: 35vh;
+      overflow: auto;
+    }
+    .by-mod h3 {
+      margin: var(--st-space-2) 0 0;
     }
     .summary {
       display: grid;
@@ -202,6 +235,7 @@ const STATE_ORDER: SkseState[] = [
     th {
       position: sticky;
       top: 0;
+      z-index: 1;
       background: var(--st-color-surface);
       color: var(--st-color-fg-muted);
       font-weight: 500;
