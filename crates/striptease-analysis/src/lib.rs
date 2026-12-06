@@ -5,7 +5,7 @@
 //! expensive parts are cached (plugin skims in `.striptease/plugins.db`); the rest takes
 //! milliseconds to a few hundred milliseconds on a 1,500-mod instance.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -125,11 +125,29 @@ pub fn plugin_inputs(p: &LoadedProfile, variant: GameVariant) -> Vec<PluginInput
         data_files.contains_key(&k) || from_mods.contains_key(&k)
     });
     let (plugins_txt, loadorder_txt) = p.instance.plugin_files(&p.profile);
-    let order = pluginlist::build_load_order(
+    let mut order = pluginlist::build_load_order(
         plugins_txt.as_deref().unwrap_or(""),
         loadorder_txt.as_deref(),
         &implicit,
     );
+    // Like MO2: plugins that exist (newly installed or enabled mods, the game's Data
+    // folder) but are in neither file are listed at the end, inactive. `.esm`/`.esl`
+    // files come before `.esp` ones; edits then write them into both files.
+    let listed: HashSet<String> = order.iter().map(|e| e.name.to_lowercase()).collect();
+    let mut extra: Vec<&String> = from_mods
+        .iter()
+        .map(|(k, (n, _))| (k, n))
+        .chain(data_files.iter().filter(|(k, _)| is_plugin_file(k)))
+        .filter(|(k, _)| !listed.contains(*k))
+        .map(|(_, n)| n)
+        .collect();
+    extra.sort_by_key(|n| (n.to_lowercase().ends_with(".esp"), n.to_lowercase()));
+    extra.dedup_by_key(|n| n.to_lowercase());
+    order.extend(extra.into_iter().map(|n| pluginlist::PluginEntry {
+        name: n.clone(),
+        active: false,
+        implicit: false,
+    }));
     order
         .into_iter()
         .map(|e| {

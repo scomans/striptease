@@ -34,7 +34,7 @@ fn analyzes_synthetic_instance() {
     );
     write(
         &inst.join("profiles/Default/modlist.txt"),
-        b"+Patch\n+Base\n+Hidden\n",
+        b"+New\n+Patch\n+Base\n+Hidden\n",
     );
     write(
         &inst.join("profiles/Default/plugins.txt"),
@@ -57,6 +57,16 @@ fn analyzes_synthetic_instance() {
     write(
         &inst.join("mods/Patch/NeedsMissing.esp"),
         &synthetic(&["Skyrim.esm", "Gone.esm"], 0, 1.7, &[]),
+    );
+
+    // A freshly installed mod whose plugins are in neither file yet.
+    write(
+        &inst.join("mods/New/New.esp"),
+        &synthetic(&["Skyrim.esm"], 0, 1.7, &[]),
+    );
+    write(
+        &inst.join("mods/New/New Master.esm"),
+        &synthetic(&["Skyrim.esm"], 1, 1.7, &[]),
     );
 
     let masterlist = root.join("masterlist.yaml");
@@ -93,9 +103,14 @@ plugins:
             "Update.esm",
             "Base.esp",
             "Patch.esp",
-            "NeedsMissing.esp"
+            "NeedsMissing.esp",
+            "New Master.esm",
+            "New.esp"
         ]
     );
+    let new = a.plugins.find("New.esp").unwrap();
+    assert!(!new.active);
+    assert_eq!(new.origin.as_deref(), Some("New"));
     assert_eq!(a.plugins.stats.conflicted_records, 1);
     let missing = a.plugins.find("NeedsMissing.esp").unwrap();
     assert_eq!(missing.missing_masters, ["Gone.esm"]);
