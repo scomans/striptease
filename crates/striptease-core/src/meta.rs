@@ -120,10 +120,10 @@ impl ModMeta {
         }
     }
 
-    /// True if Nexus reports a newer version that the user did not choose to ignore.
+    /// True if Nexus reports a newer version that the user did not choose to ignore
+    /// (compared as versions, see [`crate::version`]).
     pub fn update_available(&self) -> bool {
-        !self.newest_version.is_empty()
-            && self.newest_version != self.version
+        crate::version::is_newer(&self.newest_version, &self.version)
             && self.newest_version != self.ignored_version
     }
 }

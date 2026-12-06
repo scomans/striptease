@@ -12,6 +12,7 @@ pub mod paths;
 pub mod pluginlist;
 pub mod profile;
 pub mod qtini;
+pub mod version;
 
 pub use categories::Category;
 pub use instance::{DEFAULT_PROFILE, Executable, Instance, InstanceError, NewInstance};

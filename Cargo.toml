@@ -16,6 +16,7 @@ members = [
     "crates/striptease-fomod",
     "crates/striptease-installer",
     "crates/striptease-changes",
+    "crates/striptease-nexus",
 
     "bins/striptease-launch",
     "bins/striptease-mcp",
@@ -52,6 +53,7 @@ striptease-deploy = { path = "crates/striptease-deploy" }
 striptease-fomod = { path = "crates/striptease-fomod" }
 striptease-installer = { path = "crates/striptease-installer" }
 striptease-changes = { path = "crates/striptease-changes" }
+striptease-nexus = { path = "crates/striptease-nexus" }
 
 [profile.release]
 lto = "thin"

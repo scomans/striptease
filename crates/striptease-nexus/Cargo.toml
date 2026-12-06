@@ -1,0 +1,29 @@
+[package]
+name = "striptease-nexus"
+description = "Nexus Mods API (personal API key), rate limits, key storage in the OS keyring, NXM links and handler registration, resumable downloads with a queue, update checks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+striptease-core.workspace = true
+md-5 = "0.10"
+# OS keyring: Secret Service (D-Bus) on Linux, Credential Manager on Windows.
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "windows-native"] }
+
+# TLS: rustls with ring on Linux; schannel (native-tls) on Windows, where ring's C
+# code cannot be built from Linux for the cross-checks.
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip", "json"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Registry", "Win32_Foundation"] }
+
+[target.'cfg(not(windows))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[dev-dependencies]
+tiny_http = "0.12"
