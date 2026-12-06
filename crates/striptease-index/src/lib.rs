@@ -1,0 +1,350 @@
+//! Fast loading of an instance profile: mod list, metadata and conflict tree, backed by
+//! the index cache in `.striptease/index.db`.
+//!
+//! Opening a profile:
+//! 1. parse `modlist.txt` (milliseconds),
+//! 2. in parallel: read every `meta.ini` and validate the cached file list of every
+//!    active mod by comparing directory mtimes,
+//! 3. rescan only stale or uncached folders,
+//! 4. build the conflict tree from the (mostly cached) file lists,
+//! 5. write back changed cache rows.
+//!
+//! MO2's files stay the only source of truth; the cache can be deleted at any time.
+
+pub mod cache;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rayon::prelude::*;
+use serde::Serialize;
+use striptease_core::{Category, EntryState, Instance, InstanceError, ModMeta};
+use striptease_tree::{
+    FileTree, OriginFiles, OriginId, OriginSummary, ScanResult, dir_mtime, scan_dir,
+};
+
+pub use cache::IndexCache;
+
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    #[error(transparent)]
+    Instance(#[from] InstanceError),
+    #[error("no profile selected and none given")]
+    NoProfile,
+}
+
+/// One row of the mod list, lowest priority first.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModRow {
+    pub name: String,
+    pub priority: u32,
+    pub state: EntryState,
+    pub is_separator: bool,
+    pub meta: ModMeta,
+    /// Origin in the conflict tree; `None` for inactive mods and separators.
+    #[serde(skip)]
+    pub origin: Option<OriginId>,
+    /// File and conflict counts (zero for inactive mods).
+    pub files: u32,
+    pub winning: u32,
+    pub losing: u32,
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenStats {
+    pub parse_ms: f64,
+    pub meta_and_validate_ms: f64,
+    pub scan_ms: f64,
+    pub tree_ms: f64,
+    pub cache_write_ms: f64,
+    pub total_ms: f64,
+    pub cached_origins: u32,
+    pub scanned_origins: u32,
+    pub files: u32,
+    pub conflicted_files: u32,
+    pub cache_used: bool,
+}
+
+pub struct LoadedProfile {
+    pub instance: Instance,
+    pub profile: String,
+    pub profiles: Vec<String>,
+    pub mods: Vec<ModRow>,
+    pub categories: Vec<Category>,
+    pub tree: FileTree,
+    /// Origin id of the overwrite folder (always the highest priority).
+    pub overwrite_origin: OriginId,
+    pub overwrite: OriginSummary,
+    pub stats: OpenStats,
+}
+
+impl LoadedProfile {
+    /// Folder of an origin in the tree.
+    pub fn origin_dir(&self, origin: OriginId) -> PathBuf {
+        if origin == self.overwrite_origin {
+            self.instance.overwrite_dir.clone()
+        } else {
+            self.instance
+                .mod_path(&self.tree.origins[origin as usize].name)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct OpenOptions {
+    /// Read and write `.striptease/index.db`. Without it every folder is scanned.
+    pub use_cache: bool,
+}
+
+impl Default for OpenOptions {
+    fn default() -> Self {
+        Self { use_cache: true }
+    }
+}
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+fn key(dir: &Path) -> String {
+    dir.to_string_lossy().into_owned()
+}
+
+/// A cached scan is valid if every recorded directory still has the same mtime.
+fn still_valid(root: &Path, scan: &ScanResult) -> bool {
+    !scan.dirs.is_empty()
+        && scan.dirs.iter().all(|(rel, mtime)| {
+            let p = if rel.is_empty() {
+                root.to_path_buf()
+            } else {
+                root.join(&**rel)
+            };
+            dir_mtime(&p) == Some(*mtime)
+        })
+}
+
+pub fn open_profile(
+    instance_dir: &Path,
+    profile: Option<&str>,
+    opts: OpenOptions,
+) -> Result<LoadedProfile, OpenError> {
+    let t0 = Instant::now();
+    let instance = Instance::open(instance_dir)?;
+    let profile = profile
+        .map(str::to_string)
+        .or_else(|| instance.selected_profile.clone())
+        .ok_or(OpenError::NoProfile)?;
+    let entries = instance.mod_list(&profile)?;
+    let profiles = instance.profiles()?;
+    let categories = instance.categories();
+    let mut stats = OpenStats {
+        parse_ms: ms(t0.elapsed()),
+        ..Default::default()
+    };
+
+    // Active origins in priority order, overwrite last.
+    let mut origin_dirs: Vec<(String, PathBuf)> = entries
+        .iter()
+        .filter(|e| e.is_active())
+        .map(|e| (e.name.clone(), instance.mod_path(&e.name)))
+        .collect();
+    origin_dirs.push(("Overwrite".to_string(), instance.overwrite_dir.clone()));
+
+    let mut cache = if opts.use_cache {
+        IndexCache::open(&instance.data_dir().join("index.db")).ok()
+    } else {
+        None
+    };
+    stats.cache_used = cache.is_some();
+
+    // Metadata and cache validation run in parallel; both are I/O bound.
+    let t1 = Instant::now();
+    let mut all: HashMap<String, ScanResult> = cache
+        .as_ref()
+        .and_then(|c| c.load_all().ok())
+        .unwrap_or_default();
+    let (metas, cached): (Vec<ModMeta>, Vec<Option<ScanResult>>) = rayon::join(
+        || {
+            entries
+                .par_iter()
+                .map(|e| {
+                    if e.is_separator || e.state == EntryState::Unmanaged {
+                        ModMeta::default()
+                    } else {
+                        ModMeta::read(&instance.mod_path(&e.name)).unwrap_or_default()
+                    }
+                })
+                .collect()
+        },
+        || {
+            let candidates: Vec<(&Path, Option<ScanResult>)> = origin_dirs
+                .iter()
+                .map(|(_, d)| (d.as_path(), all.remove(&key(d))))
+                .collect();
+            candidates
+                .into_par_iter()
+                .map(|(dir, scan)| scan.filter(|s| still_valid(dir, s)))
+                .collect()
+        },
+    );
+    stats.meta_and_validate_ms = ms(t1.elapsed());
+
+    // Rescan stale or uncached folders.
+    let t2 = Instant::now();
+    let stale: Vec<usize> = (0..origin_dirs.len())
+        .filter(|&i| cached[i].is_none())
+        .collect();
+    let rescanned: Vec<(usize, ScanResult)> = stale
+        .par_iter()
+        .map(|&i| (i, scan_dir(&origin_dirs[i].1)))
+        .collect();
+    stats.scan_ms = ms(t2.elapsed());
+    stats.scanned_origins = rescanned.len() as u32;
+    stats.cached_origins = (origin_dirs.len() - rescanned.len()) as u32;
+    let mut scans = cached;
+    for (i, scan) in &rescanned {
+        scans[*i] = Some(scan.clone());
+    }
+    let scans: Vec<ScanResult> = scans.into_iter().map(Option::unwrap_or_default).collect();
+
+    let t3 = Instant::now();
+    let files: Vec<OriginFiles<'_>> = origin_dirs
+        .iter()
+        .zip(&scans)
+        .map(|((name, _), s)| OriginFiles {
+            name,
+            files: &s.files,
+        })
+        .collect();
+    let tree = FileTree::from_files(&files);
+    let summary = tree.conflict_summary();
+    stats.tree_ms = ms(t3.elapsed());
+    stats.files = tree.file_count() as u32;
+    stats.conflicted_files = summary.iter().map(|s| s.winning).sum();
+
+    let t4 = Instant::now();
+    if let Some(c) = cache.as_mut()
+        && !rescanned.is_empty()
+    {
+        let keys: Vec<String> = rescanned
+            .iter()
+            .map(|(i, _)| key(&origin_dirs[*i].1))
+            .collect();
+        let store: Vec<(&str, &ScanResult)> = keys
+            .iter()
+            .zip(&rescanned)
+            .map(|(k, (_, s))| (k.as_str(), s))
+            .collect();
+        // Missing folders are not cached; they would be rescanned anyway.
+        let (store, remove): (Vec<_>, Vec<_>) =
+            store.into_iter().partition(|(_, s)| !s.dirs.is_empty());
+        let remove: Vec<&str> = remove.into_iter().map(|(k, _)| k).collect();
+        let _ = c.update(&store, &remove);
+    }
+    stats.cache_write_ms = ms(t4.elapsed());
+
+    let mut next_origin = 0;
+    let mods = entries
+        .into_iter()
+        .zip(metas)
+        .map(|(e, meta)| {
+            let origin = e.is_active().then(|| {
+                next_origin += 1;
+                next_origin - 1
+            });
+            let s = origin.map(|o| summary[o as usize]).unwrap_or_default();
+            ModRow {
+                name: e.name,
+                priority: e.priority,
+                state: e.state,
+                is_separator: e.is_separator,
+                meta,
+                origin,
+                files: s.files,
+                winning: s.winning,
+                losing: s.losing,
+            }
+        })
+        .collect();
+
+    let overwrite_origin = (origin_dirs.len() - 1) as OriginId;
+    stats.total_ms = ms(t0.elapsed());
+    Ok(LoadedProfile {
+        overwrite: summary[overwrite_origin as usize],
+        instance,
+        profile,
+        profiles,
+        mods,
+        categories,
+        tree,
+        overwrite_origin,
+        stats,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn write(path: &Path, contents: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+
+    #[test]
+    fn opens_profile_and_reuses_cache() {
+        let root = std::env::temp_dir().join(format!("striptease-open-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        write(
+            &root.join("ModOrganizer.ini"),
+            "[General]\ngameName=Skyrim Special Edition\nselected_profile=@ByteArray(Default)\n",
+        );
+        write(
+            &root.join("profiles/Default/modlist.txt"),
+            "+High\n-Disabled\n+Low\n*DLC: Dawnguard\n",
+        );
+        write(
+            &root.join("mods/Low/meta.ini"),
+            "[General]\nmodid=42\nversion=1.0\n",
+        );
+        write(&root.join("mods/Low/textures/a.dds"), "");
+        write(&root.join("mods/Low/low.esp"), "");
+        write(&root.join("mods/High/Textures/A.dds"), "");
+        write(&root.join("mods/Disabled/textures/a.dds"), "");
+        write(&root.join("overwrite/SKSE/log.txt"), "");
+
+        let p = open_profile(&root, None, OpenOptions::default()).unwrap();
+        assert_eq!(p.profile, "Default");
+        let names: Vec<&str> = p.mods.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["DLC: Dawnguard", "Low", "Disabled", "High"]);
+        let low = &p.mods[1];
+        assert_eq!(low.meta.mod_id, Some(42));
+        assert_eq!((low.files, low.winning, low.losing), (2, 0, 1));
+        assert_eq!((p.mods[3].winning, p.mods[3].losing), (1, 0));
+        assert_eq!(p.mods[2].origin, None);
+        assert_eq!(p.overwrite.files, 1);
+        assert_eq!(p.stats.scanned_origins, 3);
+        assert!(p.tree.contains("skse/log.txt"));
+
+        // Second open: everything from the cache.
+        let p = open_profile(&root, None, OpenOptions::default()).unwrap();
+        assert_eq!((p.stats.cached_origins, p.stats.scanned_origins), (3, 0));
+        assert_eq!(p.stats.files, 3);
+
+        // A new file in a nested folder invalidates only that mod.
+        std::thread::sleep(Duration::from_millis(20));
+        write(&root.join("mods/High/Textures/new.dds"), "");
+        let p = open_profile(&root, None, OpenOptions::default()).unwrap();
+        assert_eq!((p.stats.cached_origins, p.stats.scanned_origins), (2, 1));
+        assert!(p.tree.contains("textures/new.dds"));
+        assert_eq!(
+            p.origin_dir(p.mods[3].origin.unwrap()),
+            root.join("mods/High")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}

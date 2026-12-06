@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-thiserror.workspace = true
-serde.workspace = true
 rayon.workspace = true
-striptease-core.workspace = true
+rustc-hash.workspace = true
+smallvec.workspace = true
+hashbrown.workspace = true

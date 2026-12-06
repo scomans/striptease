@@ -12,3 +12,5 @@ serde_json.workspace = true
 striptease-core.workspace = true
 striptease-tree.workspace = true
 striptease-skse.workspace = true
+striptease-index.workspace = true
+striptease-game.workspace = true

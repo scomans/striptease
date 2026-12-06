@@ -1,0 +1,79 @@
+//! Numbered schema migrations. Never edit a released migration; append a new one.
+
+use rusqlite::Connection;
+
+use crate::{KnowledgeError, Result};
+
+const MIGRATIONS: &[&str] = &[
+    // 1: initial schema
+    "CREATE TABLE mods (
+         id           INTEGER PRIMARY KEY,
+         name         TEXT NOT NULL UNIQUE,
+         created_at   INTEGER NOT NULL,
+         notes        TEXT NOT NULL DEFAULT '',
+         archive_json TEXT,
+         fomod_json   TEXT
+     );
+     CREATE TABLE tags (
+         mod_id INTEGER NOT NULL REFERENCES mods(id) ON DELETE CASCADE,
+         tag    TEXT NOT NULL,
+         PRIMARY KEY (mod_id, tag)
+     ) WITHOUT ROWID;
+     CREATE INDEX tags_by_tag ON tags(tag);
+     CREATE TABLE analysis (
+         mod_id      INTEGER NOT NULL REFERENCES mods(id) ON DELETE CASCADE,
+         kind        TEXT NOT NULL,
+         data_json   TEXT NOT NULL,
+         computed_at INTEGER NOT NULL,
+         PRIMARY KEY (mod_id, kind)
+     ) WITHOUT ROWID;
+     CREATE TABLE change_history (
+         id           INTEGER PRIMARY KEY,
+         at           INTEGER NOT NULL,
+         actor        TEXT NOT NULL,
+         reason       TEXT NOT NULL,
+         changes_json TEXT NOT NULL
+     );",
+];
+
+pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
+
+/// Applies all pending migrations, each in its own transaction.
+pub fn migrate(conn: &mut Connection) -> Result<()> {
+    let current: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if current > SCHEMA_VERSION {
+        return Err(KnowledgeError::TooNew {
+            found: current,
+            supported: SCHEMA_VERSION,
+        });
+    }
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", i as i64 + 1)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_from_scratch_and_is_idempotent() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
+        migrate(&mut conn).unwrap();
+        let v: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, SCHEMA_VERSION);
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        assert!(matches!(
+            migrate(&mut conn),
+            Err(KnowledgeError::TooNew { .. })
+        ));
+    }
+}

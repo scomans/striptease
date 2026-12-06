@@ -1,0 +1,172 @@
+//! Reader for `mods/<mod>/meta.ini`.
+//!
+//! Only the fields needed for lists and analysis are decoded. Large values such as
+//! `nexusDescription` are skipped without unescaping them.
+
+use std::fs;
+use std::path::Path;
+
+use serde::Serialize;
+
+use crate::qtini::QtIni;
+
+/// Nexus mod/file pair from the `[installedFiles]` array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledFile {
+    pub mod_id: i64,
+    pub file_id: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModMeta {
+    pub game_name: String,
+    /// Nexus mod id; `None` when missing or `0`.
+    pub mod_id: Option<i64>,
+    pub version: String,
+    pub newest_version: String,
+    pub ignored_version: String,
+    pub categories: Vec<u32>,
+    pub primary_category: Option<u32>,
+    pub installation_file: String,
+    pub repository: String,
+    pub url: String,
+    pub has_notes: bool,
+    pub endorsed: Option<i64>,
+    pub tracked: Option<i64>,
+    pub installed_files: Vec<InstalledFile>,
+}
+
+const GENERAL_KEYS: &[&str] = &[
+    "gameName",
+    "modid",
+    "version",
+    "newestVersion",
+    "ignoredVersion",
+    "category",
+    "installationFile",
+    "repository",
+    "url",
+    "notes",
+    "comments",
+    "endorsed",
+    "tracked",
+];
+
+impl ModMeta {
+    /// Reads `meta.ini` from a mod folder. A missing file yields default metadata.
+    pub fn read(mod_dir: &Path) -> std::io::Result<Self> {
+        match fs::read(mod_dir.join("meta.ini")) {
+            Ok(bytes) => Ok(Self::parse(&String::from_utf8_lossy(&bytes))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn parse(text: &str) -> Self {
+        let ini = QtIni::parse_filtered(text, |section, key| match section {
+            "General" => GENERAL_KEYS.contains(&key),
+            "installedFiles" => true,
+            _ => false,
+        });
+        let get = |k: &str| ini.get("General", k).unwrap_or_default().to_string();
+        let int = |k: &str| ini.get("General", k).and_then(|v| v.trim().parse().ok());
+
+        // MO2 writes `category="11,4,"`: comma-separated, first entry is the primary one.
+        let categories: Vec<u32> = ini
+            .get("General", "category")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|c| c.trim().parse().ok())
+            .filter(|&c| c > 0)
+            .collect();
+
+        let installed_files = ini
+            .array("installedFiles")
+            .into_iter()
+            .filter_map(|e| {
+                Some(InstalledFile {
+                    mod_id: e.get("modid")?.parse().ok()?,
+                    file_id: e.get("fileid")?.parse().ok()?,
+                })
+            })
+            .collect();
+
+        Self {
+            game_name: get("gameName"),
+            mod_id: int("modid").filter(|&id| id > 0),
+            version: get("version"),
+            newest_version: get("newestVersion"),
+            ignored_version: get("ignoredVersion"),
+            primary_category: categories.first().copied(),
+            categories,
+            installation_file: get("installationFile"),
+            repository: get("repository"),
+            url: get("url"),
+            has_notes: ["notes", "comments"]
+                .iter()
+                .any(|k| ini.get("General", k).is_some_and(|v| !v.trim().is_empty())),
+            endorsed: int("endorsed"),
+            tracked: int("tracked"),
+            installed_files,
+        }
+    }
+
+    /// True if Nexus reports a newer version that the user did not choose to ignore.
+    pub fn update_available(&self) -> bool {
+        !self.newest_version.is_empty()
+            && self.newest_version != self.version
+            && self.newest_version != self.ignored_version
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"[General]
+gameName=SkyrimSE
+modid=138716
+version=1.0.0.0
+newestVersion=1.1.0.0
+category="11,4,"
+installationFile=AI voice-138716-1-1736596953.zip
+repository=Nexus
+notes=
+comments=
+nexusDescription="[size=5]very long \"text\"[/size]\n<br />"
+endorsed=0
+color=@Variant(\0\0\0\x43\0\xff\xff\0\0\0\0\0\0\0\0)
+
+[installedFiles]
+size=1
+1\modid=138716
+1\fileid=581952
+"#;
+
+    #[test]
+    fn parses_relevant_fields() {
+        let m = ModMeta::parse(SAMPLE);
+        assert_eq!(m.mod_id, Some(138716));
+        assert_eq!(m.categories, vec![11, 4]);
+        assert_eq!(m.primary_category, Some(11));
+        assert_eq!(m.installation_file, "AI voice-138716-1-1736596953.zip");
+        assert!(!m.has_notes);
+        assert!(m.update_available());
+        assert_eq!(
+            m.installed_files,
+            vec![InstalledFile {
+                mod_id: 138716,
+                file_id: 581952
+            }]
+        );
+    }
+
+    #[test]
+    fn empty_meta_is_default() {
+        let m = ModMeta::parse("");
+        assert_eq!(m, ModMeta::default());
+        assert!(!m.update_available());
+    }
+}

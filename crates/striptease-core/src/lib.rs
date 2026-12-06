@@ -1,9 +1,14 @@
-//! Core model of S.T.R.I.P.T.E.A.S.E.: MO2 instances, profiles and mod lists.
+//! Core model of S.T.R.I.P.T.E.A.S.E.: MO2 instances, profiles, mod lists and metadata.
 
+pub mod categories;
+pub mod fsutil;
 pub mod instance;
+pub mod meta;
 pub mod modlist;
 pub mod paths;
 pub mod qtini;
 
-pub use instance::{Executable, Instance, InstanceError};
+pub use categories::Category;
+pub use instance::{DEFAULT_PROFILE, Executable, Instance, InstanceError, NewInstance};
+pub use meta::ModMeta;
 pub use modlist::{EntryState, ModEntry};

@@ -1,0 +1,20 @@
+[package]
+name = "striptease-index"
+description = "Index cache (.striptease/index.db) and fast loading of instance profiles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Compile SQLite from source. Enabled for release and Windows builds; development
+# builds on Linux link the system libsqlite3.
+bundled-sqlite = ["rusqlite/bundled"]
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+rayon.workspace = true
+rusqlite.workspace = true
+striptease-core.workspace = true
+striptease-tree.workspace = true

@@ -4,6 +4,8 @@
 //!   striptease-spike instance <instance-dir>
 //!   striptease-spike tree <instance-dir> [profile]
 //!   striptease-spike skse <instance-dir> [profile] [--target 1.6.1179]
+//!   striptease-spike games
+//!   striptease-spike open <instance-dir> [profile] [--no-cache]   (Phase 1 loader)
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -12,11 +14,19 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use striptease_core::Instance;
 use striptease_skse::{Compatibility, PluginInfo, RuntimeVersion, compatibility};
-use striptease_tree::{FileTree, OriginSource};
+use striptease_tree::{FileTree, OriginSource, OriginSummary};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (cmd, rest) = args.split_first().context("missing command")?;
+    if cmd == "games" {
+        let env = striptease_game::Env::from_system();
+        for g in striptease_game::detect(&env) {
+            println!("{}", serde_json::to_string(&g)?);
+            println!("  saves: {:?}", g.saves_dir(&env));
+        }
+        return Ok(());
+    }
     let dir = rest.first().context("missing instance directory")?;
     let instance = Instance::open(dir)?;
     let profile = rest
@@ -28,6 +38,15 @@ fn main() -> Result<()> {
     match cmd.as_str() {
         "instance" => cmd_instance(&instance),
         "tree" => cmd_tree(&instance, &profile).map(|_| ()),
+        "open" => {
+            let opts = striptease_index::OpenOptions {
+                use_cache: !rest.iter().any(|a| a == "--no-cache"),
+            };
+            let p = striptease_index::open_profile(dir.as_ref(), Some(&profile), opts)?;
+            println!("{}", serde_json::to_string_pretty(&p.stats)?);
+            println!("mods: {}", p.mods.len());
+            Ok(())
+        }
         "skse" => {
             let target = rest
                 .iter()
@@ -88,17 +107,20 @@ fn cmd_tree(instance: &Instance, profile: &str) -> Result<FileTree> {
     println!(
         "merge              {:?} -> {} unique paths",
         stats.merge,
-        tree.files.len()
+        tree.file_count()
     );
     println!("conflicted paths   {conflicted}");
     println!("total              {:?}", t0.elapsed());
 
-    let mut summary: Vec<(usize, (u32, u32))> =
+    let mut summary: Vec<(usize, OriginSummary)> =
         tree.conflict_summary().into_iter().enumerate().collect();
-    summary.sort_by_key(|(_, (w, l))| std::cmp::Reverse(w + l));
+    summary.sort_by_key(|(_, s)| std::cmp::Reverse(s.winning + s.losing));
     println!("\ntop conflicting origins (wins / losses):");
-    for (id, (w, l)) in summary.iter().take(10) {
-        println!("  {:>6} / {:<6} {}", w, l, tree.origins[*id].name);
+    for (id, s) in summary.iter().take(10) {
+        println!(
+            "  {:>6} / {:<6} {}",
+            s.winning, s.losing, tree.origins[*id].name
+        );
     }
     Ok(tree)
 }
@@ -110,26 +132,21 @@ fn cmd_skse(instance: &Instance, profile: &str, target: Option<RuntimeVersion>) 
     let tree = cmd_tree(instance, profile)?;
 
     let t0 = Instant::now();
-    let dlls: Vec<(String, PathBuf, String)> = tree
-        .files
+    let plugin_dir = tree.lookup("skse/plugins");
+    let dlls: Vec<(String, PathBuf, String)> = plugin_dir
+        .map(|d| tree.children(d))
+        .unwrap_or_default()
         .iter()
-        .filter(|(key, _)| {
-            key.starts_with("skse/plugins/")
-                && key.ends_with(".dll")
-                && key.matches('/').count() == 2
-        })
-        .map(|(_, e)| {
-            let origin = &tree.origins[e.winner() as usize].name;
+        .filter(|&&n| !tree.is_dir(n) && tree.name(n).to_lowercase().ends_with(".dll"))
+        .filter_map(|&n| {
+            let origin = &tree.origins[tree.winner(n)? as usize].name;
             let dir = if origin == "Overwrite" {
                 instance.overwrite_dir.clone()
             } else {
                 instance.mod_path(origin)
             };
-            (
-                origin.clone(),
-                dir.join(&*e.display_path),
-                e.display_path.to_string(),
-            )
+            let rel = tree.path(n);
+            Some((origin.clone(), dir.join(&rel), rel))
         })
         .collect();
     let paths: Vec<PathBuf> = dlls.iter().map(|(_, p, _)| p.clone()).collect();
@@ -137,9 +154,7 @@ fn cmd_skse(instance: &Instance, profile: &str, target: Option<RuntimeVersion>) 
     let analyze = t0.elapsed();
 
     let report = |runtime: RuntimeVersion| {
-        let has_al = tree
-            .files
-            .contains_key(format!("skse/plugins/{}", runtime.address_library_file()).as_str());
+        let has_al = tree.contains(&format!("skse/plugins/{}", runtime.address_library_file()));
         let mut by_state: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for ((origin, _, rel), info) in dlls.iter().zip(&infos) {
             let (state, label) = match info {

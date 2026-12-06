@@ -1,0 +1,502 @@
+//! Knowledge base per instance: `<instance>/.striptease/striptease.db` (PLAN 4.6.1).
+//!
+//! Two kinds of data:
+//! - **Recomputable caches** (analysis results): only in SQLite.
+//! - **Irreplaceable data** (notes, tags, archive origin, FOMOD choices): in SQLite and,
+//!   after every change, as `.striptease/mods/<mod>.json`. If the database is lost or
+//!   corrupt, a fresh one is rebuilt from these files on open.
+//!
+//! Schema changes are numbered migrations tracked with `PRAGMA user_version`.
+
+mod migrations;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use striptease_core::fsutil::write_atomic;
+
+pub use migrations::SCHEMA_VERSION;
+
+#[derive(Debug, thiserror::Error)]
+pub enum KnowledgeError {
+    #[error("database: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("i/o error at {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("database schema {found} is newer than supported ({supported})")]
+    TooNew { found: i64, supported: i64 },
+}
+
+pub type Result<T> = std::result::Result<T, KnowledgeError>;
+
+/// Where a mod was installed from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveInfo {
+    pub name: String,
+    pub size: Option<i64>,
+    /// Hex digest (algorithm prefix, e.g. `xxh3:…`).
+    pub hash: Option<String>,
+    pub nexus_mod_id: Option<i64>,
+    pub nexus_file_id: Option<i64>,
+}
+
+/// Recorded FOMOD installer choices (filled by the installer in Phase 5).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FomodChoice {
+    pub module_name: String,
+    pub module_version: String,
+    pub config_hash: String,
+    /// Steps, groups, selected options, flags and produced files.
+    pub selection: serde_json::Value,
+    pub recorded_at: i64,
+}
+
+/// Irreplaceable data of one mod; also the format of `.striptease/mods/<mod>.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModRecord {
+    /// Format version of the JSON file.
+    #[serde(default)]
+    pub format: u32,
+    pub name: String,
+    #[serde(default)]
+    pub archive: Option<ArchiveInfo>,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub fomod: Option<FomodChoice>,
+}
+
+const JSON_FORMAT: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeEntry {
+    pub id: i64,
+    pub at: i64,
+    pub actor: String,
+    pub reason: String,
+    pub changes: serde_json::Value,
+}
+
+pub struct Knowledge {
+    conn: Connection,
+    mods_dir: PathBuf,
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn io(path: &Path) -> impl FnOnce(std::io::Error) -> KnowledgeError + '_ {
+    move |source| KnowledgeError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+/// File name for a mod's JSON backup: Windows-safe, with a hash suffix when characters
+/// had to be replaced (so different names never collide).
+pub fn json_file_name(mod_name: &str) -> String {
+    let safe: String = mod_name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let safe = safe.trim_end_matches(['.', ' ']);
+    if safe == mod_name {
+        format!("{safe}.json")
+    } else {
+        // FNV-1a: stable across platforms and versions.
+        let hash = mod_name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+        format!("{safe}-{:08x}.json", hash as u32)
+    }
+}
+
+impl Knowledge {
+    /// Opens (or creates) the knowledge base in `data_dir` (the instance's `.striptease`).
+    /// A corrupt database is moved aside and rebuilt from the JSON backups.
+    pub fn open(data_dir: &Path) -> Result<Self> {
+        let mods_dir = data_dir.join("mods");
+        fs::create_dir_all(&mods_dir).map_err(io(&mods_dir))?;
+        let db = data_dir.join("striptease.db");
+        let conn = match Self::connect(&db) {
+            Ok(c) => c,
+            Err(KnowledgeError::TooNew { found, supported }) => {
+                return Err(KnowledgeError::TooNew { found, supported });
+            }
+            Err(_) => {
+                let aside = data_dir.join(format!("striptease.db.corrupt-{}", now()));
+                fs::rename(&db, &aside).map_err(io(&db))?;
+                Self::connect(&db)?
+            }
+        };
+        let mut kb = Self { conn, mods_dir };
+        let empty: i64 = kb
+            .conn
+            .query_row("SELECT COUNT(*) FROM mods", [], |r| r.get(0))?;
+        if empty == 0 {
+            kb.import_json()?;
+        }
+        Ok(kb)
+    }
+
+    fn connect(db: &Path) -> Result<Connection> {
+        let mut conn = Connection::open(db)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", true)?;
+        migrations::migrate(&mut conn)?;
+        Ok(conn)
+    }
+
+    pub fn schema_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))?)
+    }
+
+    fn mod_id(&self, name: &str) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO mods (name, created_at) VALUES (?1, ?2) ON CONFLICT(name) DO NOTHING",
+            params![name, now()],
+        )?;
+        Ok(self
+            .conn
+            .query_row("SELECT id FROM mods WHERE name = ?1", [name], |r| r.get(0))?)
+    }
+
+    /// Irreplaceable data of a mod (default if unknown).
+    pub fn mod_record(&self, name: &str) -> Result<ModRecord> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT id, archive_json, notes, fomod_json FROM mods WHERE name = ?1",
+                [name],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((id, archive, notes, fomod)) = row else {
+            return Ok(ModRecord {
+                format: JSON_FORMAT,
+                name: name.to_string(),
+                ..Default::default()
+            });
+        };
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT tag FROM tags WHERE mod_id = ?1 ORDER BY tag")?;
+        let tags = stmt
+            .query_map([id], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(ModRecord {
+            format: JSON_FORMAT,
+            name: name.to_string(),
+            archive: archive.map(|a| serde_json::from_str(&a)).transpose()?,
+            notes,
+            tags,
+            fomod: fomod.map(|f| serde_json::from_str(&f)).transpose()?,
+        })
+    }
+
+    pub fn set_notes(&mut self, name: &str, notes: &str) -> Result<()> {
+        let id = self.mod_id(name)?;
+        self.conn.execute(
+            "UPDATE mods SET notes = ?2 WHERE id = ?1",
+            params![id, notes],
+        )?;
+        self.export_mod(name)
+    }
+
+    pub fn set_tags(&mut self, name: &str, tags: &[String]) -> Result<()> {
+        let id = self.mod_id(name)?;
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM tags WHERE mod_id = ?1", [id])?;
+        for t in tags {
+            tx.execute(
+                "INSERT OR IGNORE INTO tags (mod_id, tag) VALUES (?1, ?2)",
+                params![id, t],
+            )?;
+        }
+        tx.commit()?;
+        self.export_mod(name)
+    }
+
+    pub fn set_archive(&mut self, name: &str, archive: &ArchiveInfo) -> Result<()> {
+        let id = self.mod_id(name)?;
+        self.conn.execute(
+            "UPDATE mods SET archive_json = ?2 WHERE id = ?1",
+            params![id, serde_json::to_string(archive)?],
+        )?;
+        self.export_mod(name)
+    }
+
+    pub fn set_fomod(&mut self, name: &str, fomod: &FomodChoice) -> Result<()> {
+        let id = self.mod_id(name)?;
+        self.conn.execute(
+            "UPDATE mods SET fomod_json = ?2 WHERE id = ?1",
+            params![id, serde_json::to_string(fomod)?],
+        )?;
+        self.export_mod(name)
+    }
+
+    /// Mods carrying a tag.
+    pub fn mods_with_tag(&self, tag: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT m.name FROM tags t JOIN mods m ON m.id = t.mod_id WHERE t.tag = ?1 ORDER BY m.name",
+        )?;
+        let names = stmt
+            .query_map([tag], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(names)
+    }
+
+    // ----- recomputable analysis cache ----------------------------------------------
+
+    pub fn set_analysis(&mut self, name: &str, kind: &str, data: &serde_json::Value) -> Result<()> {
+        let id = self.mod_id(name)?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO analysis (mod_id, kind, data_json, computed_at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, kind, data.to_string(), now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn analysis(&self, name: &str, kind: &str) -> Result<Option<serde_json::Value>> {
+        let json: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT a.data_json FROM analysis a JOIN mods m ON m.id = a.mod_id WHERE m.name = ?1 AND a.kind = ?2",
+                params![name, kind],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+
+    // ----- change history -----------------------------------------------------------
+
+    pub fn record_change(
+        &mut self,
+        actor: &str,
+        reason: &str,
+        changes: &serde_json::Value,
+    ) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO change_history (at, actor, reason, changes_json) VALUES (?1, ?2, ?3, ?4)",
+            params![now(), actor, reason, changes.to_string()],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Most recent changes first.
+    pub fn history(&self, limit: u32) -> Result<Vec<ChangeEntry>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, at, actor, reason, changes_json FROM change_history ORDER BY id DESC LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map([limit], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<(i64, i64, String, String, String)>>>()?;
+        rows.into_iter()
+            .map(|(id, at, actor, reason, json)| {
+                Ok(ChangeEntry {
+                    id,
+                    at,
+                    actor,
+                    reason,
+                    changes: serde_json::from_str(&json)?,
+                })
+            })
+            .collect()
+    }
+
+    // ----- JSON backup --------------------------------------------------------------
+
+    pub fn json_path(&self, name: &str) -> PathBuf {
+        self.mods_dir.join(json_file_name(name))
+    }
+
+    /// Writes `.striptease/mods/<mod>.json`, or removes it when the record is empty.
+    pub fn export_mod(&self, name: &str) -> Result<()> {
+        let record = self.mod_record(name)?;
+        let path = self.json_path(name);
+        let empty = record.archive.is_none()
+            && record.notes.is_empty()
+            && record.tags.is_empty()
+            && record.fomod.is_none();
+        if empty {
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io(&path)(e)),
+            }
+            return Ok(());
+        }
+        let json = serde_json::to_vec_pretty(&record)?;
+        write_atomic(&path, &json).map_err(io(&path))
+    }
+
+    /// Restores irreplaceable data from the JSON backups. Returns the number of mods.
+    pub fn import_json(&mut self) -> Result<usize> {
+        let Ok(entries) = fs::read_dir(&self.mods_dir) else {
+            return Ok(0);
+        };
+        let mut records = Vec::new();
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let bytes = fs::read(&path).map_err(io(&path))?;
+            // Skip unreadable files instead of failing the whole import.
+            if let Ok(r) = serde_json::from_slice::<ModRecord>(&bytes) {
+                records.push(r);
+            }
+        }
+        let tx = self.conn.transaction()?;
+        for r in &records {
+            tx.execute(
+                "INSERT INTO mods (name, created_at, notes, archive_json, fomod_json) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(name) DO UPDATE SET notes = excluded.notes,
+                     archive_json = excluded.archive_json, fomod_json = excluded.fomod_json",
+                params![
+                    r.name,
+                    now(),
+                    r.notes,
+                    r.archive.as_ref().map(serde_json::to_string).transpose()?,
+                    r.fomod.as_ref().map(serde_json::to_string).transpose()?,
+                ],
+            )?;
+            for t in &r.tags {
+                tx.execute(
+                    "INSERT OR IGNORE INTO tags (mod_id, tag) SELECT id, ?2 FROM mods WHERE name = ?1",
+                    params![r.name, t],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(records.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("striptease-kb-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        p
+    }
+
+    #[test]
+    fn stores_exports_and_recovers() {
+        let dir = tmp("recover");
+        {
+            let mut kb = Knowledge::open(&dir).unwrap();
+            assert_eq!(kb.schema_version().unwrap(), SCHEMA_VERSION);
+            kb.set_notes("SkyUI", "needs MCM").unwrap();
+            kb.set_tags("SkyUI", &["ui".into(), "core".into()]).unwrap();
+            kb.set_archive(
+                "SkyUI",
+                &ArchiveInfo {
+                    name: "SkyUI_5_2_SE-12604-5-2SE.7z".into(),
+                    nexus_mod_id: Some(12604),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            kb.set_fomod(
+                "SkyUI",
+                &FomodChoice {
+                    module_name: "SkyUI".into(),
+                    selection: serde_json::json!({"Main": ["Default"]}),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            kb.set_analysis("SkyUI", "skse", &serde_json::json!({"state": "ok"}))
+                .unwrap();
+            kb.record_change("user", "test", &serde_json::json!([{"op": "enable"}]))
+                .unwrap();
+            assert_eq!(kb.mods_with_tag("ui").unwrap(), ["SkyUI"]);
+            assert_eq!(kb.history(10).unwrap()[0].reason, "test");
+            assert!(kb.json_path("SkyUI").is_file());
+        }
+
+        // Destroy the database: irreplaceable data comes back from JSON, caches do not.
+        for suffix in ["", "-wal", "-shm"] {
+            let p = dir.join(format!("striptease.db{suffix}"));
+            if p.exists() {
+                fs::write(&p, b"garbage").unwrap();
+            }
+        }
+        let kb = Knowledge::open(&dir).unwrap();
+        let r = kb.mod_record("SkyUI").unwrap();
+        assert_eq!(r.notes, "needs MCM");
+        assert_eq!(r.tags, ["core", "ui"]);
+        assert_eq!(r.archive.unwrap().nexus_mod_id, Some(12604));
+        assert_eq!(r.fomod.unwrap().selection["Main"][0], "Default");
+        assert_eq!(kb.analysis("SkyUI", "skse").unwrap(), None);
+        assert!(fs::read_dir(&dir).unwrap().flatten().any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("striptease.db.corrupt-")
+        }));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn clearing_data_removes_json() {
+        let dir = tmp("clear");
+        let mut kb = Knowledge::open(&dir).unwrap();
+        kb.set_notes("A", "x").unwrap();
+        assert!(kb.json_path("A").is_file());
+        kb.set_notes("A", "").unwrap();
+        assert!(!kb.json_path("A").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn json_names_are_safe_and_unique() {
+        assert_eq!(json_file_name("SkyUI"), "SkyUI.json");
+        let a = json_file_name("A: B");
+        let b = json_file_name("A? B");
+        assert!(a.starts_with("A_ B-") && b.starts_with("A_ B-"));
+        assert_ne!(a, b);
+    }
+}

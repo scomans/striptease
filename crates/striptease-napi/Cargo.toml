@@ -8,12 +8,17 @@ rust-version.workspace = true
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+# Release and Windows builds compile SQLite from source (see striptease-index).
+bundled-sqlite = ["striptease-index/bundled-sqlite"]
+
 [dependencies]
 napi = { version = "3", default-features = false, features = ["napi8", "serde-json"] }
 napi-derive = "3"
 serde_json.workspace = true
 striptease-core.workspace = true
-striptease-tree.workspace = true
+striptease-game.workspace = true
+striptease-index.workspace = true
 striptease-skse.workspace = true
 
 [build-dependencies]

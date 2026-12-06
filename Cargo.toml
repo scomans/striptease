@@ -3,6 +3,9 @@ resolver = "3"
 members = [
     "crates/striptease-core",
     "crates/striptease-tree",
+    "crates/striptease-index",
+    "crates/striptease-game",
+    "crates/striptease-knowledge",
     "crates/striptease-skse",
     "crates/striptease-napi",
     "crates/striptease-deploy",
@@ -24,9 +27,16 @@ rayon = "1.12"
 object = { version = "0.41", default-features = false, features = ["read_core", "pe", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+rustc-hash = "2"
+hashbrown = "0.17"
+smallvec = "1"
+rusqlite = "0.43"
 striptease-core = { path = "crates/striptease-core" }
 striptease-tree = { path = "crates/striptease-tree" }
 striptease-skse = { path = "crates/striptease-skse" }
+striptease-index = { path = "crates/striptease-index" }
+striptease-game = { path = "crates/striptease-game" }
+striptease-knowledge = { path = "crates/striptease-knowledge" }
 
 [profile.release]
 lto = "thin"

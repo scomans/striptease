@@ -89,16 +89,16 @@ pub fn build_staging(
     fs::create_dir_all(staging_dir)?;
 
     let casing = DirCasing::new(data_dir);
-    let entries: Vec<_> = tree.files.values().collect();
+    // (display path, winning origin) of every file.
+    let entries: Vec<(String, usize)> = tree
+        .files()
+        .filter_map(|n| Some((tree.path(n), tree.winner(n)? as usize)))
+        .collect();
 
     // Create directories first (sequentially, deduplicated), then link files in parallel.
     let mut dirs: Vec<String> = entries
         .iter()
-        .filter_map(|e| {
-            e.display_path
-                .rsplit_once('/')
-                .map(|(d, _)| casing.resolve(d))
-        })
+        .filter_map(|(path, _)| path.rsplit_once('/').map(|(d, _)| casing.resolve(d)))
         .collect();
     dirs.sort();
     dirs.dedup();
@@ -108,12 +108,9 @@ pub fn build_staging(
 
     let results: Vec<io::Result<bool>> = entries
         .par_iter()
-        .map(|e| {
-            let src = origin_dirs[e.winner() as usize].join(&*e.display_path);
-            let (dir, name) = e
-                .display_path
-                .rsplit_once('/')
-                .unwrap_or(("", &e.display_path));
+        .map(|(path, winner)| {
+            let src = origin_dirs[*winner].join(path);
+            let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
             let dst = staging_dir.join(casing.resolve(dir)).join(name);
             match fs::hard_link(&src, &dst) {
                 Ok(()) => Ok(true),
