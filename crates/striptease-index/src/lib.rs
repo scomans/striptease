@@ -85,6 +85,12 @@ pub struct LoadedProfile {
 }
 
 impl LoadedProfile {
+    /// On-disk path of a file (tree path in display casing) inside an origin's folder,
+    /// resolving folder names case-insensitively.
+    pub fn origin_file(&self, origin: OriginId, rel: &str) -> PathBuf {
+        striptease_core::fsutil::join_case_insensitive(&self.origin_dir(origin), rel)
+    }
+
     /// Folder of an origin in the tree.
     pub fn origin_dir(&self, origin: OriginId) -> PathBuf {
         if origin == self.overwrite_origin {

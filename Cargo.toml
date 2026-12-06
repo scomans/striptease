@@ -7,6 +7,9 @@ members = [
     "crates/striptease-game",
     "crates/striptease-knowledge",
     "crates/striptease-skse",
+    "crates/striptease-plugins",
+    "crates/striptease-loot",
+    "crates/striptease-analysis",
     "crates/striptease-napi",
     "crates/striptease-deploy",
     "crates/striptease-usvfs",
@@ -37,8 +40,17 @@ striptease-skse = { path = "crates/striptease-skse" }
 striptease-index = { path = "crates/striptease-index" }
 striptease-game = { path = "crates/striptease-game" }
 striptease-knowledge = { path = "crates/striptease-knowledge" }
+striptease-plugins = { path = "crates/striptease-plugins" }
+striptease-loot = { path = "crates/striptease-loot" }
+striptease-analysis = { path = "crates/striptease-analysis" }
+striptease-deploy = { path = "crates/striptease-deploy" }
 
 [profile.release]
 lto = "thin"
 codegen-units = 1
 debug = "line-tables-only"
+
+# See vendor/README.md.
+[patch.crates-io]
+stacker = { path = "vendor/stacker" }
+psm = { path = "vendor/psm" }

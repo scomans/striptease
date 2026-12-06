@@ -6,6 +6,8 @@
 //!   striptease-spike skse <instance-dir> [profile] [--target 1.6.1179]
 //!   striptease-spike games
 //!   striptease-spike open <instance-dir> [profile] [--no-cache]   (Phase 1 loader)
+//!   striptease-spike analyze <instance-dir> [profile] [--masterlist F] [--prelude F]
+//!                    [--target next|1.6.1170]                         (Phase 2 analysis)
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -55,6 +57,104 @@ fn main() -> Result<()> {
                 .map(|s| parse_version(s))
                 .transpose()?;
             cmd_skse(&instance, &profile, target)
+        }
+        "analyze" => {
+            let arg = |name: &str| {
+                rest.iter()
+                    .position(|a| a == name)
+                    .and_then(|i| rest.get(i + 1))
+                    .cloned()
+            };
+            let t0 = Instant::now();
+            let p = striptease_index::open_profile(
+                dir.as_ref(),
+                Some(&profile),
+                striptease_index::OpenOptions::default(),
+            )?;
+            let open_ms = t0.elapsed().as_secs_f64() * 1000.0;
+            let a = striptease_analysis::analyze(
+                &p,
+                &striptease_analysis::AnalysisOptions {
+                    masterlist: arg("--masterlist").map(PathBuf::from),
+                    prelude: arg("--prelude").map(PathBuf::from),
+                    language: "en".into(),
+                },
+            );
+            println!(
+                "open {open_ms:.1} ms, analysis {}",
+                serde_json::to_string(&a.timings)?
+            );
+            println!("plugins: {}", serde_json::to_string(&a.plugins.stats)?);
+            let problems: Vec<_> = a
+                .plugins
+                .plugins
+                .iter()
+                .filter(|p| p.has_problem())
+                .collect();
+            println!("plugins with problems: {}", problems.len());
+            for p in problems.iter().take(5) {
+                println!(
+                    "  {} missing={:?} late={:?} err={:?}",
+                    p.name, p.missing_masters, p.late_masters, p.error
+                );
+            }
+            let report = a
+                .skse_report(arg("--target").as_deref())
+                .map_err(anyhow::Error::msg)?;
+            println!(
+                "skse: game {:?}, skse {:?}, AL {:?} present={}, counts {:?}",
+                report.game_runtime,
+                report.skse_runtimes,
+                report.address_library_file,
+                report.address_library_present,
+                report.counts
+            );
+            println!("  broken mods now: {}", report.broken_mods.len());
+            if let Some(t) = &report.target {
+                println!(
+                    "  target {} ({}): {} mods break, counts {:?}",
+                    t.runtime,
+                    if t.unknown_future {
+                        "next update"
+                    } else {
+                        "known"
+                    },
+                    report.breaking_mods.len(),
+                    report.target_counts
+                );
+            }
+            println!("  candidate targets: {:?}", report.candidate_targets);
+            for d in report.dlls.iter().filter(|d| d.error.is_some()).take(3) {
+                println!("  error: {} ({}): {:?}", d.file, d.mod_name, d.error);
+            }
+            match &a.loot {
+                Ok(l) => {
+                    let dirty = l.plugins.iter().filter(|p| !p.dirty.is_empty()).count();
+                    let warn = l
+                        .plugins
+                        .iter()
+                        .filter(|p| p.worst() >= Some(striptease_loot::Severity::Warn))
+                        .count();
+                    println!(
+                        "loot: {:.0} ms, {} general, {} plugins with entries, {dirty} dirty, {warn} warn/error",
+                        l.elapsed_ms,
+                        l.general.len(),
+                        l.plugins.len()
+                    );
+                }
+                Err(e) => println!("loot: {e}"),
+            }
+            println!("whiteouts in overwrite: {}", a.whiteouts.len());
+            let flagged = a
+                .mods
+                .iter()
+                .filter(|m| m.plugin_problem || m.skse.is_some_and(|s| s.is_broken()) || m.dirty)
+                .count();
+            println!(
+                "mods with findings: {flagged}; fully overwritten: {}",
+                a.mods.iter().filter(|m| m.fully_overwritten).count()
+            );
+            Ok(())
         }
         other => bail!("unknown command: {other}"),
     }

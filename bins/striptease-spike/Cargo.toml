@@ -14,3 +14,5 @@ striptease-tree.workspace = true
 striptease-skse.workspace = true
 striptease-index.workspace = true
 striptease-game.workspace = true
+striptease-analysis.workspace = true
+striptease-loot.workspace = true

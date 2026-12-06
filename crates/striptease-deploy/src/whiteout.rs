@@ -108,9 +108,14 @@ mod imp {
 
 /// Lists every deletion marker below `upper`. A missing folder yields an empty list.
 pub fn find_whiteouts(upper: &Path) -> Vec<Whiteout> {
-    let mut out = Vec::new();
+    #[cfg(not(unix))]
+    {
+        let _ = upper;
+        Vec::new()
+    }
     #[cfg(unix)]
     {
+        let mut out = Vec::new();
         let mut stack = vec![(upper.to_path_buf(), String::new())];
         while let Some((dir, prefix)) = stack.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -139,16 +144,15 @@ pub fn find_whiteouts(upper: &Path) -> Vec<Whiteout> {
             }
         }
         out.sort_by(|a, b| a.path.cmp(&b.path));
+        out
     }
-    #[cfg(not(unix))]
-    let _ = upper;
-    out
 }
 
 /// Removes the given markers (paths as returned by [`find_whiteouts`]). Each path is
 /// checked again first; regular files and folders are never deleted. Returns the
 /// number of removed markers.
 pub fn remove_whiteouts(upper: &Path, paths: &[String]) -> io::Result<usize> {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut removed = 0;
     for rel in paths {
         let rel_path = Path::new(rel);

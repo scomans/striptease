@@ -6,6 +6,8 @@
 //! of compatible game runtimes. Older SE-only plugins export just the function
 //! `SKSEPlugin_Query`; SKSE for AE (1.6.x) refuses to load those.
 
+pub mod report;
+
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -229,7 +231,10 @@ pub fn installed_skse_runtimes(game_dir: &Path) -> Vec<RuntimeVersion> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_lowercase();
-            let ver = name.strip_prefix("skse64_")?.strip_suffix(".dll")?;
+            let ver = name
+                .strip_prefix("skse64_")
+                .or_else(|| name.strip_prefix("sksevr_"))?
+                .strip_suffix(".dll")?;
             let parts: Vec<u32> = ver
                 .split('_')
                 .map(|p| p.parse().ok())

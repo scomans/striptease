@@ -184,26 +184,6 @@ fn link_or_copy(src: &Path, dst: &Path) -> io::Result<bool> {
     }
 }
 
-/// Finds `rel` below `root`, comparing each path component case-insensitively.
-fn resolve_case(root: &Path, rel: &str) -> Option<PathBuf> {
-    let mut cur = root.to_path_buf();
-    for part in rel.split('/') {
-        let direct = cur.join(part);
-        if direct.exists() {
-            cur = direct;
-            continue;
-        }
-        let lower = part.to_lowercase();
-        let found = fs::read_dir(&cur).ok()?.flatten().find(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.to_lowercase() == lower)
-        })?;
-        cur = found.path();
-    }
-    Some(cur)
-}
-
 /// Links `todo` into the staging folder (replacing existing files). Returns
 /// (hardlinked, copied, created dirs).
 fn link_all(input: &StageInput<'_>, todo: &[&Entry]) -> io::Result<(usize, usize, usize)> {
@@ -225,13 +205,10 @@ fn link_all(input: &StageInput<'_>, todo: &[&Entry]) -> io::Result<(usize, usize
                 // The tree shows each folder in the casing of the highest-priority mod
                 // that has it; the winning mod may spell it differently.
                 Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                    match resolve_case(root, &e.src) {
-                        Some(real) => link_or_copy(&real, &dst),
-                        None => Err(io::Error::new(
-                            err.kind(),
-                            format!("{}: {err}", root.join(&e.src).display()),
-                        )),
-                    }
+                    let real = striptease_core::fsutil::join_case_insensitive(root, &e.src);
+                    link_or_copy(&real, &dst).map_err(|err| {
+                        io::Error::new(err.kind(), format!("{}: {err}", real.display()))
+                    })
                 }
                 r => r,
             }

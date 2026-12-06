@@ -1,0 +1,13 @@
+[package]
+name = "striptease-loot"
+description = "LOOT metadata: masterlist, messages, dirty plugins (via libloot)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+rayon.workspace = true
+libloot = "0.29.8"

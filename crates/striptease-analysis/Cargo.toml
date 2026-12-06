@@ -1,0 +1,20 @@
+[package]
+name = "striptease-analysis"
+description = "Combined profile analysis: plugins, SKSE, LOOT, overwrite markers, per-mod states"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+rayon.workspace = true
+serde_json.workspace = true
+striptease-core.workspace = true
+striptease-tree.workspace = true
+striptease-index.workspace = true
+striptease-game.workspace = true
+striptease-skse.workspace = true
+striptease-plugins.workspace = true
+striptease-loot.workspace = true
+striptease-deploy.workspace = true

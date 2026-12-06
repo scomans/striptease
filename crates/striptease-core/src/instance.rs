@@ -145,6 +145,17 @@ impl Instance {
         Ok(modlist::parse(&read(&path)?))
     }
 
+    /// Contents of a profile's `plugins.txt` and `loadorder.txt` (each `None` if missing).
+    pub fn plugin_files(&self, profile: &str) -> (Option<String>, Option<String>) {
+        let dir = self.profiles_dir.join(profile);
+        let read = |name: &str| {
+            fs::read(dir.join(name))
+                .ok()
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+        };
+        (read("plugins.txt"), read("loadorder.txt"))
+    }
+
     pub fn mod_path(&self, name: &str) -> PathBuf {
         self.mods_dir.join(name)
     }

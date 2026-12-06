@@ -6,9 +6,11 @@ pub mod instance;
 pub mod meta;
 pub mod modlist;
 pub mod paths;
+pub mod pluginlist;
 pub mod qtini;
 
 pub use categories::Category;
 pub use instance::{DEFAULT_PROFILE, Executable, Instance, InstanceError, NewInstance};
 pub use meta::ModMeta;
 pub use modlist::{EntryState, ModEntry};
+pub use pluginlist::PluginEntry;

@@ -1,0 +1,18 @@
+[package]
+name = "striptease-plugins"
+description = "Plugin analysis: header, masters, flags, record overrides and FormID conflicts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+bundled-sqlite = ["rusqlite/bundled"]
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+rayon.workspace = true
+rusqlite.workspace = true
+rustc-hash.workspace = true
+memmap2 = "0.9"
