@@ -63,9 +63,15 @@ export interface InstallChoice {
   /** Run the FOMOD wizard (FOMOD archives unless installed as plain files). */
   wizard: boolean;
   enable: boolean;
+  /** Activate the mod's plugins (when the mod is enabled). */
+  plugins: boolean;
+  /** Move the activated plugins where LOOT sorts them. */
+  lootPlace: boolean;
 }
 
 const ENABLE_KEY = 'striptease.install.enable';
+const PLUGINS_KEY = 'striptease.install.plugins';
+const LOOT_PLACE_KEY = 'striptease.install.lootPlace';
 
 @Component({
   selector: 'st-install-dialog',
@@ -158,6 +164,16 @@ const ENABLE_KEY = 'striptease.install.enable';
           Enable after installing
         </label>
       }
+      @if (effectiveMode() !== 'new' || enable()) {
+        <label class="check" title="Plugins (.esp/.esm/.esl) the mod brings along; already active ones stay as they are">
+          <input type="checkbox" [checked]="plugins()" (change)="plugins.set($any($event.target).checked)" />
+          Activate its plugins
+        </label>
+        <label class="check sub" title="Only the newly activated plugins move; the rest of the load order stays as it is">
+          <input type="checkbox" [disabled]="!plugins()" [checked]="lootPlace()" (change)="lootPlace.set($any($event.target).checked)" />
+          Put them where LOOT sorts them
+        </label>
+      }
       <div class="buttons">
         <button type="button" class="st-button ghost" (click)="ref.close()">Cancel</button>
         <button type="submit" class="st-button primary" [disabled]="!!nameError() || (info.kind === 'bain' && !packages().size)">
@@ -209,6 +225,9 @@ const ENABLE_KEY = 'striptease.install.enable';
       gap: var(--st-space-2);
       align-items: center;
     }
+    .check.sub {
+      margin-left: var(--st-space-4);
+    }
     .small {
       font-size: var(--st-font-size-small);
     }
@@ -231,6 +250,8 @@ export class InstallDialog {
   readonly root = signal(this.info.root ?? '');
   readonly packages = signal(new Set(this.defaultPackages()));
   readonly enable = signal(localStorage.getItem(ENABLE_KEY) === '1');
+  readonly plugins = signal(localStorage.getItem(PLUGINS_KEY) === '1');
+  readonly lootPlace = signal(localStorage.getItem(LOOT_PLACE_KEY) !== '0');
   /** New unless the name exists; then replace or merge. */
   readonly effectiveMode = computed<InstallMode>(() => (this.exists() ? (this.mode() === 'new' ? 'replace' : this.mode()) : 'new'));
   readonly wizard = computed(() => this.info.kind === 'fomod' && !this.plain());
@@ -268,6 +289,11 @@ export class InstallDialog {
     if (this.nameError()) return;
     const mode = this.effectiveMode();
     if (mode === 'new') localStorage.setItem(ENABLE_KEY, this.enable() ? '1' : '0');
+    const pluginsShown = mode !== 'new' || this.enable();
+    if (pluginsShown) {
+      localStorage.setItem(PLUGINS_KEY, this.plugins() ? '1' : '0');
+      localStorage.setItem(LOOT_PLACE_KEY, this.lootPlace() ? '1' : '0');
+    }
     this.ref.close({
       name: this.name().trim(),
       mode,
@@ -275,6 +301,8 @@ export class InstallDialog {
       packages: this.info.kind === 'bain' ? this.info.packages.filter((p) => this.packages().has(p)) : undefined,
       wizard: this.wizard(),
       enable: mode === 'new' && this.enable(),
+      plugins: pluginsShown && this.plugins(),
+      lootPlace: this.lootPlace(),
     });
   }
 }
@@ -1013,6 +1041,17 @@ export class Installer {
     }
   }
 
+  /** Activates the plugins of an installed mod (if it is enabled) and places them. */
+  private async activatePlugins(names: string[], place: boolean): Promise<void> {
+    const h = this.handle();
+    if (h === undefined) return;
+    const api = await this.api();
+    this.busy.set(place ? 'Activating the plugins and sorting them in with LOOT…' : 'Activating the plugins…');
+    const res = await this.ws.edit(() => api.addPlugins(h, names, place));
+    if (res?.error) this.ws.editError.set(`The plugins are active, but LOOT could not place them: ${res.error}`);
+    this.ws.afterEdit(undefined, 0);
+  }
+
   private async installOne(file: string, place: Placement, reinstall?: string): Promise<InstallResult | undefined> {
     const h = this.handle();
     if (h === undefined) return undefined;
@@ -1060,6 +1099,7 @@ export class Installer {
     if (!r) return undefined;
     this.ws.afterEdit(r.edit);
     this.downloadsSeq.update((n) => n + 1);
+    if (choice.plugins && r.plugins.length) await this.activatePlugins(r.plugins, choice.lootPlace);
     return r;
   }
 }

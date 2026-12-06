@@ -781,6 +781,26 @@ pub struct InstallResult {
     pub bytes: f64,
     /// FOMOD sources the configuration names but the archive lacks.
     pub missing: Vec<String>,
+    /// Plugin files (`.esp`/`.esm`/`.esl`) at the top of the installed mod.
+    pub plugins: Vec<String>,
+}
+
+/// Plugin files at the top of a mod folder, sorted by name.
+fn mod_plugins(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(dir)
+        .map(|it| {
+            it.flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| {
+                    let l = n.to_lowercase();
+                    l.ends_with(".esp") || l.ends_with(".esm") || l.ends_with(".esl")
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by_key(|n| n.to_lowercase());
+    out
 }
 
 /// Insert position for a new mod: the end of `into`'s block, or `target` moved out of
@@ -924,6 +944,7 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
             files: 0,
             bytes: 0.0,
             missing,
+            plugins: Vec::new(),
         });
     }
     if files.is_empty() {
@@ -1063,6 +1084,7 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
         files: outcome.files as u32,
         bytes: outcome.bytes as f64,
         missing,
+        plugins: mod_plugins(&outcome.mod_dir),
     })
 }
 

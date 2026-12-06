@@ -359,6 +359,15 @@ export interface PluginStatus {
   warnings: string[];
 }
 
+/** Result of activating (and placing) the plugins of an installed mod. */
+export interface AddPluginsResult {
+  activated: number;
+  /** Moved where LOOT sorts them. */
+  placed: boolean;
+  /** Why LOOT could not place them (they are active at the end then). */
+  error: string | null;
+}
+
 export interface LootSortResult {
   moved: number;
   order: string[];
@@ -628,6 +637,8 @@ export type BackendApi = {
   fomodImages(id: number, paths: string[]): Promise<Record<string, string | null>>;
   fomodClose(id: number): void;
   installArchive(handle: number, options: N.InstallOptions): Promise<N.InstallResult>;
+  /** Activates plugins of an installed mod; `place`: where LOOT sorts them (others stay). */
+  addPlugins(handle: number, names: string[], place: boolean): Promise<AddPluginsResult>;
   fomodRecord(handle: number, index: number): FomodRecordInfo;
   setFomodMarker(handle: number, indices: number[], on: boolean): Promise<number>;
   fomodReconstruct(handle: number, indices: number[], force: boolean): Promise<ReconstructResult[]>;

@@ -63,6 +63,17 @@ export async function lootSort(handle: number, apply: boolean): Promise<unknown>
   return native.lootSortPlugins(handle, files.masterlist, files.prelude, apply);
 }
 
+/**
+ * Activates plugins of a freshly installed mod and, with `place`, moves them where LOOT
+ * sorts them. Re-analyzes first, because the analysis lists the plugins.
+ */
+export async function addPlugins(handle: number, names: string[], place: boolean): Promise<unknown> {
+  await analyze(handle, true);
+  const e = sessions.get(handle);
+  const files = masterlistFiles(e ? isVr(e.result) : false);
+  return native.addPlugins(handle, names, place, files.masterlist, files.prelude);
+}
+
 /** Runs the analysis (cached in the session unless `force`). */
 export async function analyze(handle: number, force = false): Promise<AnalysisSummary> {
   const e = sessions.get(handle);

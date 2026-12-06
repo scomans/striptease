@@ -14,6 +14,7 @@ import type {
   FomodView,
   LayoutProposal,
   LootSortResult,
+  AddPluginsResult,
   ModHover,
   PluginStatus,
   LootResult,
@@ -36,7 +37,7 @@ import { native } from './native';
 import { bundledBin, installHelper, installedBin } from './paths';
 import { writeProjectFiles } from './project-files';
 import { launch, launches } from './launch';
-import { analyze, closeSession, edited, editedInstance, lootSort, openUiSession } from './sessions';
+import { addPlugins, analyze, closeSession, edited, editedInstance, lootSort, openUiSession } from './sessions';
 import { serveTerminal } from './terminal';
 
 function endpointFor(port: MessagePortMain): Endpoint {
@@ -177,6 +178,7 @@ const api: BackendApi = {
     edited(h, r.edit);
     return r;
   },
+  addPlugins: async (h, names, place) => edited(h, (await addPlugins(h, names, place)) as AddPluginsResult),
   fomodRecord: (h, index) => native.fomodRecord(h, index) as FomodRecordInfo,
   setFomodMarker: (h, indices, on) => native.setFomodMarker(h, indices, on),
   fomodReconstruct: async (h, indices, force) => (await native.fomodReconstruct(h, indices, force)) as ReconstructResult[],

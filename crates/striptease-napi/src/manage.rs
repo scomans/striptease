@@ -226,6 +226,117 @@ pub fn loot_sort_plugins(
     })
 }
 
+/// Where new plugins go: each one right behind its nearest predecessor in LOOT's order
+/// that is already placed (at the front if it has none). The existing order is kept as
+/// it is; only the new plugins move. Names compare case-insensitively.
+fn place_new(current: &[String], sorted: &[String], new: &HashSet<String>) -> Vec<String> {
+    let key = |n: &str| n.to_lowercase();
+    let mut out: Vec<String> = current
+        .iter()
+        .filter(|n| !new.contains(&key(n)))
+        .cloned()
+        .collect();
+    let mut placed: Vec<String> = Vec::new();
+    for (i, n) in sorted.iter().enumerate() {
+        if !new.contains(&key(n)) {
+            continue;
+        }
+        let at = sorted[..i]
+            .iter()
+            .rev()
+            .find_map(|p| out.iter().position(|x| key(x) == key(p)))
+            .map_or(0, |p| p + 1);
+        out.insert(at, n.clone());
+        placed.push(key(n));
+    }
+    // New plugins LOOT did not sort (unknown to it) stay where they were, at the end.
+    for n in current {
+        if new.contains(&key(n)) && !placed.contains(&key(n)) {
+            out.push(n.clone());
+        }
+    }
+    out
+}
+
+/// Activates plugins (by name), e.g. those of a freshly installed mod, and with `place`
+/// moves the ones it switched on where LOOT sorts them, keeping every other plugin where
+/// it is. Needs an
+/// analysis that already lists them (re-analyze after the install first). Returns
+/// `{ activated, placed, error }`; a LOOT failure leaves the plugins active at their
+/// current place and is reported in `error`.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn add_plugins(
+    handle: u32,
+    names: Vec<String>,
+    place: bool,
+    masterlist: Option<String>,
+    prelude: Option<String>,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let a = s
+            .analysis
+            .read()
+            .map_err(err)?
+            .clone()
+            .ok_or_else(|| err("the profile has not been analyzed yet"))?;
+        let _guard = s.shared.edit_lock.lock().map_err(err)?;
+        let mut order = plugin_order(&s)?;
+        let wanted: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+        let mut new: HashSet<String> = HashSet::new();
+        let mut activated = 0;
+        for p in &mut order {
+            let k = p.entry.name.to_lowercase();
+            // Only plugins that were off are new: already active ones keep their place.
+            if !p.entry.implicit && !p.entry.active && wanted.contains(&k) {
+                p.entry.active = true;
+                activated += 1;
+                new.insert(k);
+            }
+        }
+        if new.is_empty() {
+            return Ok(Json(
+                json!({ "activated": 0, "placed": false, "error": null }),
+            ));
+        }
+        let mut error: Option<String> = None;
+        let mut placed = false;
+        if place {
+            let opts = AnalysisOptions {
+                masterlist: masterlist.map(PathBuf::from),
+                prelude: prelude.map(PathBuf::from),
+                language: "en".into(),
+            };
+            let input: Vec<(String, bool)> = order
+                .iter()
+                .map(|p| (p.entry.name.clone(), p.entry.active))
+                .collect();
+            match striptease_analysis::loot_sort(&s.profile, &a, &opts, Some(&input)) {
+                Ok(sorted) => {
+                    let current: Vec<String> = order.iter().map(|p| p.entry.name.clone()).collect();
+                    let merged = place_new(&current, &sorted, &new);
+                    let mut by_name: std::collections::HashMap<String, OrderItem> = order
+                        .into_iter()
+                        .map(|p| (p.entry.name.to_lowercase(), p))
+                        .collect();
+                    order = merged
+                        .iter()
+                        .filter_map(|n| by_name.remove(&n.to_lowercase()))
+                        .collect();
+                    placed = true;
+                }
+                Err(e) => error = Some(e),
+            }
+        }
+        write_plugins(&s, &normalize(order))?;
+        Ok(Json(json!({
+            "activated": activated,
+            "placed": placed,
+            "error": error,
+        })))
+    })
+}
+
 /// Plugin limits and variant-specific warnings (JSON).
 #[napi(catch_unwind, ts_return_type = "unknown")]
 pub fn plugin_status(handle: u32) -> napi::Result<Json> {
@@ -871,5 +982,54 @@ mod tests {
         assert_eq!(moved_count(&cur, &v(&["e", "a", "b", "c", "d"])), 1);
         assert_eq!(moved_count(&cur, &v(&["b", "a", "d", "c", "e"])), 2);
         assert_eq!(moved_count(&cur, &v(&["E", "D", "C", "B", "A"])), 4);
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    fn v(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn places_only_new_plugins_behind_their_loot_predecessor() {
+        // The user's order differs from LOOT's (B before A); it stays as it is.
+        let current = v(&[
+            "Skyrim.esm",
+            "B.esp",
+            "A.esp",
+            "C.esp",
+            "Lux.esp",
+            "Patch.esp",
+        ]);
+        let sorted = v(&[
+            "Skyrim.esm",
+            "A.esp",
+            "Lux.esp",
+            "B.esp",
+            "C.esp",
+            "Patch.esp",
+        ]);
+        let new: HashSet<String> = ["lux.esp".to_string(), "patch.esp".to_string()].into();
+        assert_eq!(
+            place_new(&current, &sorted, &new),
+            v(&[
+                "Skyrim.esm",
+                "B.esp",
+                "A.esp",
+                "Lux.esp",
+                "C.esp",
+                "Patch.esp"
+            ])
+        );
+        // A new plugin unknown to LOOT stays at the end.
+        let new: HashSet<String> = ["x.esp".to_string()].into();
+        let current = v(&["Skyrim.esm", "A.esp", "x.esp"]);
+        assert_eq!(
+            place_new(&current, &v(&["Skyrim.esm", "A.esp"]), &new),
+            current
+        );
     }
 }
