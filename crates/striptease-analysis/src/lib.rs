@@ -246,6 +246,63 @@ struct LootCacheFile {
     report: LootReport,
 }
 
+/// One LOOT run at a time: all sessions of an instance share the shadow folder and the
+/// cache file (the UI and MCP tools may analyze the same instance concurrently).
+static LOOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Sorts the active plugins with LOOT. Returns the new order of the active plugins
+/// (names); inactive plugins are not part of it.
+pub fn loot_sort(
+    p: &LoadedProfile,
+    a: &ProfileAnalysis,
+    opts: &AnalysisOptions,
+) -> Result<Vec<String>, String> {
+    let masterlist = opts
+        .masterlist
+        .as_deref()
+        .ok_or("no masterlist; download it on the Overview page first")?;
+    let inputs = plugin_inputs(p, a.variant);
+    let paths: HashMap<String, PathBuf> = inputs
+        .iter()
+        .filter_map(|i| Some((i.name.to_lowercase(), i.path.clone()?)))
+        .collect();
+    let active: Vec<(String, PathBuf)> = a
+        .plugins
+        .plugins
+        .iter()
+        .filter(|info| info.active)
+        .filter_map(|info| {
+            Some((
+                info.name.clone(),
+                paths.get(&info.name.to_lowercase())?.clone(),
+            ))
+        })
+        .collect();
+    let data_paths: Vec<PathBuf> = (0..p.tree.origins.len() as u32)
+        .rev()
+        .map(|o| p.origin_dir(o))
+        .collect();
+    let _guard = LOOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let shadow_dir = p.instance.data_dir().join("loot");
+    striptease_loot::sort(&LootInput {
+        shadow_dir: &shadow_dir,
+        early_plugins: a
+            .variant
+            .main_plugins()
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        vr: a.variant == GameVariant::SkyrimVR,
+        game_path: &p.instance.game_path,
+        data_paths,
+        plugins: active,
+        masterlist,
+        prelude: opts.prelude.as_deref(),
+        language: "en",
+    })
+    .map_err(|e| e.to_string())
+}
+
 fn loot_report(
     p: &LoadedProfile,
     variant: GameVariant,
@@ -268,9 +325,6 @@ fn loot_report(
         .filter(|(info, _)| info.active)
         .filter_map(|(info, input)| Some((info.name.clone(), input.path.clone()?)))
         .collect();
-    // One evaluation at a time: all sessions of an instance share the shadow folder and
-    // the cache file (the UI and MCP tools may analyze the same instance concurrently).
-    static LOOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // Results are cached: re-opening an unchanged profile costs a hash, not a second.
     let cache_file = p.instance.data_dir().join("loot-report.json");

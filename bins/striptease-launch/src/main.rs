@@ -11,18 +11,28 @@
 //!   install-compat-tool --instance DIR [--outside-container]
 //!   uninstall-compat-tool
 //!
-//! M0 prototype: Linux only.
+//!   tool  <instance> [--profile P] [--upper DIR] [--cwd DIR] [--steam-app-id N] -- <exe> [args…]
+//!         runs a Windows program of the instance through the game's runner
+//!
+//! On Windows only `tool` exists; it uses usvfs instead of the overlay.
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(windows)]
+mod windows;
 
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
     linux::main()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn main() -> std::process::ExitCode {
+    windows::main()
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn main() {
-    eprintln!("striptease-launch is Linux-only; Windows uses usvfs (striptease-usvfs)");
+    eprintln!("striptease-launch supports Linux and Windows only");
     std::process::exit(1);
 }

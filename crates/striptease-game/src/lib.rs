@@ -197,6 +197,26 @@ pub fn identify_install(path: &Path, runner: Runner) -> Option<GameInstall> {
     })
 }
 
+/// The install of the game at `path` with its runner: the detected install with the
+/// same folder, else a manual entry (native on Windows, without Wine on Linux).
+pub fn install_for(path: &Path, env: &Env) -> Option<GameInstall> {
+    let wanted = std::fs::canonicalize(path).ok();
+    detect(env)
+        .into_iter()
+        .find(|g| std::fs::canonicalize(&g.path).ok() == wanted)
+        .or_else(|| {
+            let runner = if cfg!(windows) {
+                Runner::Native
+            } else {
+                Runner::Manual {
+                    prefix: None,
+                    wine: None,
+                }
+            };
+            identify_install(path, runner)
+        })
+}
+
 #[cfg(test)]
 pub(crate) mod testutil {
     use std::fs;

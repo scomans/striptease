@@ -200,9 +200,9 @@ pub fn prepare_shadow(
     Ok((game, local))
 }
 
-/// Loads the masterlist and evaluates it for the active plugins.
-pub fn evaluate(input: &LootInput<'_>) -> Result<LootReport, LootError> {
-    let t0 = Instant::now();
+/// Prepares a libloot game over the shadow folder with the masterlist loaded. `whole`
+/// loads complete plugins (needed for sorting), otherwise only headers.
+fn setup(input: &LootInput<'_>, whole: bool) -> Result<Game, LootError> {
     if !input.masterlist.is_file() {
         return Err(LootError::NoMasterlist(input.masterlist.to_path_buf()));
     }
@@ -230,10 +230,13 @@ pub fn evaluate(input: &LootInput<'_>) -> Result<LootReport, LootError> {
     game.set_additional_data_paths(data_paths)
         .map_err(loot_err)?;
     let paths: Vec<&Path> = input.plugins.iter().map(|(_, p)| p.as_path()).collect();
-    game.load_plugin_headers(&paths).map_err(loot_err)?;
-
-    let db = game.database();
+    if whole {
+        game.load_plugins(&paths).map_err(loot_err)?;
+    } else {
+        game.load_plugin_headers(&paths).map_err(loot_err)?;
+    }
     {
+        let db = game.database();
         let mut db = db.write().map_err(loot_err)?;
         match input.prelude.filter(|p| p.is_file()) {
             Some(prelude) => db.load_masterlist_with_prelude(input.masterlist, prelude),
@@ -241,6 +244,22 @@ pub fn evaluate(input: &LootInput<'_>) -> Result<LootReport, LootError> {
         }
         .map_err(loot_err)?;
     }
+    Ok(game)
+}
+
+/// Sorts the active plugins with LOOT (masterlist rules, groups, masters, overlapping
+/// records). Returns the names in the suggested load order.
+pub fn sort(input: &LootInput<'_>) -> Result<Vec<String>, LootError> {
+    let game = setup(input, true)?;
+    let names: Vec<&str> = input.plugins.iter().map(|(n, _)| n.as_str()).collect();
+    game.sort_plugins(&names).map_err(loot_err)
+}
+
+/// Loads the masterlist and evaluates it for the active plugins.
+pub fn evaluate(input: &LootInput<'_>) -> Result<LootReport, LootError> {
+    let t0 = Instant::now();
+    let game = setup(input, false)?;
+    let db = game.database();
     // Evaluation only reads; libloot's condition cache is thread-safe.
     let db = db.read().map_err(loot_err)?;
 

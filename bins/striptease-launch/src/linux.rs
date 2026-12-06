@@ -11,6 +11,8 @@ use striptease_deploy::overlay::{OverlaySpec, enter_namespace_and_mount};
 use striptease_deploy::{staging, userns, whiteout};
 use striptease_index::{OpenOptions, open_profile};
 
+#[path = "runner.rs"]
+mod runner;
 #[path = "steam.rs"]
 mod steam;
 
@@ -41,8 +43,16 @@ fn run_main() -> Result<ExitCode> {
                 bail!("missing program after --");
             }
             let prepared = prepare(&opts)?;
-            exec_mounted(&overlay_spec(&prepared, opts.upper.clone()), &opts.program)
+            exec_mounted(
+                &overlay_spec(&prepared, opts.upper.clone()),
+                &opts.program,
+                &[],
+                opts.cwd.as_deref(),
+            )
         }
+        // Runs a Windows program of the instance (tool or game) through the game's
+        // runner (Proton, umu-run, Wine) inside the overlay.
+        "tool" => tool(rest),
         // Internal: runs in a fresh single-threaded process (unshare(CLONE_NEWUSER)
         // fails in multi-threaded processes, and staging uses a thread pool).
         "__ns-exec" => ns_exec(rest),
@@ -75,6 +85,8 @@ pub struct Opts {
     pub profile: Option<String>,
     pub upper: Option<PathBuf>,
     pub full: bool,
+    pub cwd: Option<PathBuf>,
+    pub steam_app_id: Option<u32>,
     pub program: Vec<String>,
 }
 
@@ -89,6 +101,15 @@ impl Opts {
                 }
                 "--upper" => o.upper = Some(it.next().context("--upper needs a value")?.into()),
                 "--full" => o.full = true,
+                "--cwd" => o.cwd = Some(it.next().context("--cwd needs a value")?.into()),
+                "--steam-app-id" => {
+                    o.steam_app_id = Some(
+                        it.next()
+                            .context("--steam-app-id needs a value")?
+                            .parse()
+                            .context("--steam-app-id must be a number")?,
+                    )
+                }
                 "--" => {
                     o.program = it.by_ref().cloned().collect();
                 }
@@ -105,9 +126,63 @@ impl Opts {
 
 pub struct Prepared {
     pub instance: Instance,
+    pub profile: String,
     pub staging: PathBuf,
     pub work_root: PathBuf,
     pub data_dir: PathBuf,
+    pub install: Option<striptease_game::GameInstall>,
+    /// Profile files bind-mounted over the game's copies in the prefix.
+    pub binds: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Profile files the game must see instead of its own (MO2 virtualizes the same):
+/// `plugins.txt`/`loadorder.txt` always, the INIs with `LocalSettings`, the save folder
+/// with `LocalSaves`.
+pub fn profile_binds(
+    instance: &Instance,
+    profile: &str,
+    install: &striptease_game::GameInstall,
+) -> Vec<(PathBuf, PathBuf)> {
+    let env = striptease_game::Env::from_system();
+    let dir = instance.profile_dir(profile);
+    let mut binds = Vec::new();
+    // Without a Wine prefix the paths would point into the Linux home folder.
+    if install.prefix().is_none() {
+        return binds;
+    }
+    if let Some(local) = install.app_data_dir(&env) {
+        for f in ["plugins.txt", "loadorder.txt"] {
+            if dir.join(f).is_file() {
+                binds.push((
+                    dir.join(f),
+                    striptease_core::fsutil::join_case_insensitive(&local, f),
+                ));
+            }
+        }
+    }
+    let settings = instance.profile_settings(profile);
+    if let Some(my_games) = install.my_games_dir(&env) {
+        if settings.local_settings {
+            for f in install.variant.ini_files() {
+                let src = striptease_core::fsutil::join_case_insensitive(&dir, f);
+                if src.is_file() {
+                    binds.push((
+                        src,
+                        striptease_core::fsutil::join_case_insensitive(&my_games, f),
+                    ));
+                }
+            }
+        }
+        if settings.local_saves {
+            let saves = dir.join("saves");
+            let _ = fs::create_dir_all(&saves);
+            binds.push((
+                saves,
+                striptease_core::fsutil::join_case_insensitive(&my_games, "Saves"),
+            ));
+        }
+    }
+    binds
 }
 
 /// Opens the profile through the index cache and brings the hardlink staging folder up
@@ -156,11 +231,20 @@ pub fn prepare(opts: &Opts) -> Result<Prepared> {
         p.stats.scanned_origins,
         p.stats.scanned_origins + p.stats.cached_origins,
     ));
+    let install =
+        striptease_game::install_for(&p.instance.game_path, &striptease_game::Env::from_system());
+    let binds = install
+        .as_ref()
+        .map(|i| profile_binds(&p.instance, &p.profile, i))
+        .unwrap_or_default();
     Ok(Prepared {
         instance: p.instance,
+        profile: p.profile,
         staging,
         work_root,
         data_dir,
+        install,
+        binds,
     })
 }
 
@@ -182,14 +266,61 @@ pub fn overlay_spec(p: &Prepared, upper: Option<PathBuf>) -> OverlaySpec {
         work,
         upper,
         target: p.data_dir.clone(),
+        binds: p.binds.clone(),
     }
+}
+
+/// `tool <instance> [--profile P] [--upper DIR] [--cwd DIR] [--steam-app-id N] -- <exe> [args…]`
+fn tool(args: &[String]) -> Result<ExitCode> {
+    let opts = Opts::parse(args)?;
+    let (exe, exe_args) = opts
+        .program
+        .split_first()
+        .context("missing program after --")?;
+    let prepared = prepare(&opts)?;
+    let install = prepared
+        .install
+        .as_ref()
+        .context("the game install of this instance was not found")?;
+    let plan = runner::plan(
+        install,
+        std::path::Path::new(exe),
+        exe_args,
+        opts.steam_app_id,
+    )?;
+    log(&format!(
+        "tool (profile '{}'): {:?} env {:?}",
+        prepared.profile, plan.program, plan.env
+    ));
+    let cwd = opts
+        .cwd
+        .clone()
+        .or_else(|| std::path::Path::new(exe).parent().map(PathBuf::from));
+    exec_mounted(
+        &overlay_spec(&prepared, opts.upper.clone()),
+        &plan.program,
+        &plan.env,
+        cwd.as_deref(),
+    )
 }
 
 /// Re-executes this binary as `__ns-exec`, which mounts the overlay in a private
 /// namespace and then replaces itself with `program`. Does not return on success.
-pub fn exec_mounted(spec: &OverlaySpec, program: &[String]) -> Result<ExitCode> {
+pub fn exec_mounted(
+    spec: &OverlaySpec,
+    program: &[String],
+    env: &[(String, String)],
+    cwd: Option<&std::path::Path>,
+) -> Result<ExitCode> {
     let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.envs(env.iter().map(|(k, v)| (k, v)));
     cmd.arg("__ns-exec");
+    if let Some(c) = cwd {
+        cmd.arg("--cwd").arg(c);
+    }
+    for (src, dst) in &spec.binds {
+        cmd.arg("--bind").arg(src).arg("--to").arg(dst);
+    }
     for l in &spec.lower {
         cmd.arg("--lower").arg(l);
     }
@@ -210,12 +341,24 @@ fn ns_exec(args: &[String]) -> Result<ExitCode> {
         upper: PathBuf::new(),
         work: PathBuf::new(),
         target: PathBuf::new(),
+        binds: vec![],
     };
     let mut it = args.iter();
     let mut program = Vec::new();
+    let mut cwd: Option<PathBuf> = None;
     while let Some(a) = it.next() {
         let mut val = || it.next().map(PathBuf::from).context("missing value");
         match a.as_str() {
+            "--cwd" => cwd = Some(val()?),
+            "--bind" => {
+                let src = val()?;
+                let to = it.next().context("--bind needs --to")?;
+                if to != "--to" {
+                    bail!("--bind needs --to");
+                }
+                let dst = it.next().map(PathBuf::from).context("missing value")?;
+                spec.binds.push((src, dst));
+            }
             "--lower" => spec.lower.push(val()?),
             "--upper" => spec.upper = val()?,
             "--work" => spec.work = val()?,
@@ -242,8 +385,14 @@ fn ns_exec(args: &[String]) -> Result<ExitCode> {
         spec.upper.display()
     ));
     // The mount point is our cwd's ancestor in many cases; re-enter cwd so relative paths see the overlay.
-    if let Ok(cwd) = std::env::current_dir() {
-        let _ = std::env::set_current_dir(cwd);
+    match cwd {
+        Some(c) => std::env::set_current_dir(&c)
+            .with_context(|| format!("working directory {}", c.display()))?,
+        None => {
+            if let Ok(c) = std::env::current_dir() {
+                let _ = std::env::set_current_dir(c);
+            }
+        }
     }
     let err = Command::new(prog).args(prog_args).exec();
     bail!("exec {prog}: {err}")

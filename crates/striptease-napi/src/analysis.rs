@@ -51,7 +51,7 @@ type LoadedProfileRef = striptease_index::LoadedProfile;
 /// Recomputes the flags of every mod (cheap: one pass over the mods).
 pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
     let analysis = s.analysis.read().map_err(err)?.clone();
-    let notes = s.annotations.read().map_err(err)?;
+    let notes = s.shared.annotations.read().map_err(err)?;
     let flags = s
         .profile
         .mods
@@ -78,7 +78,7 @@ pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
                 f |= flag::HAS_TAGS;
             }
             if let Some(a) = &analysis
-                && let Some(x) = a.mods.get(i)
+                && let Some(x) = finding(s, a, i)
             {
                 if let Some(state) = x.skse {
                     f |= flag::HAS_SKSE;
@@ -104,6 +104,18 @@ pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
         .collect();
     *s.flags.write().map_err(err)? = flags;
     Ok(())
+}
+
+/// Findings of a mod (by current list index). After an edit the analysis may be older
+/// than the list; `Session::findings` maps current indices to the analyzed ones.
+pub(crate) fn finding<'a>(
+    s: &Session,
+    a: &'a ProfileAnalysis,
+    i: usize,
+) -> Option<&'a striptease_analysis::ModFindings> {
+    let map = s.findings.read().ok()?;
+    let j = (*map.get(i)?)?;
+    a.mods.get(j as usize)
 }
 
 fn analysis(s: &Session) -> napi::Result<Arc<ProfileAnalysis>> {
@@ -202,7 +214,7 @@ pub fn analyze_session(
 ) -> AsyncTask<Job<Json>> {
     Job::new(move || {
         let s = session(handle)?;
-        let _running = s.analyze_lock.lock().map_err(err)?;
+        let _running = s.shared.analyze_lock.lock().map_err(err)?;
         let existing = s.analysis.read().map_err(err)?.clone();
         let a = match existing {
             Some(a) if !force.unwrap_or(false) => a,
@@ -213,9 +225,18 @@ pub fn analyze_session(
                     language: language.unwrap_or_else(|| "en".into()),
                 };
                 let a = Arc::new(striptease_analysis::analyze(&s.profile, &opts));
-                *s.analysis.write().map_err(err)? = Some(a.clone());
-                apply_plugin_filter(&s, &a)?;
-                compute_flags(&s)?;
+                // The list may have been edited meanwhile: the result then belongs to an
+                // older snapshot and is only returned, not stored.
+                let current = session(handle)?;
+                if current.generation == s.generation {
+                    *s.findings.write().map_err(err)? =
+                        (0..s.profile.mods.len() as u32).map(Some).collect();
+                    *s.analysis.write().map_err(err)? = Some(a.clone());
+                    apply_plugin_filter(&s, &a)?;
+                    compute_flags(&s)?;
+                    let (text, flags) = s.filter.read().map_err(err)?.clone();
+                    apply_mod_filter(&s, &text, flags)?;
+                }
                 a
             }
         };
@@ -245,7 +266,7 @@ pub fn mod_flag_counts(handle: u32) -> napi::Result<Vec<u32>> {
 /// and plugin names (case-insensitive); with `flags` set only mods having at least one
 /// of the flags remain (separators are hidden then). Returns the number of visible rows.
 pub(crate) fn apply_mod_filter(s: &Session, text: &str, flags: u32) -> napi::Result<u32> {
-    let mut visible = filter_mods(s, text, flags)?;
+    let mut visible = filter_mods_ui(s, text, flags)?;
     let (key, desc) = s.mod_sort.read().map_err(err)?.clone();
     sort_mods(s, &mut visible, &key, desc)?;
     let n = visible.len() as u32;
@@ -254,11 +275,42 @@ pub(crate) fn apply_mod_filter(s: &Session, text: &str, flags: u32) -> napi::Res
     Ok(n)
 }
 
+/// Like [`filter_mods`], plus what only the UI list does: without a filter, collapsed
+/// separators hide their blocks; in focus mode only the focus set remains.
+fn filter_mods_ui(s: &Session, text: &str, flags: u32) -> napi::Result<Vec<u32>> {
+    let focus = s.shared.focus.read().map_err(err)?.clone();
+    let sorted = {
+        let key = &s.mod_sort.read().map_err(err)?.0;
+        !key.is_empty() && key != "priority"
+    };
+    if text.trim().is_empty() && flags == 0 && focus.is_none() && !sorted {
+        let collapsed = s.shared.collapsed.read().map_err(err)?;
+        let n = s.profile.mods.len();
+        let mut out = Vec::with_capacity(n);
+        let mut i = 0;
+        while i < n {
+            out.push(i as u32);
+            let m = &s.profile.mods[i];
+            if m.is_separator && collapsed.contains(&m.name) {
+                i = s.outline.block_end[i] as usize;
+            } else {
+                i += 1;
+            }
+        }
+        return Ok(out);
+    }
+    let mut v = filter_mods(s, text, flags)?;
+    if let Some(f) = focus {
+        v.retain(|&i| f.members.contains(&s.profile.mods[i as usize].name));
+    }
+    Ok(v)
+}
+
 /// Full-list indices of the mods matching a text and flag filter.
 pub(crate) fn filter_mods(s: &Session, text: &str, flags: u32) -> napi::Result<Vec<u32>> {
     let needle = text.trim().to_lowercase();
     let mod_flags = s.flags.read().map_err(err)?;
-    let notes = s.annotations.read().map_err(err)?;
+    let notes = s.shared.annotations.read().map_err(err)?;
     let analysis = s.analysis.read().map_err(err)?.clone();
     let matches_text = |i: usize| -> bool {
         if needle.is_empty() {
@@ -275,7 +327,7 @@ pub(crate) fn filter_mods(s: &Session, text: &str, flags: u32) -> napi::Result<V
             return true;
         }
         if let Some(a) = &analysis
-            && let Some(x) = a.mods.get(i)
+            && let Some(x) = finding(s, a, i)
         {
             return x.plugins.iter().any(|&p| {
                 a.plugins.plugins[p as usize]
@@ -321,7 +373,7 @@ fn sort_mods(s: &Session, visible: &mut Vec<u32>, key: &str, desc: bool) -> napi
     }
     visible.retain(|&i| !mods[i as usize].is_separator);
     let flags = s.flags.read().map_err(err)?;
-    let notes = s.annotations.read().map_err(err)?;
+    let notes = s.shared.annotations.read().map_err(err)?;
     let lower = |t: &str| t.to_lowercase();
     // Precomputed keys: string keys sort with empty values last.
     enum K {
@@ -390,7 +442,7 @@ fn update_annotation(
     change(&mut kb, &name).map_err(err)?;
     let record = kb.mod_record(&name).map_err(err)?;
     {
-        let mut notes = s.annotations.write().map_err(err)?;
+        let mut notes = s.shared.annotations.write().map_err(err)?;
         if record.notes.is_empty() && record.tags.is_empty() {
             notes.remove(&name);
         } else {
@@ -441,7 +493,7 @@ pub struct TagCount {
 #[napi(catch_unwind)]
 pub fn all_tags(handle: u32) -> napi::Result<Vec<TagCount>> {
     let s = session(handle)?;
-    let notes = s.annotations.read().map_err(err)?;
+    let notes = s.shared.annotations.read().map_err(err)?;
     let mut counts: HashMap<&str, u32> = HashMap::new();
     for a in notes.values() {
         for t in &a.tags {
@@ -471,7 +523,7 @@ pub fn mod_details(handle: u32, index: u32) -> napi::Result<Json> {
         .mods
         .get(i)
         .ok_or_else(|| err("index out of range"))?;
-    let notes = s.annotations.read().map_err(err)?;
+    let notes = s.shared.annotations.read().map_err(err)?;
     let annotation = notes.get(&m.name);
     let flags = s.flags.read().map_err(err)?.get(i).copied().unwrap_or(0);
     let analysis = s.analysis.read().map_err(err)?.clone();
@@ -485,7 +537,7 @@ pub fn mod_details(handle: u32, index: u32) -> napi::Result<Json> {
 
     let mut findings = Value::Null;
     if let Some(a) = &analysis
-        && let Some(x) = a.mods.get(i)
+        && let Some(x) = finding(&s, a, i)
     {
         let loot = loot_by_name(a);
         let plugins: Vec<Value> = x
@@ -908,7 +960,7 @@ pub fn search_all(handle: u32, query: String, limit: u32) -> napi::Result<Json> 
     if needle.is_empty() {
         return Ok(Json(json!({ "mods": [], "plugins": [], "files": [] })));
     }
-    let notes = s.annotations.read().map_err(err)?;
+    let notes = s.shared.annotations.read().map_err(err)?;
     let mut mods = Vec::new();
     for (i, m) in s.profile.mods.iter().enumerate() {
         if mods.len() >= limit {

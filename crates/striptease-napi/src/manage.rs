@@ -1,0 +1,757 @@
+//! Manager functions besides the mod list (PLAN Phase 4): plugin list editing (activate,
+//! move, LOOT sort, limits), profiles, executables and the overwrite folder.
+//!
+//! Plugin edits write `plugins.txt` and `loadorder.txt`; the caller re-runs the analysis
+//! afterwards (plugin rows come from it, ~100 ms warm).
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use napi::bindgen_prelude::AsyncTask;
+use napi_derive::napi;
+use serde_json::{Value, json};
+use striptease_analysis::AnalysisOptions;
+use striptease_core::lock::{InstanceLock, mo2_running};
+use striptease_core::pluginlist::{PluginEntry, serialize_loadorder_txt, serialize_plugins_txt};
+use striptease_core::profile::ProfileSettings;
+use striptease_core::qtini::QtIni;
+use striptease_core::{EntryState, Executable, Instance, ModEntry};
+use striptease_game::{GameInstall, GameVariant};
+
+use crate::edit::{EditResult, check_writable, commit, edit_job};
+use crate::{Job, Json, Session, err, session};
+
+// ----- plugins --------------------------------------------------------------------------------
+
+struct OrderItem {
+    entry: PluginEntry,
+    master: bool,
+}
+
+fn plugin_order(s: &Session) -> napi::Result<Vec<OrderItem>> {
+    let a = s
+        .analysis
+        .read()
+        .map_err(err)?
+        .clone()
+        .ok_or_else(|| err("the profile has not been analyzed yet"))?;
+    Ok(a.plugins
+        .plugins
+        .iter()
+        .map(|p| OrderItem {
+            entry: PluginEntry {
+                name: p.name.clone(),
+                active: p.active,
+                implicit: p.implicit,
+            },
+            master: p.is_master,
+        })
+        .collect())
+}
+
+/// Keeps the game's rules: implicit plugins first (fixed order), then masters, then the
+/// rest, each group in the given order.
+fn normalize(order: Vec<OrderItem>) -> Vec<OrderItem> {
+    let (implicit, rest): (Vec<_>, Vec<_>) = order.into_iter().partition(|p| p.entry.implicit);
+    let (masters, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| p.master);
+    implicit.into_iter().chain(masters).chain(others).collect()
+}
+
+fn write_plugins(s: &Session, order: &[OrderItem]) -> napi::Result<()> {
+    check_writable(s)?;
+    crate::edit::backup(s, "plugins.txt");
+    crate::edit::backup(s, "loadorder.txt");
+    let entries: Vec<PluginEntry> = order.iter().map(|o| o.entry.clone()).collect();
+    let dir = s.profile.instance.profile_dir(&s.profile.profile);
+    striptease_core::fsutil::write_atomic(
+        &dir.join("plugins.txt"),
+        serialize_plugins_txt(&entries).as_bytes(),
+    )
+    .map_err(err)?;
+    striptease_core::fsutil::write_atomic(
+        &dir.join("loadorder.txt"),
+        serialize_loadorder_txt(&entries).as_bytes(),
+    )
+    .map_err(err)
+}
+
+/// Activates or deactivates plugins (by name). Implicitly active plugins cannot be
+/// changed. Returns how many changed. Re-run the analysis afterwards.
+#[napi(catch_unwind)]
+pub fn set_plugins_active(handle: u32, names: Vec<String>, active: bool) -> napi::Result<u32> {
+    let s = session(handle)?;
+    let _guard = s.shared.edit_lock.lock().map_err(err)?;
+    let mut order = plugin_order(&s)?;
+    let wanted: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    let mut changed = 0;
+    for p in &mut order {
+        if !p.entry.implicit
+            && p.entry.active != active
+            && wanted.contains(&p.entry.name.to_lowercase())
+        {
+            p.entry.active = active;
+            changed += 1;
+        }
+    }
+    if changed > 0 {
+        write_plugins(&s, &order)?;
+    }
+    Ok(changed)
+}
+
+/// Moves plugins (by name) to `target` (load-order index before the move). Masters stay
+/// before non-masters and implicit plugins at the top, as the game requires.
+#[napi(catch_unwind)]
+pub fn move_plugins(handle: u32, names: Vec<String>, target: u32) -> napi::Result<()> {
+    let s = session(handle)?;
+    let _guard = s.shared.edit_lock.lock().map_err(err)?;
+    let order = plugin_order(&s)?;
+    let wanted: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    let target = (target as usize).min(order.len());
+    let before = order
+        .iter()
+        .take(target)
+        .filter(|p| wanted.contains(&p.entry.name.to_lowercase()) && !p.entry.implicit)
+        .count();
+    let (moved, mut rest): (Vec<_>, Vec<_>) = order
+        .into_iter()
+        .partition(|p| wanted.contains(&p.entry.name.to_lowercase()) && !p.entry.implicit);
+    let at = (target - before).min(rest.len());
+    rest.splice(at..at, moved);
+    write_plugins(&s, &normalize(rest))
+}
+
+/// Sorts the active plugins with LOOT. Inactive plugins stay behind their predecessor.
+/// With `apply` the result is written; otherwise only reported. Returns
+/// `{ moved, order }` (order = all plugins).
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn loot_sort_plugins(
+    handle: u32,
+    masterlist: Option<String>,
+    prelude: Option<String>,
+    apply: bool,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let a = s
+            .analysis
+            .read()
+            .map_err(err)?
+            .clone()
+            .ok_or_else(|| err("the profile has not been analyzed yet"))?;
+        let opts = AnalysisOptions {
+            masterlist: masterlist.map(PathBuf::from),
+            prelude: prelude.map(PathBuf::from),
+            language: "en".into(),
+        };
+        let sorted = striptease_analysis::loot_sort(&s.profile, &a, &opts).map_err(err)?;
+        let _guard = s.shared.edit_lock.lock().map_err(err)?;
+        let order = plugin_order(&s)?;
+        let current: Vec<String> = order.iter().map(|p| p.entry.name.clone()).collect();
+        let merged = crate::edit::merge_order(&current, &sorted, |n| n.to_lowercase());
+        let moved = merged
+            .iter()
+            .zip(&current)
+            .filter(|(a, b)| !a.eq_ignore_ascii_case(b))
+            .count();
+        let mut by_name: std::collections::HashMap<String, OrderItem> = order
+            .into_iter()
+            .map(|p| (p.entry.name.to_lowercase(), p))
+            .collect();
+        let new: Vec<OrderItem> = merged
+            .iter()
+            .filter_map(|n| by_name.remove(&n.to_lowercase()))
+            .collect();
+        let new = normalize(new);
+        if apply && moved > 0 {
+            write_plugins(&s, &new)?;
+        }
+        Ok(Json(json!({
+            "moved": moved,
+            "order": new.iter().map(|p| p.entry.name.clone()).collect::<Vec<_>>(),
+        })))
+    })
+}
+
+/// Plugin limits and variant-specific warnings (JSON).
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn plugin_status(handle: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let a = s.analysis.read().map_err(err)?.clone();
+    let vr = GameVariant::from_mo2_game_name(&s.profile.instance.game_name)
+        .is_some_and(|v| v == GameVariant::SkyrimVR);
+    let (regular, light) = a
+        .as_ref()
+        .map(|a| (a.plugins.stats.active_regular, a.plugins.stats.active_light))
+        .unwrap_or((0, 0));
+    let vr_esl = s.profile.tree.contains("skse/plugins/skyrimvresl.dll");
+    let mut warnings = Vec::new();
+    // 0x00–0xFD are regular slots, 0xFE is shared by all light plugins.
+    if regular > 254 {
+        warnings.push(format!(
+            "{regular} regular plugins are active; the game loads at most 254 (the rest do not load)"
+        ));
+    }
+    if light > 4096 {
+        warnings.push(format!(
+            "{light} light plugins are active; the game loads at most 4096"
+        ));
+    }
+    if vr && light > 0 && !vr_esl {
+        warnings.push(format!(
+            "Skyrim VR loads light plugins (ESL) only with the SKSE plugin \"Skyrim VR ESL Support\"; {light} are active"
+        ));
+    }
+    Ok(Json(json!({
+        "activeRegular": regular,
+        "activeLight": light,
+        "maxRegular": 254,
+        "maxLight": 4096,
+        "vr": vr,
+        "vrEslSupport": vr_esl,
+        "warnings": warnings,
+    })))
+}
+
+// ----- profiles ---------------------------------------------------------------------------------
+
+/// The game install of an instance (for the INI folder and the runner).
+pub(crate) fn game_install(instance: &Instance) -> Option<GameInstall> {
+    striptease_game::install_for(&instance.game_path, &striptease_game::Env::from_system())
+}
+
+fn variant(instance: &Instance) -> GameVariant {
+    GameVariant::from_mo2_game_name(&instance.game_name)
+        .or_else(|| GameVariant::identify(&instance.game_path))
+        .unwrap_or(GameVariant::SkyrimSE)
+}
+
+fn ini_source(instance: &Instance) -> Option<PathBuf> {
+    let env = striptease_game::Env::from_system();
+    game_install(instance)?.my_games_dir(&env)
+}
+
+/// Opens an instance for writing: fails while MO2 has it open or another app process
+/// edits it.
+fn writable_instance(dir: &str) -> napi::Result<(Instance, InstanceLock)> {
+    let inst = Instance::open(dir).map_err(err)?;
+    if let Some(r) = mo2_running(&inst) {
+        return Err(err(r));
+    }
+    let lock = InstanceLock::acquire(&inst.data_dir()).map_err(err)?;
+    Ok((inst, lock))
+}
+
+#[napi(object)]
+pub struct ProfileInfo {
+    pub name: String,
+    pub local_settings: bool,
+    pub local_saves: bool,
+    pub selected: bool,
+}
+
+#[napi(catch_unwind)]
+pub fn list_profiles(dir: String) -> napi::Result<Vec<ProfileInfo>> {
+    let inst = Instance::open(&dir).map_err(err)?;
+    Ok(inst
+        .profiles()
+        .map_err(err)?
+        .into_iter()
+        .map(|name| {
+            let s = inst.profile_settings(&name);
+            ProfileInfo {
+                selected: inst.selected_profile.as_deref() == Some(name.as_str()),
+                local_settings: s.local_settings,
+                local_saves: s.local_saves,
+                name,
+            }
+        })
+        .collect())
+}
+
+/// Creates a profile from the mod list of `template` (all mods disabled).
+#[napi(catch_unwind)]
+pub fn create_profile(
+    dir: String,
+    name: String,
+    template: Option<String>,
+    local_settings: bool,
+    local_saves: bool,
+) -> napi::Result<()> {
+    let (inst, _lock) = writable_instance(&dir)?;
+    let v = variant(&inst);
+    inst.create_profile(
+        &name,
+        template.as_deref(),
+        ProfileSettings {
+            local_settings,
+            local_saves,
+        },
+        v.ini_files(),
+        ini_source(&inst).as_deref(),
+    )
+    .map_err(err)
+}
+
+#[napi(catch_unwind)]
+pub fn copy_profile(dir: String, from: String, to: String) -> napi::Result<()> {
+    let (inst, _lock) = writable_instance(&dir)?;
+    inst.copy_profile(&from, &to).map_err(err)
+}
+
+#[napi(catch_unwind)]
+pub fn rename_profile(dir: String, from: String, to: String) -> napi::Result<()> {
+    let (mut inst, _lock) = writable_instance(&dir)?;
+    inst.rename_profile(&from, &to).map_err(err)
+}
+
+/// Moves a profile to `.striptease/trash/profiles/`. Returns the new location.
+#[napi(catch_unwind)]
+pub fn remove_profile(dir: String, name: String) -> napi::Result<String> {
+    let (inst, _lock) = writable_instance(&dir)?;
+    inst.remove_profile(&name)
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(err)
+}
+
+/// Makes `name` the selected profile in `ModOrganizer.ini`.
+#[napi(catch_unwind)]
+pub fn select_profile(dir: String, name: String) -> napi::Result<()> {
+    let (mut inst, _lock) = writable_instance(&dir)?;
+    inst.select_profile(&name).map_err(err)
+}
+
+#[napi(catch_unwind)]
+pub fn set_profile_settings(
+    dir: String,
+    name: String,
+    local_settings: bool,
+    local_saves: bool,
+) -> napi::Result<()> {
+    let (inst, _lock) = writable_instance(&dir)?;
+    let v = variant(&inst);
+    inst.set_profile_settings(
+        &name,
+        ProfileSettings {
+            local_settings,
+            local_saves,
+        },
+        v.ini_files(),
+        ini_source(&inst).as_deref(),
+    )
+    .map_err(err)
+}
+
+// ----- executables --------------------------------------------------------------------------------
+
+fn exe_json(inst: &Instance, e: &Executable, output: Option<&String>) -> Value {
+    json!({
+        "title": e.title,
+        "binary": e.binary.to_string_lossy(),
+        "arguments": e.arguments,
+        "workingDirectory": e.working_directory.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        "steamAppId": e.steam_app_id,
+        "hide": e.hide,
+        "toolbar": e.toolbar,
+        "exists": e.binary.is_file(),
+        "outputMod": output,
+        "insideGame": e.binary.starts_with(&inst.game_path),
+    })
+}
+
+/// `[custom_overwrites]` of a profile's `settings.ini`: executable title → mod name
+/// that receives the program's new files instead of the overwrite folder.
+pub(crate) fn custom_overwrites(inst: &Instance, profile: &str) -> Vec<(String, String)> {
+    let text = fs::read(inst.profile_dir(profile).join("settings.ini"))
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    QtIni::parse(&text)
+        .section("custom_overwrites")
+        .map(|sec| {
+            sec.iter()
+                .map(|(k, v)| (percent_decode(k), v.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16)
+        {
+            out.push(v);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The executables of an instance with per-profile output mods (JSON).
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn list_executables(dir: String, profile: String) -> napi::Result<Json> {
+    let inst = Instance::open(&dir).map_err(err)?;
+    let outputs = custom_overwrites(&inst, &profile);
+    let list: Vec<Value> = inst
+        .executables
+        .iter()
+        .map(|e| {
+            let out = outputs.iter().find(|(t, _)| t == &e.title).map(|(_, m)| m);
+            exe_json(&inst, e, out)
+        })
+        .collect();
+    Ok(Json(json!(list)))
+}
+
+/// Suggested executables for the game: SKSE/SKSEVR loader first (the default), then the
+/// game and its launcher, if they exist.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn default_executables(dir: String) -> napi::Result<Json> {
+    let inst = Instance::open(&dir).map_err(err)?;
+    let v = variant(&inst);
+    let mk = |title: &str, file: &str| -> Option<Value> {
+        let binary = inst.game_path.join(file);
+        binary.is_file().then(|| {
+            exe_json(
+                &inst,
+                &Executable {
+                    title: title.into(),
+                    binary,
+                    arguments: String::new(),
+                    working_directory: Some(inst.game_path.clone()),
+                    steam_app_id: String::new(),
+                    hide: false,
+                    toolbar: false,
+                },
+                None,
+            )
+        })
+    };
+    let skse = if v == GameVariant::SkyrimVR {
+        "SKSEVR"
+    } else {
+        "SKSE"
+    };
+    let list: Vec<Value> = [
+        mk(skse, v.skse_loader()),
+        mk(v.mo2_game_name(), v.exe()),
+        mk(&format!("{} Launcher", v.mo2_game_name()), v.launcher()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    Ok(Json(json!(list)))
+}
+
+/// Saves the executables (`[customExecutables]`) and the profile's output mods
+/// (`[custom_overwrites]`). `list` items: title, binary, arguments, workingDirectory,
+/// steamAppId, hide, toolbar, outputMod.
+#[napi(catch_unwind)]
+pub fn save_executables(
+    dir: String,
+    profile: String,
+    #[napi(ts_arg_type = "unknown[]")] list: Vec<Value>,
+) -> napi::Result<()> {
+    let (mut inst, _lock) = writable_instance(&dir)?;
+    let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut titles = HashSet::new();
+    let mut exes = Vec::new();
+    let mut outputs = Vec::new();
+    for v in &list {
+        let title = str_of(v, "title").trim().to_string();
+        if title.is_empty() {
+            return Err(err("every executable needs a title"));
+        }
+        if !titles.insert(title.to_lowercase()) {
+            return Err(err(format!("the title '{title}' is used twice")));
+        }
+        let binary = str_of(v, "binary");
+        if binary.trim().is_empty() {
+            return Err(err(format!("'{title}' has no program")));
+        }
+        let wd = str_of(v, "workingDirectory");
+        exes.push(Executable {
+            title: title.clone(),
+            binary: PathBuf::from(binary.trim()),
+            arguments: str_of(v, "arguments"),
+            working_directory: (!wd.trim().is_empty()).then(|| PathBuf::from(wd.trim())),
+            steam_app_id: str_of(v, "steamAppId"),
+            hide: v.get("hide").and_then(Value::as_bool).unwrap_or(false),
+            toolbar: v.get("toolbar").and_then(Value::as_bool).unwrap_or(false),
+        });
+        let out = str_of(v, "outputMod");
+        if !out.trim().is_empty() {
+            outputs.push((title, out.trim().to_string()));
+        }
+    }
+    inst.write_executables(&exes).map_err(err)?;
+    // [custom_overwrites] lives in the profile's settings.ini.
+    let settings = inst.profile_dir(&profile).join("settings.ini");
+    let text = fs::read(&settings)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_else(|_| "[General]\n".into());
+    let mut e = striptease_core::qtini::IniEdit::new(&text);
+    e.remove_where("custom_overwrites", |_| true);
+    for (title, m) in &outputs {
+        e.set(
+            "custom_overwrites",
+            &striptease_core::layout::qsettings_key(title),
+            m,
+        );
+    }
+    striptease_core::fsutil::write_atomic(&settings, e.finish().as_bytes()).map_err(err)
+}
+
+// ----- overwrite ----------------------------------------------------------------------------------
+
+#[napi(object)]
+pub struct OverwriteEntry {
+    pub name: String,
+    /// Path relative to the overwrite folder (`/`-separated).
+    pub path: String,
+    pub is_dir: bool,
+    /// Size in bytes (files) or of all files inside (folders).
+    pub size: f64,
+    /// Number of files (1 for files).
+    pub files: u32,
+}
+
+fn dir_totals(p: &Path) -> (u64, u32) {
+    let mut size = 0;
+    let mut files = 0;
+    if let Ok(rd) = fs::read_dir(p) {
+        for e in rd.flatten() {
+            match e.file_type() {
+                Ok(t) if t.is_dir() => {
+                    let (s, f) = dir_totals(&e.path());
+                    size += s;
+                    files += f;
+                }
+                Ok(_) => {
+                    size += e.metadata().map(|m| m.len()).unwrap_or(0);
+                    files += 1;
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    (size, files)
+}
+
+/// Rejects paths that leave the base folder.
+fn safe_join(base: &Path, rel: &str) -> napi::Result<PathBuf> {
+    let rel = rel.replace('\\', "/");
+    if rel.split('/').any(|c| c == "..") || rel.starts_with('/') {
+        return Err(err(format!("invalid path: {rel}")));
+    }
+    Ok(base.join(rel.trim_matches('/')))
+}
+
+/// Contents of a folder in the overwrite folder (`""` = top level).
+#[napi(catch_unwind)]
+pub fn overwrite_entries(handle: u32, path: String) -> napi::Result<Vec<OverwriteEntry>> {
+    let s = session(handle)?;
+    let base = &s.profile.instance.overwrite_dir;
+    let dir = safe_join(base, &path)?;
+    let mut out: Vec<OverwriteEntry> = fs::read_dir(&dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let t = e.file_type().ok()?;
+                    let rel = if path.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{}/{name}", path.trim_matches('/'))
+                    };
+                    let (size, files) = if t.is_dir() {
+                        dir_totals(&e.path())
+                    } else {
+                        (e.metadata().map(|m| m.len()).unwrap_or(0), 1)
+                    };
+                    Some(OverwriteEntry {
+                        name,
+                        path: rel,
+                        is_dir: t.is_dir(),
+                        size: size as f64,
+                        files,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(out)
+}
+
+/// Moves `src` into `dst`, merging folders and replacing files.
+fn move_merge(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if src.is_dir() {
+        if !dst.exists() && fs::rename(src, dst).is_ok() {
+            return Ok(());
+        }
+        fs::create_dir_all(dst)?;
+        for e in fs::read_dir(src)? {
+            let e = e?;
+            move_merge(&e.path(), &dst.join(e.file_name()))?;
+        }
+        fs::remove_dir(src)
+    } else {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if dst.is_dir() {
+            fs::remove_dir_all(dst)?;
+        }
+        if fs::rename(src, dst).is_err() {
+            fs::copy(src, dst)?;
+            fs::remove_file(src)?;
+        }
+        Ok(())
+    }
+}
+
+/// Moves files or folders (relative paths; empty list = everything) from the overwrite
+/// folder into an existing mod.
+#[napi(ts_return_type = "Promise<EditResult>")]
+pub fn overwrite_to_mod(
+    handle: u32,
+    paths: Vec<String>,
+    mod_name: String,
+) -> AsyncTask<Job<EditResult>> {
+    edit_job(handle, move |s| {
+        check_writable(s)?;
+        let target = s
+            .profile
+            .mods
+            .iter()
+            .find(|m| m.name == mod_name && !m.is_separator && m.state != EntryState::Unmanaged)
+            .ok_or_else(|| err(format!("no mod named '{mod_name}'")))?;
+        let dst = s.profile.instance.mod_path(&target.name);
+        move_overwrite(s, &paths, &dst)?;
+        let name = target.name.clone();
+        commit(handle, s, s.profile.entries(), &[name.as_str()])
+    })
+}
+
+fn move_overwrite(s: &Session, paths: &[String], dst: &Path) -> napi::Result<()> {
+    let base = &s.profile.instance.overwrite_dir;
+    let items: Vec<String> = if paths.is_empty() {
+        fs::read_dir(base)
+            .map_err(err)?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    } else {
+        paths.to_vec()
+    };
+    for rel in items {
+        let src = safe_join(base, &rel)?;
+        if !src.exists() {
+            continue;
+        }
+        move_merge(&src, &safe_join(dst, &rel)?).map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Creates a new mod from overwrite contents (empty list = everything) and enables it at
+/// the highest priority. Other profiles get it disabled.
+#[napi(ts_return_type = "Promise<EditResult>")]
+pub fn overwrite_to_new_mod(
+    handle: u32,
+    paths: Vec<String>,
+    name: String,
+) -> AsyncTask<Job<EditResult>> {
+    edit_job(handle, move |s| {
+        check_writable(s)?;
+        let title = name.trim().to_string();
+        striptease_core::profile::validate_name(&title).map_err(err)?;
+        if title.ends_with("_separator") {
+            return Err(err("mod names must not end in _separator"));
+        }
+        let inst = &s.profile.instance;
+        let dst = inst.mod_path(&title);
+        if dst.exists()
+            || s.profile
+                .mods
+                .iter()
+                .any(|m| m.name.eq_ignore_ascii_case(&title))
+        {
+            return Err(err(format!("a mod named '{title}' already exists")));
+        }
+        fs::create_dir_all(&dst).map_err(err)?;
+        fs::write(
+            dst.join("meta.ini"),
+            "[General]\r\nmodid=0\r\nversion=\r\nnewestVersion=\r\ncategory=0\r\ninstallationFile=\r\n\r\n[installedFiles]\r\nsize=0\r\n",
+        )
+        .map_err(err)?;
+        move_overwrite(s, &paths, &dst)?;
+        for p in inst.profiles().map_err(err)? {
+            if p == s.profile.profile {
+                continue;
+            }
+            let mut list = inst.mod_list(&p).map_err(err)?;
+            list.push(ModEntry {
+                name: title.clone(),
+                state: EntryState::Disabled,
+                is_separator: false,
+                priority: 0,
+            });
+            inst.write_mod_list(&p, &list).map_err(err)?;
+        }
+        let mut entries = s.profile.entries();
+        entries.push(ModEntry {
+            name: title.clone(),
+            state: EntryState::Enabled,
+            is_separator: false,
+            priority: 0,
+        });
+        commit(handle, s, entries, &[title.as_str()])
+    })
+}
+
+/// Moves overwrite contents to `.striptease/trash/overwrite-<time>/`.
+#[napi(ts_return_type = "Promise<EditResult>")]
+pub fn overwrite_discard(handle: u32, paths: Vec<String>) -> AsyncTask<Job<EditResult>> {
+    edit_job(handle, move |s| {
+        check_writable(s)?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let trash = s
+            .profile
+            .instance
+            .data_dir()
+            .join("trash")
+            .join(format!("overwrite-{stamp}"));
+        move_overwrite(s, &paths, &trash)?;
+        commit(handle, s, s.profile.entries(), &[])
+    })
+}
+
+/// Names of mods that can receive overwrite files (for the picker).
+#[napi(catch_unwind)]
+pub fn mod_names(handle: u32) -> napi::Result<Vec<String>> {
+    let s = session(handle)?;
+    Ok(s.profile
+        .mods
+        .iter()
+        .rev()
+        .filter(|m| !m.is_separator && m.state != EntryState::Unmanaged)
+        .map(|m| m.name.clone())
+        .collect())
+}

@@ -18,6 +18,11 @@ pub struct OverlaySpec {
     pub work: PathBuf,
     /// Mount point, usually the game's `Data` folder.
     pub target: PathBuf,
+    /// Files or folders bind-mounted over others after the overlay (source, target):
+    /// the profile's `plugins.txt`/`loadorder.txt`, INIs and saves over the game's copies
+    /// in the prefix. The game writes straight into the profile; outside the namespace
+    /// nothing changes. Missing targets are created empty first.
+    pub binds: Vec<(PathBuf, PathBuf)>,
 }
 
 fn cstr(p: &Path) -> io::Result<CString> {
@@ -93,6 +98,28 @@ pub fn enter_namespace_and_mount(spec: &OverlaySpec) -> io::Result<()> {
             ),
             "mount overlay",
         )?;
+        for (src, dst) in &spec.binds {
+            if !dst.exists() {
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                if src.is_dir() {
+                    fs::create_dir_all(dst)?;
+                } else {
+                    fs::write(dst, b"")?;
+                }
+            }
+            check(
+                libc::mount(
+                    cstr(src)?.as_ptr(),
+                    cstr(dst)?.as_ptr(),
+                    std::ptr::null(),
+                    libc::MS_BIND | libc::MS_REC,
+                    std::ptr::null(),
+                ),
+                &format!("bind {} → {}", src.display(), dst.display()),
+            )?;
+        }
     }
     Ok(())
 }

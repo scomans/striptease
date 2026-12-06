@@ -24,7 +24,7 @@ const TOOL_PREFIX: &str = "striptease_";
 const LAUNCHER_NAMES: &[&str] = &["SkyrimSELauncher.exe"];
 const MOUNT_VERBS: &[&str] = &["waitforexitandrun", "run"];
 
-fn steam_root() -> Result<PathBuf> {
+pub fn steam_root() -> Result<PathBuf> {
     [
         home().join(".local/share/Steam"),
         home().join(".steam/root"),
@@ -63,12 +63,12 @@ fn vdf_value(text: &str, key: &str) -> Option<String> {
     })
 }
 
-struct Proton {
-    name: String,
-    dir: PathBuf,
+pub struct Proton {
+    pub name: String,
+    pub dir: PathBuf,
 }
 
-fn find_protons(root: &Path) -> Vec<Proton> {
+pub fn find_protons(root: &Path) -> Vec<Proton> {
     let mut found = Vec::new();
     let mut scan = |parent: PathBuf| {
         let Ok(entries) = fs::read_dir(&parent) else {
@@ -244,17 +244,23 @@ pub fn compat_tool_entry(args: &[String]) -> Result<ExitCode> {
     ));
 
     let mount = MOUNT_VERBS.contains(&verb.as_str());
+    let request = launch_request(Path::new(&instance));
     let prepared = if mount {
         let opts = Opts {
             instance: instance.into(),
+            profile: request.as_ref().and_then(|r| r.profile.clone()),
             ..Default::default()
         };
         let prepared = prepare(&opts)?;
-        redirect_launcher(&mut command, &prepared.instance.game_path);
+        let exe = request.as_ref().and_then(|r| r.executable.clone());
+        redirect_launcher(&mut command, &prepared.instance.game_path, exe.as_deref());
         Some(prepared)
     } else {
         None
     };
+    let upper = std::env::var_os("STRIPTEASE_UPPER")
+        .map(PathBuf::from)
+        .or_else(|| request.as_ref().and_then(|r| r.upper.clone()));
 
     let mut program: Vec<String> = Vec::new();
     if let Some(rt) = &runtime {
@@ -273,10 +279,7 @@ pub fn compat_tool_entry(args: &[String]) -> Result<ExitCode> {
 
     match prepared {
         // STRIPTEASE_UPPER redirects writes away from the overwrite folder (tests).
-        Some(p) => exec_mounted(
-            &overlay_spec(&p, std::env::var_os("STRIPTEASE_UPPER").map(PathBuf::from)),
-            &program,
-        ),
+        Some(p) => exec_mounted(&overlay_spec(&p, upper), &program, &[], None),
         None => {
             let err = Command::new(&program[0]).args(&program[1..]).exec();
             bail!("exec {proton}: {err}")
@@ -284,8 +287,44 @@ pub fn compat_tool_entry(args: &[String]) -> Result<ExitCode> {
     }
 }
 
-/// Replaces the Skyrim launcher with `skse64_loader.exe` when SKSE is installed.
-fn redirect_launcher(command: &mut [String], game_dir: &Path) {
+/// What the app asked for when the user clicked "Play" (`launch.json` in the state
+/// folder): profile, executable inside the game folder, output folder. Used only if it
+/// names this instance.
+#[derive(Debug, Default)]
+pub struct LaunchRequest {
+    pub profile: Option<String>,
+    pub executable: Option<PathBuf>,
+    pub upper: Option<PathBuf>,
+}
+
+pub fn launch_request(instance: &Path) -> Option<LaunchRequest> {
+    let text = fs::read(super::state_dir().join("launch.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&text).ok()?;
+    let same = |a: &Path, b: &Path| {
+        fs::canonicalize(a)
+            .ok()
+            .is_some_and(|a| fs::canonicalize(b).ok() == Some(a))
+    };
+    let named = PathBuf::from(v.get("instance")?.as_str()?);
+    if !same(&named, instance) {
+        return None;
+    }
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .filter(|x| !x.is_empty())
+            .map(str::to_string)
+    };
+    Some(LaunchRequest {
+        profile: s("profile"),
+        executable: s("executable").map(PathBuf::from),
+        upper: s("upper").map(PathBuf::from),
+    })
+}
+
+/// Replaces the Skyrim launcher with the requested executable, else with
+/// `skse64_loader.exe` when SKSE is installed.
+fn redirect_launcher(command: &mut [String], game_dir: &Path, requested: Option<&Path>) {
     let Some(first) = command.first_mut() else {
         return;
     };
@@ -294,6 +333,11 @@ fn redirect_launcher(command: &mut [String], game_dir: &Path) {
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
     if !LAUNCHER_NAMES.iter().any(|n| n.eq_ignore_ascii_case(&file)) {
+        return;
+    }
+    if let Some(exe) = requested.filter(|e| e.is_file()) {
+        log(&format!("redirect {first} → {} (requested)", exe.display()));
+        *first = exe.to_string_lossy().into_owned();
         return;
     }
     let loader = game_dir.join("skse64_loader.exe");

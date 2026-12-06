@@ -1167,10 +1167,14 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "libc",
+ "serde_json",
  "striptease-core",
  "striptease-deploy",
+ "striptease-game",
  "striptease-index",
  "striptease-tree",
+ "striptease-usvfs",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

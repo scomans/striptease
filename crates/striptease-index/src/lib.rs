@@ -15,11 +15,12 @@ pub mod cache;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 use serde::Serialize;
-use striptease_core::{Category, EntryState, Instance, InstanceError, ModMeta};
+use striptease_core::{Category, EntryState, Instance, InstanceError, ModEntry, ModMeta};
 use striptease_tree::{
     FileTree, OriginFiles, OriginId, OriginSummary, ScanResult, dir_mtime, scan_dir,
 };
@@ -81,6 +82,8 @@ pub struct LoadedProfile {
     /// [`ScanResult::fingerprint`] of every origin (same order as `tree.origins`).
     /// Consumers such as incremental staging use it to detect changed mod folders.
     pub fingerprints: Vec<u64>,
+    /// File lists of the origins (same order as `tree.origins`), reused by [`rebuild`].
+    pub scans: Vec<Arc<ScanResult>>,
     pub stats: OpenStats,
 }
 
@@ -89,6 +92,19 @@ impl LoadedProfile {
     /// resolving folder names case-insensitively.
     pub fn origin_file(&self, origin: OriginId, rel: &str) -> PathBuf {
         striptease_core::fsutil::join_case_insensitive(&self.origin_dir(origin), rel)
+    }
+
+    /// The mod list as entries (lowest priority first), e.g. to edit and [`rebuild`].
+    pub fn entries(&self) -> Vec<ModEntry> {
+        self.mods
+            .iter()
+            .map(|m| ModEntry {
+                name: m.name.clone(),
+                state: m.state,
+                is_separator: m.is_separator,
+                priority: m.priority,
+            })
+            .collect()
     }
 
     /// Folder of an origin in the tree.
@@ -218,22 +234,7 @@ pub fn open_profile(
         scans[*i] = Some(scan.clone());
     }
     let scans: Vec<ScanResult> = scans.into_iter().map(Option::unwrap_or_default).collect();
-
-    let t3 = Instant::now();
-    let files: Vec<OriginFiles<'_>> = origin_dirs
-        .iter()
-        .zip(&scans)
-        .map(|((name, _), s)| OriginFiles {
-            name,
-            files: &s.files,
-        })
-        .collect();
-    let tree = FileTree::from_files(&files);
-    let fingerprints: Vec<u64> = scans.iter().map(ScanResult::fingerprint).collect();
-    let summary = tree.conflict_summary();
-    stats.tree_ms = ms(t3.elapsed());
-    stats.files = tree.file_count() as u32;
-    stats.conflicted_files = summary.iter().map(|s| s.winning).sum();
+    let scans: Vec<Arc<ScanResult>> = scans.into_iter().map(Arc::new).collect();
 
     let t4 = Instant::now();
     if let Some(c) = cache.as_mut()
@@ -255,6 +256,47 @@ pub fn open_profile(
         let _ = c.update(&store, &remove);
     }
     stats.cache_write_ms = ms(t4.elapsed());
+
+    Ok(assemble(
+        instance, profile, profiles, categories, entries, metas, scans, stats, t0,
+    ))
+}
+
+/// Builds the conflict tree and the rows from parsed parts. `scans` holds the active
+/// mods in priority order plus the overwrite folder last.
+#[allow(clippy::too_many_arguments)]
+fn assemble(
+    instance: Instance,
+    profile: String,
+    profiles: Vec<String>,
+    categories: Vec<Category>,
+    entries: Vec<ModEntry>,
+    metas: Vec<ModMeta>,
+    scans: Vec<Arc<ScanResult>>,
+    mut stats: OpenStats,
+    t0: Instant,
+) -> LoadedProfile {
+    let t3 = Instant::now();
+    let names: Vec<&str> = entries
+        .iter()
+        .filter(|e| e.is_active())
+        .map(|e| e.name.as_str())
+        .chain(std::iter::once("Overwrite"))
+        .collect();
+    let files: Vec<OriginFiles<'_>> = names
+        .iter()
+        .zip(&scans)
+        .map(|(name, s)| OriginFiles {
+            name,
+            files: &s.files,
+        })
+        .collect();
+    let tree = FileTree::from_files(&files);
+    let fingerprints: Vec<u64> = scans.iter().map(|s| s.fingerprint()).collect();
+    let summary = tree.conflict_summary();
+    stats.tree_ms = ms(t3.elapsed());
+    stats.files = tree.file_count() as u32;
+    stats.conflicted_files = summary.iter().map(|s| s.winning).sum();
 
     let mut next_origin = 0;
     let mods = entries
@@ -280,9 +322,9 @@ pub fn open_profile(
         })
         .collect();
 
-    let overwrite_origin = (origin_dirs.len() - 1) as OriginId;
+    let overwrite_origin = (scans.len() - 1) as OriginId;
     stats.total_ms = ms(t0.elapsed());
-    Ok(LoadedProfile {
+    LoadedProfile {
         overwrite: summary[overwrite_origin as usize],
         instance,
         profile,
@@ -292,8 +334,113 @@ pub fn open_profile(
         tree,
         overwrite_origin,
         fingerprints,
+        scans,
         stats,
-    })
+    }
+}
+
+/// Rebuilds a profile after its mod list changed (order, enabled state, new or removed
+/// entries) without reading it from disk again: metadata and file lists of known mods are
+/// reused; only newly active mods come from the index cache or a scan. Mods named in
+/// `refresh` (changed folders) are read and scanned again. The overwrite folder is
+/// checked and rescanned if it changed. About the cost of the conflict tree (~60 ms for
+/// 170,000 files).
+pub fn rebuild(
+    prev: &LoadedProfile,
+    mut entries: Vec<ModEntry>,
+    refresh: &[&str],
+) -> LoadedProfile {
+    let t0 = Instant::now();
+    striptease_core::modlist::renumber(&mut entries);
+    let instance = prev.instance.clone();
+    let mut stats = OpenStats {
+        cache_used: true,
+        ..Default::default()
+    };
+
+    let old_meta: HashMap<&str, &ModMeta> = prev
+        .mods
+        .iter()
+        .map(|m| (m.name.as_str(), &m.meta))
+        .collect();
+    let metas: Vec<ModMeta> = entries
+        .iter()
+        .map(|e| {
+            if e.is_separator || e.state == EntryState::Unmanaged {
+                return ModMeta::default();
+            }
+            match old_meta.get(e.name.as_str()) {
+                Some(m) if !refresh.contains(&e.name.as_str()) => (*m).clone(),
+                _ => ModMeta::read(&instance.mod_path(&e.name)).unwrap_or_default(),
+            }
+        })
+        .collect();
+
+    let old_scans: HashMap<&str, &Arc<ScanResult>> = prev
+        .tree
+        .origins
+        .iter()
+        .zip(&prev.scans)
+        .filter(|(o, _)| o.name != "Overwrite")
+        .map(|(o, s)| (o.name.as_str(), s))
+        .collect();
+    let mut cache_rows: Option<HashMap<String, ScanResult>> = None;
+    let t2 = Instant::now();
+    let mut scans: Vec<Arc<ScanResult>> = Vec::new();
+    for e in entries.iter().filter(|e| e.is_active()) {
+        if let Some(s) = old_scans
+            .get(e.name.as_str())
+            .filter(|_| !refresh.contains(&e.name.as_str()))
+        {
+            scans.push(Arc::clone(s));
+            stats.cached_origins += 1;
+            continue;
+        }
+        let dir = instance.mod_path(&e.name);
+        let rows = cache_rows.get_or_insert_with(|| {
+            IndexCache::open(&instance.data_dir().join("index.db"))
+                .and_then(|c| c.load_all())
+                .unwrap_or_default()
+        });
+        match rows.remove(&key(&dir)).filter(|s| still_valid(&dir, s)) {
+            Some(s) => {
+                stats.cached_origins += 1;
+                scans.push(Arc::new(s));
+            }
+            None => {
+                let s = scan_dir(&dir);
+                stats.scanned_origins += 1;
+                if !s.dirs.is_empty()
+                    && let Ok(mut c) = IndexCache::open(&instance.data_dir().join("index.db"))
+                {
+                    let k = key(&dir);
+                    let _ = c.update(&[(k.as_str(), &s)], &[]);
+                }
+                scans.push(Arc::new(s));
+            }
+        }
+    }
+    let overwrite = prev.scans[prev.overwrite_origin as usize].clone();
+    let overwrite = if still_valid(&instance.overwrite_dir, &overwrite) {
+        overwrite
+    } else {
+        stats.scanned_origins += 1;
+        Arc::new(scan_dir(&instance.overwrite_dir))
+    };
+    scans.push(overwrite);
+    stats.scan_ms = ms(t2.elapsed());
+
+    assemble(
+        instance,
+        prev.profile.clone(),
+        prev.profiles.clone(),
+        prev.categories.clone(),
+        entries,
+        metas,
+        scans,
+        stats,
+        t0,
+    )
 }
 
 #[cfg(test)]
@@ -356,6 +503,23 @@ mod tests {
             p.origin_dir(p.mods[3].origin.unwrap()),
             root.join("mods/High")
         );
+
+        // Rebuild after enabling "Disabled" and moving "Low" to the top.
+        let mut entries = p.entries();
+        entries[2].state = EntryState::Enabled;
+        let low = entries.remove(1);
+        entries.push(low);
+        let r = rebuild(&p, entries, &[]);
+        let names: Vec<&str> = r.mods.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["DLC: Dawnguard", "Disabled", "High", "Low"]);
+        assert_eq!(r.mods[3].priority, 3);
+        assert_eq!(r.mods[3].meta.mod_id, Some(42));
+        // textures/a.dds: Low now wins against High and Disabled.
+        assert_eq!((r.mods[3].winning, r.mods[3].losing), (1, 0));
+        assert_eq!(r.mods[1].losing, 1);
+        // "Disabled" was never scanned; the other two are reused.
+        assert_eq!((r.stats.scanned_origins, r.stats.cached_origins), (1, 2));
+        assert_eq!(r.overwrite.files, 1);
         fs::remove_dir_all(root).unwrap();
     }
 }

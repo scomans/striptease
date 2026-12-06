@@ -10,10 +10,16 @@ description = "Prepares the virtual Data folder and launches the game or a tool"
 anyhow.workspace = true
 striptease-core.workspace = true
 striptease-index.workspace = true
+striptease-game.workspace = true
+serde_json.workspace = true
 striptease-deploy = { path = "../../crates/striptease-deploy" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+striptease-usvfs = { path = "../../crates/striptease-usvfs" }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 striptease-deploy = { path = "../../crates/striptease-deploy" }
