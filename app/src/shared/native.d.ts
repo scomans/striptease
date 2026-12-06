@@ -20,11 +20,64 @@ export declare function allTags(handle: number): Array<TagCount>
  */
 export declare function analyzeSession(handle: number, masterlist?: string | undefined | null, prelude?: string | undefined | null, language?: string | undefined | null, force?: boolean | undefined | null): Promise<unknown>
 
+/**
+ * Saves a named backup of the profile (mod and plugin order, profile INIs, separator
+ * layout, LOOT rules). Works while MO2 has the instance open: it only reads its files.
+ */
+export declare function backupCreate(handle: number, name: string, note: string): unknown
+
+export declare function backupEdit(handle: number, id: string, name: string, note: string): unknown
+
+/**
+ * What restoring a backup would change (JSON): diffs of the mod and plugin lists,
+ * entries the backup has that are gone (`missing*`), entries added since (`new*`, they
+ * stay), separators whose layout changes, INI files and LOOT rule changes.
+ */
+export declare function backupPreview(handle: number, id: string, masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<unknown>
+
+/** Moves an own backup into the trash folder. */
+export declare function backupRemove(handle: number, id: string): void
+
+/** Restores a backup (any source) after taking an automatic backup of the current state. */
+export declare function backupRestore(handle: number, id: string, parts: RestoreParts, masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<unknown>
+
+export declare function backupsList(handle: number): unknown
+
 /** Synthetic list slice of `rows` × 64 bytes, used to measure IPC throughput. */
 export declare function benchSlice(rows: number): Buffer
 
 /** Recent entries of the change history in the knowledge base (JSON). */
 export declare function changeHistory(handle: number, limit: number): unknown
+
+/**
+ * Applies a pending (or queued) change set: snapshot, write, record. While the instance
+ * is read-only the set becomes `queued` instead (the caller retries later). Returns the
+ * updated record.
+ */
+export declare function changeSetApply(handle: number, id: number, decidedBy: string, masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<unknown>
+
+export declare function changeSetGet(handle: number, id: number): unknown
+
+/**
+ * Validates and simulates a change set, stores it as pending and returns it with its
+ * preview. Unknown names, impossible moves, rule cycles and LOOT failures are errors
+ * (nothing is stored), so the proposer can fix them right away.
+ */
+export declare function changeSetPropose(handle: number, actor: string, title: string, reason: string, ops: unknown[], masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<unknown>
+
+/** Computes the preview of a stored change set again against the current state. */
+export declare function changeSetRefresh(handle: number, id: number, masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<unknown>
+
+export declare function changeSetReject(handle: number, id: number, by: string, note?: string | undefined | null): unknown
+
+export declare function changeSets(handle: number, openOnly: boolean, limit: number): unknown
+
+/**
+ * Undoes an applied change set by restoring its snapshot (an automatic backup of the
+ * current state is taken first). Returns the updated record plus what could not be
+ * restored.
+ */
+export declare function changeSetUndo(handle: number, id: number, by: string, masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<unknown>
 
 export declare function closeSession(handle: number): void
 
@@ -198,6 +251,8 @@ export declare function ignoredConflicts(handle: number): Array<string>
  */
 export declare function importMo2ImprovedPins(handle: number, accept: boolean): Array<ModRow>
 
+export declare function importMo2ImprovedSnapshots(handle: number, accept: boolean): number
+
 /**
  * Everything the install dialog needs: kind, name suggestions, an existing mod with
  * that name or from this file, data root candidates, BAIN packages.
@@ -278,6 +333,12 @@ export declare function listExecutables(dir: string, profile: string): unknown
 export declare function listProfiles(dir: string): Array<ProfileInfo>
 
 /**
+ * The LOOT user rules with their reasons, plus the LOOT groups when a masterlist is
+ * available (JSON `{ rules, groups, groupsError }`).
+ */
+export declare function lootRules(handle: number, masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<unknown>
+
+/**
  * Sorts the active plugins with LOOT. Inactive plugins stay behind their predecessor.
  * With `apply` the result is written; otherwise only reported. Returns
  * `{ moved, order }` (order = all plugins).
@@ -289,6 +350,9 @@ export declare function lootSortPlugins(handle: number, masterlist: string | und
  * after it was answered or when there are none).
  */
 export declare function mo2ImprovedPins(handle: number): Array<string>
+
+/** MO2 Improved snapshots waiting for the one-time import offer (0 once answered). */
+export declare function mo2ImprovedSnapshotsOffer(handle: number): number
 
 /**
  * Conflicting files of a mod (by full-list index): `kind` = `all`, `winning` or
@@ -588,6 +652,15 @@ export declare function removeSessionWhiteouts(handle: number, paths: Array<stri
 export declare function renameMod(handle: number, index: number, newName: string): Promise<EditResult>
 
 export declare function renameProfile(dir: string, from: string, to: string): void
+
+/** Which parts of a snapshot to restore. */
+export interface RestoreParts {
+  mods: boolean
+  plugins: boolean
+  layout: boolean
+  inis: boolean
+  rules: boolean
+}
 
 /**
  * Position of a mod in the visible list. Expands collapsed separators around it; if a

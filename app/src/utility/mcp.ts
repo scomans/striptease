@@ -5,8 +5,11 @@
 // the stdio bridge `striptease-mcp`, which also sends the instance folder of the CLI's
 // working directory in `X-Striptease-Instance`; tools default to that instance.
 //
-// Read-only tools in this phase. They return condensed data (filters, paging, counts)
-// instead of raw lists to save the CLI's context.
+// Read tools return condensed data (filters, paging, counts) instead of raw lists to save
+// the CLI's context. Changes only go through change sets (PLAN 4.6.6): the AI proposes,
+// the user approves in the app (or the autonomy setting allows small ones), and every
+// applied change set can be undone from its snapshot. Questions to the user wait for the
+// answer in the app.
 import { randomBytes } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
@@ -18,17 +21,21 @@ import { z } from 'zod';
 
 import {
   type AnalysisSummary,
+  type BackupInfo,
   type ChangeEntry,
+  type ChangeSet,
   type LootResult,
   type McpInfo,
   ModFlag,
   type ModFlagName,
   type ModDetails,
   type PluginDetails,
+  type ReviewEntry,
   type SearchResult,
   type SkseReport,
   type Whiteout,
 } from '../shared/backend-api';
+import * as changes from './changes';
 import { native } from './native';
 import { mcpStateFile, writeAtomic } from './paths';
 import { analyze, mcpSession } from './sessions';
@@ -342,6 +349,351 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       const d = instanceDir ?? defaultInstance;
       if (!d) throw new Error('instanceDir is required');
       return text(await native.treeStats(d, profile));
+    }),
+  );
+
+  // ----- change sets (PLAN 4.6.6) ------------------------------------------------------------
+
+  const ACTOR = 'ai';
+  const reasonField = z.string().optional().describe('Why (shown to the user next to this item)');
+  const operation = z
+    .discriminatedUnion('op', [
+      z.object({
+        op: z.literal('enableMods'),
+        mods: z.array(z.string()).min(1),
+        enabled: z.boolean(),
+        reason: reasonField,
+      }),
+      z.object({
+        op: z.literal('moveMods'),
+        mods: z.array(z.string()).min(1).describe('Moved together, keeping their order'),
+        winsOver: z.string().optional().describe('Place directly above this mod in priority (overwrites its files)'),
+        losesTo: z.string().optional().describe('Place directly below this mod in priority (its files win)'),
+        intoSeparator: z.string().optional().describe('Place at the end (highest priority) of this separator block'),
+        reason: reasonField,
+      }),
+      z.object({
+        op: z.literal('activatePlugins'),
+        plugins: z.array(z.string()).min(1),
+        active: z.boolean(),
+        reason: reasonField,
+      }),
+      z.object({
+        op: z.literal('movePlugins'),
+        plugins: z.array(z.string()).min(1),
+        loadAfter: z.string().optional(),
+        loadBefore: z.string().optional(),
+        reason: reasonField,
+      }),
+      z.object({
+        op: z.literal('addLootRule'),
+        plugin: z.string(),
+        loadAfter: z.array(z.string()).default([]),
+        group: z.string().optional().describe('An existing LOOT group (see loot_rules)'),
+        reason: z.string().min(1).describe('Stored as a comment in the LOOT userlist'),
+      }),
+      z.object({ op: z.literal('removeLootRule'), plugin: z.string(), reason: reasonField }),
+      z.object({ op: z.literal('lootSort'), reason: reasonField }),
+    ])
+    .describe('One operation');
+
+  /** Compact form of a change set for the CLI. */
+  function brief(cs: ChangeSet) {
+    const p = cs.preview;
+    const head = (l: { name: string }[] | string[], n = 30) => {
+      const names = l.map((x) => (typeof x === 'string' ? x : x.name));
+      return names.length > n ? [...names.slice(0, n), `… ${names.length - n} more`] : names;
+    };
+    return {
+      id: cs.id,
+      status: cs.status,
+      title: cs.title,
+      profile: cs.profile,
+      decidedBy: cs.decidedBy ?? undefined,
+      error: cs.error ?? undefined,
+      preview: p
+        ? {
+            size: p.size,
+            deactivates: p.deactivates,
+            modsMoved: head(p.mods.moved),
+            modsEnabled: head(p.mods.enabled),
+            modsDisabled: head(p.mods.disabled),
+            pluginsMoved: p.plugins.moved.length,
+            pluginsMovedSample: head(p.plugins.moved, 15),
+            pluginsActivated: head(p.plugins.enabled),
+            pluginsDeactivated: head(p.plugins.disabled),
+            lootRulesAdded: p.rules.added.map((r) => r.plugin),
+            lootRulesRemoved: p.rules.removed,
+            warnings: p.warnings,
+            error: p.error,
+          }
+        : undefined,
+    };
+  }
+
+  function nextStep(cs: ChangeSet): string {
+    switch (cs.status) {
+      case 'pending':
+        return 'Waiting for the user. Call apply_change_set to ask for approval and wait for the decision.';
+      case 'queued':
+        return 'Approved, but MO2 has the instance open; it is applied as soon as MO2 is closed.';
+      case 'applied':
+        return 'Applied. A snapshot was taken before; the user can undo it in the app.';
+      case 'rejected':
+        return 'The user rejected it' + (cs.error ? `: ${cs.error}` : '.') + ' Ask why before proposing again.';
+      case 'failed':
+        return `Applying failed and was rolled back: ${cs.error ?? 'unknown error'}`;
+      default:
+        return `Status: ${cs.status}.`;
+    }
+  }
+
+  function dirOf(dir: string | undefined): string {
+    const d = dir ?? defaultInstance;
+    if (!d) throw new Error('instanceDir is required (the CLI does not run in an instance folder)');
+    return d;
+  }
+
+  async function proposeAndReport(dir: string | undefined, prof: string | undefined, title: string, reason: string, ops: unknown[]) {
+    const d = dirOf(dir);
+    const cs = await changes.propose(d, prof, ACTOR, title, reason, ops);
+    return text({ ...brief(cs), next: nextStep(cs) });
+  }
+
+  server.registerTool(
+    'propose_change_set',
+    {
+      title: 'Propose a change set',
+      description:
+        'Proposes changes to the mod list, plugin list or LOOT rules as one change set with a reason. Nothing changes ' +
+        'until the user approves it in the app (unless the autonomy setting allows small sets); a snapshot is taken ' +
+        'before applying, so it can be undone. Returns the preview (what moves, switches on/off, warnings such as ' +
+        'missing masters). Mods are named as in the mod list, separators with or without "_separator". Positions are ' +
+        'relative: winsOver/losesTo for mods (priority), loadAfter/loadBefore for plugins. Invalid names or rule ' +
+        'cycles are reported as errors and nothing is stored. Then call apply_change_set to ask for approval.',
+      inputSchema: {
+        instanceDir,
+        profile,
+        title: z.string().min(1).describe('Short title, e.g. "Let USSEP patches win over USSEP"'),
+        reason: z.string().min(1).describe('Why these changes, based on the facts you checked'),
+        operations: z.array(operation).min(1),
+      },
+    },
+    tool(async ({ instanceDir, profile, title, reason, operations }) => proposeAndReport(instanceDir, profile, title, reason, operations)),
+  );
+
+  server.registerTool(
+    'propose_mod_order',
+    {
+      title: 'Propose mod priority changes',
+      description:
+        'Shortcut for a change set that only moves mods (file-conflict priority), each move with its own reason. ' +
+        "winsOver X: the mod overwrites X's files (placed directly above X). losesTo X: X's files win. " +
+        'Check file_conflicts first. Then call apply_change_set.',
+      inputSchema: {
+        instanceDir,
+        profile,
+        title: z.string().min(1),
+        reason: z.string().min(1),
+        moves: z
+          .array(
+            z.object({
+              mods: z.array(z.string()).min(1),
+              winsOver: z.string().optional(),
+              losesTo: z.string().optional(),
+              intoSeparator: z.string().optional(),
+              reason: z.string().min(1),
+            }),
+          )
+          .min(1),
+      },
+    },
+    tool(async ({ instanceDir, profile, title, reason, moves }) =>
+      proposeAndReport(
+        instanceDir,
+        profile,
+        title,
+        reason,
+        moves.map((m) => ({ op: 'moveMods', ...m })),
+      ),
+    ),
+  );
+
+  server.registerTool(
+    'propose_loot_rules',
+    {
+      title: 'Propose LOOT rules',
+      description:
+        'AI sorting of plugins (PLAN 4.6.4): proposes LOOT user rules ("load X after Y" and/or a LOOT group), each with ' +
+        'a reason that is kept as a comment in the LOOT userlist, followed by a LOOT sort (sort=true) so the preview ' +
+        'shows the resulting load order. Use it for plugins LOOT does not know or sorts wrongly; check plugin_details ' +
+        '(record conflicts, masters) and loot_messages first. Existing rules are listed by loot_rules. Then call ' +
+        'apply_change_set.',
+      inputSchema: {
+        instanceDir,
+        profile,
+        title: z.string().min(1),
+        reason: z.string().min(1),
+        rules: z
+          .array(
+            z.object({
+              plugin: z.string(),
+              loadAfter: z.array(z.string()).default([]),
+              group: z.string().optional(),
+              reason: z.string().min(1),
+            }),
+          )
+          .min(1),
+        sort: z.boolean().default(true).describe('Sort with LOOT afterwards (recommended)'),
+      },
+    },
+    tool(async ({ instanceDir, profile, title, reason, rules, sort }) =>
+      proposeAndReport(instanceDir, profile, title, reason, [
+        ...rules.map((r) => ({ op: 'addLootRule', ...r })),
+        ...(sort ? [{ op: 'lootSort', reason: 'Apply the new rules' }] : []),
+      ]),
+    ),
+  );
+
+  server.registerTool(
+    'apply_change_set',
+    {
+      title: 'Ask to apply a change set',
+      description:
+        'Asks the user to approve a proposed change set in the app and waits for the decision (up to waitSeconds). ' +
+        'Changes are only applied after approval, or at once when the autonomy setting allows small change sets. ' +
+        "Returns the final status: applied, rejected (with the user's note), queued (MO2 is open; applied later), " +
+        'failed, or still pending when the wait ran out (call again to keep waiting).',
+      inputSchema: {
+        instanceDir,
+        id: z.number().int(),
+        waitSeconds: z.number().int().min(0).max(changes.MAX_WAIT_S).default(300),
+      },
+    },
+    tool(async ({ instanceDir, id, waitSeconds }) => {
+      const cs = await changes.requestApply(dirOf(instanceDir), id, waitSeconds);
+      return text({ ...brief(cs), next: nextStep(cs) });
+    }),
+  );
+
+  server.registerTool(
+    'get_change_set',
+    {
+      title: 'Change set details',
+      description: 'One change set with its operations, reasons, status and preview.',
+      inputSchema: { instanceDir, id: z.number().int() },
+    },
+    tool(async ({ instanceDir, id }) => {
+      const cs = await changes.get(dirOf(instanceDir), id);
+      return text({ ...brief(cs), reason: cs.reason, operations: cs.ops, next: nextStep(cs) });
+    }),
+  );
+
+  server.registerTool(
+    'list_change_sets',
+    {
+      title: 'List change sets',
+      description: 'Change sets of the instance, newest first: open ones (pending, queued) or all.',
+      inputSchema: { instanceDir, which: z.enum(['open', 'all']).default('open'), limit: z.number().int().min(1).max(100).default(20) },
+    },
+    tool(async ({ instanceDir, which, limit }) => {
+      const list = await changes.list(dirOf(instanceDir), which === 'open', limit);
+      return text(
+        list.map((cs) => ({
+          id: cs.id,
+          status: cs.status,
+          title: cs.title,
+          profile: cs.profile,
+          createdAt: new Date(cs.createdAt).toISOString(),
+        })),
+      );
+    }),
+  );
+
+  server.registerTool(
+    'loot_rules',
+    {
+      title: 'LOOT user rules and groups',
+      description:
+        'The LOOT user rules of this instance (plugin, load after, group, reason, who added them) and the LOOT groups ' +
+        'of the masterlist (name and the groups each loads after), which rules may assign.',
+      inputSchema: { instanceDir, profile },
+    },
+    tool(async ({ instanceDir, profile }) => text(await changes.lootRules(dirOf(instanceDir), profile))),
+  );
+
+  server.registerTool(
+    'ask_user',
+    {
+      title: 'Ask the user',
+      description:
+        'Asks the user a question in the app and waits for the answer (up to waitSeconds). Use it when a decision ' +
+        "depends on the user's preferences. Offer choices when there are clear options; the user can answer in " +
+        'their own words when allowText is true. Returns the answer, or status "timeout"/"dismissed".',
+      inputSchema: {
+        instanceDir,
+        question: z.string().min(1),
+        choices: z.array(z.string()).max(8).default([]),
+        allowText: z.boolean().default(true),
+        context: z.string().optional().describe('Background shown under the question (optional)'),
+        waitSeconds: z.number().int().min(10).max(changes.MAX_WAIT_S).default(300),
+      },
+    },
+    tool(async ({ instanceDir, question, choices, allowText, context, waitSeconds }) => {
+      const q = await changes.ask(dirOf(instanceDir), question, choices, allowText, waitSeconds, context);
+      return text({ status: q.status, answer: q.answer });
+    }),
+  );
+
+  server.registerTool(
+    'list_backups',
+    {
+      title: 'Named backups',
+      description:
+        "Backups of the profile: named backups, automatic snapshots before change sets and restores, MO2's own list " +
+        'backups. Read-only: restoring is done by the user in the app.',
+      inputSchema: { instanceDir, profile, limit: z.number().int().min(1).max(200).default(30) },
+    },
+    tool(async ({ instanceDir, profile, limit }) => {
+      const s = await open(instanceDir, profile);
+      const list = (native.backupsList(s.handle) as BackupInfo[]).slice(0, limit);
+      return text(list.map((b) => ({ ...b, createdAt: new Date(b.createdAt).toISOString() })));
+    }),
+  );
+
+  server.registerTool(
+    'install_option_review',
+    {
+      title: 'Installation options to review',
+      description:
+        'FOMOD re-evaluation (PLAN 4.6.5): mods whose installer would now offer something else because of other ' +
+        'installed mods (options now recommended/required, chosen options no longer usable, new steps), with option ' +
+        'names and descriptions. Judge which really matter (e.g. a patch for a newly installed mod); reinstalling is ' +
+        'done by the user in the app.',
+      inputSchema: { instanceDir, profile },
+    },
+    tool(async ({ instanceDir, profile }) => {
+      const s = await open(instanceDir, profile);
+      return text((await native.fomodReview(s.handle)) as ReviewEntry[]);
+    }),
+  );
+
+  server.registerPrompt(
+    'sort_plugins',
+    { title: 'Sort plugins with LOOT rules', description: 'Find plugins LOOT sorts badly and propose LOOT rules with reasons.' },
+    () => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text:
+              'Review the plugin load order of this instance. Use list_plugins (mode problems and conflicts), loot_messages, ' +
+              'plugin_details and loot_rules. For plugins whose order matters and that LOOT does not handle, propose LOOT ' +
+              'rules with propose_loot_rules (one reason per rule), then apply_change_set. Ask with ask_user when unsure.',
+          },
+        },
+      ],
     }),
   );
 

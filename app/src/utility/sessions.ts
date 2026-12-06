@@ -28,6 +28,13 @@ export async function openUiSession(dir: string, profile?: string, useCache?: bo
   return r;
 }
 
+/** The open result of a session (game name, instance folder). */
+export function sessionInfo(handle: number): OpenResult {
+  const e = sessions.get(handle);
+  if (!e) throw new Error(`unknown session ${handle}`);
+  return e.result;
+}
+
 export function closeSession(handle: number): void {
   sessions.delete(handle);
   native.closeSession(handle);

@@ -23,6 +23,7 @@ export type {
   PluginRow,
   ProfileInfo,
   PtyEvent,
+  RestoreParts,
   TagCount,
   TreeEntry,
   WriteStatus,
@@ -523,6 +524,157 @@ export interface FomodImportOffer {
   bySource: Partial<Record<FomodRecordSource, number>>;
 }
 
+// ----- change sets, backups, questions (PLAN 4.6.6, 4.6.7, 4.10) ------------------------------
+
+/** One operation of a change set (see crates/striptease-changes/src/ops.rs). */
+export type ChangeOp =
+  | { op: 'enableMods'; mods: string[]; enabled: boolean; reason?: string }
+  | { op: 'moveMods'; mods: string[]; winsOver?: string; losesTo?: string; intoSeparator?: string; reason?: string }
+  | { op: 'activatePlugins'; plugins: string[]; active: boolean; reason?: string }
+  | { op: 'movePlugins'; plugins: string[]; loadAfter?: string; loadBefore?: string; reason?: string }
+  | { op: 'addLootRule'; plugin: string; loadAfter: string[]; group?: string; reason: string }
+  | { op: 'removeLootRule'; plugin: string; reason?: string }
+  | { op: 'lootSort'; reason?: string };
+
+export interface ListDiff {
+  moved: { name: string; from: number; to: number }[];
+  enabled: string[];
+  disabled: string[];
+  added: string[];
+  removed: string[];
+}
+
+export interface LootRule {
+  plugin: string;
+  loadAfter: string[];
+  group: string | null;
+  reason: string;
+  source: string;
+  changeSet: number | null;
+  addedAt: number;
+}
+
+export interface ChangePreview {
+  mods: ListDiff;
+  plugins: ListDiff;
+  rules: { added: LootRule[]; removed: string[] };
+  layoutChanges: string[];
+  warnings: string[];
+  /** Entries touched (mods + plugins + rules); the autonomy limit compares against it. */
+  size: number;
+  /** Disables mods or deactivates plugins (never applied without asking). */
+  deactivates: boolean;
+  lootSorted: boolean;
+  computedAt: number;
+  /** Set when a refresh could not compute the preview (e.g. a mod is gone). */
+  error?: string;
+}
+
+export type ChangeStatus = 'pending' | 'queued' | 'applied' | 'rejected' | 'undone' | 'failed';
+
+export interface ChangeSet {
+  id: number;
+  createdAt: number;
+  actor: string;
+  profile: string;
+  title: string;
+  reason: string;
+  ops: ChangeOp[];
+  preview: ChangePreview | null;
+  status: ChangeStatus;
+  snapshotId: string | null;
+  decidedAt: number | null;
+  decidedBy: string | null;
+  error: string | null;
+  /** Only on undo results. */
+  restore?: { missingMods: string[]; missingPlugins: string[] };
+}
+
+export interface Autonomy {
+  /** `propose`: every change set waits for approval; `small`: small ones apply at once. */
+  level: 'propose' | 'small';
+  /** Largest change set (entries touched) applied without asking at level `small`. */
+  maxSize: number;
+}
+
+export interface Question {
+  id: number;
+  instanceDir: string;
+  question: string;
+  choices: string[];
+  allowText: boolean;
+  context: string | null;
+  askedAt: number;
+  status: 'open' | 'answered' | 'dismissed' | 'timeout';
+  answer: string | null;
+}
+
+export interface AiState {
+  seq: number;
+  /** Increases when a change set, undo or restore changed the instance's lists. */
+  editSeq: number;
+  open: ChangeSet[];
+  /** Open change sets the AI asked to apply (waiting for a decision now). */
+  requested: number[];
+  questions: Question[];
+  autonomy: Autonomy;
+}
+
+export interface LootGroup {
+  name: string;
+  after: string[];
+  description: string | null;
+}
+
+export interface LootRules {
+  rules: LootRule[];
+  groups: LootGroup[];
+  groupsError: string | null;
+}
+
+export type SnapshotKind = 'backup' | 'auto' | 'beforeRestore' | 'imported';
+export type BackupSource = 'snapshot' | 'mo2' | 'session' | 'mo2Improved';
+
+export interface BackupInfo {
+  id: string;
+  source: BackupSource;
+  kind: SnapshotKind | null;
+  name: string;
+  note: string;
+  createdAt: number;
+  changeSet: number | null;
+  mods: number | null;
+  modsActive: number | null;
+  plugins: number | null;
+  pluginsActive: number | null;
+  hasLayout: boolean;
+  hasRules: boolean;
+  hasInis: boolean;
+  editable: boolean;
+}
+
+export interface BackupPreview {
+  id: string;
+  name: string;
+  note: string;
+  createdAt: number;
+  mods: ListDiff | null;
+  plugins: ListDiff | null;
+  missingMods: string[];
+  newMods: string[];
+  missingPlugins: string[];
+  newPlugins: string[];
+  layoutChanges: string[];
+  inis: string[];
+  rules: { restored: string[]; removed: string[] } | null;
+}
+
+export interface RestoreResult {
+  missingMods: string[];
+  missingPlugins: string[];
+  before: string;
+}
+
 export type BackendApi = {
   version(): string;
 
@@ -652,6 +804,32 @@ export type BackendApi = {
   fomodReviewDismiss(handle: number, modName: string, keys: string[]): void;
   fomodImportOffer(handle: number): Promise<FomodImportOffer | null>;
   fomodImport(handle: number, accept: boolean): Promise<number>;
+
+  // Change sets, AI questions, autonomy (PLAN 4.6.6, 4.6.7). By instance folder: change
+  // sets belong to the instance and name their profile.
+  aiState(dir: string): Promise<AiState>;
+  /** Long poll: resolves with the event counter once it exceeds `since` (or on timeout). */
+  aiWait(since: number, timeoutMs: number): Promise<number>;
+  changeSets(dir: string, openOnly: boolean, limit: number): Promise<ChangeSet[]>;
+  changeSetApply(dir: string, id: number): Promise<ChangeSet>;
+  changeSetReject(dir: string, id: number, note?: string): Promise<ChangeSet>;
+  changeSetUndo(dir: string, id: number): Promise<ChangeSet>;
+  changeSetRefresh(dir: string, id: number): Promise<ChangeSet>;
+  /** A change by the user, as a change set applied at once (undoable). */
+  userChange(dir: string, profile: string, title: string, ops: ChangeOp[]): Promise<ChangeSet>;
+  setAutonomy(dir: string, value: Autonomy): Autonomy;
+  answerQuestion(id: number, answer: string | null): void;
+  lootRules(dir: string, profile: string): Promise<LootRules>;
+
+  // Named backups (PLAN 4.10).
+  backups(handle: number): BackupInfo[];
+  backupCreate(handle: number, name: string, note: string): { id: string; name: string };
+  backupEdit(handle: number, id: string, name: string, note: string): void;
+  backupRemove(handle: number, id: string): void;
+  backupPreview(handle: number, id: string): Promise<BackupPreview>;
+  backupRestore(handle: number, id: string, parts: N.RestoreParts): Promise<RestoreResult>;
+  mo2ImprovedSnapshotsOffer(handle: number): number;
+  importMo2ImprovedSnapshots(handle: number, accept: boolean): number;
 
   /** Synthetic slice of `rows` × 64 bytes for IPC throughput measurements. */
   benchSlice(rows: number): Uint8Array;

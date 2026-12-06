@@ -20,19 +20,31 @@ const TRACK_FILE = join('.claude', '.striptease-files.json');
 const CLAUDE_MD = `# S.T.R.I.P.T.E.A.S.E. instance
 
 This folder is a Mod Organizer 2 instance for Skyrim, managed with S.T.R.I.P.T.E.A.S.E.
-The \`striptease\` MCP server gives you read access to its analysis: mods, file and record
-conflicts, plugins, the SKSE report, LOOT messages and overwrite markers.
+The \`striptease\` MCP server gives you its analysis (mods, file and record conflicts,
+plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose changes.
 
 ## Rules
 
 - Use the \`striptease\` MCP tools for facts. Run the deterministic checks first
-  (\`instance_summary\`, \`skse_report\`, \`list_plugins\`, \`loot_messages\`) and base your
-  conclusions on their results; say clearly when something is a guess.
-- Do not edit, move or delete files in this folder (mods, profiles, \`ModOrganizer.ini\`,
-  \`plugins.txt\`, \`modlist.txt\`). Changes go through change sets in the app, which come
-  in a later version; until then describe the change and let the user make it.
-- Do not start the game or tools; the user does that.
-- Ask when a decision depends on the user's preferences or the result is unclear.
+  (\`instance_summary\`, \`skse_report\`, \`list_plugins\`, \`loot_messages\`,
+  \`file_conflicts\`, \`plugin_details\`) and base your conclusions on their results; say
+  clearly when something is a guess.
+- **Change things only through change sets**: \`propose_change_set\`,
+  \`propose_mod_order\` or \`propose_loot_rules\`, then \`apply_change_set\`. Give every
+  change set and every item a short, concrete reason. The user approves in the app; a
+  snapshot is taken first, so every applied change set can be undone there.
+- Never edit, move or delete files in this folder yourself (mods, profiles,
+  \`ModOrganizer.ini\`, \`plugins.txt\`, \`modlist.txt\`, \`.striptease/\`).
+- Plugin order: prefer LOOT rules (\`propose_loot_rules\`, sorted by LOOT afterwards)
+  over moving plugins by hand; LOOT keeps rules for later sorts. Check existing rules
+  and the LOOT groups with \`loot_rules\`.
+- Mod priority (which files win): \`propose_mod_order\` with \`winsOver\` / \`losesTo\`,
+  based on \`file_conflicts\` and what the mods are for.
+- When a decision depends on the user's preferences, ask with \`ask_user\` (it shows the
+  question in the app) or in the terminal. If a change set is rejected, ask why before
+  proposing something similar.
+- Do not start the game or tools; the user does that. Reinstalling mods (FOMOD options)
+  is done by the user in the app.
 - Large instances have thousands of mods: use filters and paging (\`list_mods\`,
   \`list_plugins\`) instead of listing everything.
 - Answer in the user's language.
@@ -69,7 +81,70 @@ Check the plugins of this instance.
 4. For the most important findings, \`plugin_details\` (record conflicts, LOOT entry).
 
 Explain each problem in one or two sentences and suggest a fix (install the missing
-master, move a plugin, clean with xEdit, …). Do not change anything yourself.
+master, move a plugin, clean with xEdit, …). Do not change anything yet; offer to
+propose the fixes that can be made as a change set (\`/sort-plugins\`).
+`;
+
+const SORT_PLUGINS = `---
+description: Sort plugins - LOOT rules with reasons for what LOOT does not know
+---
+Review the plugin load order of this instance and fix what LOOT gets wrong.
+
+1. \`instance_summary\`, then \`loot_messages\` and \`list_plugins\` with mode \`problems\`
+   and mode \`conflicts\`.
+2. \`loot_rules\` for the existing rules and the LOOT groups.
+3. For plugins whose position matters (patches, record conflicts with a clear intended
+   winner, plugins LOOT has no metadata for), look at \`plugin_details\` and the mod
+   (\`mod_details\`): what overrides what, masters, the mod's description and notes.
+4. Propose LOOT rules with \`propose_loot_rules\` (sort=true), one concrete reason per
+   rule ("patch for X must load after X and Y", "group Late Loaders because …"). Keep it
+   to rules that matter; do not restate what LOOT already does.
+5. Call \`apply_change_set\` and report the result. Ask with \`ask_user\` when the right
+   winner depends on taste.
+
+Extra instructions from the user (may be empty): $ARGUMENTS
+`;
+
+const SORT_MODS = `---
+description: Sort mod priority - which mod's files should win
+argument-hint: "[mod or separator to focus on]"
+---
+Review the mod priority (file conflicts) of this instance. Focus: $ARGUMENTS (if empty:
+the mods with the most conflicts).
+
+1. \`instance_summary\`; then \`list_mods\` (use the text filter for the focus) and
+   \`file_conflicts\` / \`mod_details\` of the relevant mods.
+2. Decide which mod should win each conflict: patches and fixes over what they patch,
+   later, more specific replacers over general ones, the user's notes and tags first.
+3. Propose the moves with \`propose_mod_order\` (winsOver / losesTo / intoSeparator), one
+   reason per move. Do not move separators or reorder what has no conflicts.
+4. Call \`apply_change_set\` and report the result. Ask with \`ask_user\` when it is a
+   matter of taste.
+`;
+
+const REVIEW_INSTALL_OPTIONS = `---
+description: Review installation options (FOMOD) after installing or removing mods
+---
+Some installed mods' FOMOD installers would now offer other options because of other
+mods (for example a patch for a newly installed mod).
+
+1. \`install_option_review\` lists them with option names and descriptions.
+2. For each mod judge whether the change matters: is it a compatibility patch for a mod
+   that is really installed and active (\`list_mods\`, \`search\`)? Is it just a
+   recommendation without effect?
+3. Give the user a short list: "reinstall with option …" (and why), "can be ignored".
+   Reinstalling is done by the user in the app (Mods page, review banner).
+`;
+
+const EXPLAIN_MOD = `---
+description: Explain a mod - what it does and how it fits in
+argument-hint: "<mod name>"
+---
+Explain the mod "$ARGUMENTS" in this instance: \`mod_details\` (version, notes, conflicts,
+plugins, SKSE plugins, dependencies), \`file_conflicts\`, and for its plugins
+\`plugin_details\`. Say what it is for, what it depends on and what depends on it,
+whether its conflicts look intended, and anything that looks wrong. Change nothing; if
+something should change, propose a change set and ask for approval.
 `;
 
 function sha(text: string): string {
@@ -124,6 +199,10 @@ export function writeProjectFiles(instanceDir: string, bridge: string | null): P
     [join('.claude', 'CLAUDE.md'), CLAUDE_MD],
     [join('.claude', 'commands', 'check-after-update.md'), CHECK_AFTER_UPDATE],
     [join('.claude', 'commands', 'check-load-order.md'), CHECK_LOAD_ORDER],
+    [join('.claude', 'commands', 'sort-plugins.md'), SORT_PLUGINS],
+    [join('.claude', 'commands', 'sort-mods.md'), SORT_MODS],
+    [join('.claude', 'commands', 'review-install-options.md'), REVIEW_INSTALL_OPTIONS],
+    [join('.claude', 'commands', 'explain-mod.md'), EXPLAIN_MOD],
   ];
   for (const [rel, content] of files) {
     const file = join(instanceDir, rel);

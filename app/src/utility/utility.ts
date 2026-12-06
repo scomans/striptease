@@ -4,6 +4,9 @@ import type { MessagePortMain } from 'electron';
 
 import type {
   ArchiveInspection,
+  BackupInfo,
+  BackupPreview,
+  RestoreResult,
   BackendApi,
   ChangeEntry,
   EditResult,
@@ -30,14 +33,15 @@ import type {
   Whiteout,
 } from '../shared/backend-api';
 import { serve, type Endpoint } from '../shared/rpc';
+import * as changes from './changes';
 import { findClaude } from './cli';
-import { masterlistStatus, updateMasterlist } from './masterlist';
+import { masterlistFiles, masterlistStatus, updateMasterlist } from './masterlist';
 import { startMcpServer } from './mcp';
 import { native } from './native';
 import { bundledBin, installHelper, installedBin } from './paths';
 import { writeProjectFiles } from './project-files';
 import { launch, launches } from './launch';
-import { addPlugins, analyze, closeSession, edited, editedInstance, lootSort, openUiSession } from './sessions';
+import { addPlugins, analyze, closeSession, edited, editedInstance, isVr, lootSort, openUiSession, sessionInfo } from './sessions';
 import { serveTerminal } from './terminal';
 
 function endpointFor(port: MessagePortMain): Endpoint {
@@ -187,6 +191,36 @@ const api: BackendApi = {
   fomodReviewDismiss: (h, mod, keys) => native.fomodReviewDismiss(h, mod, keys),
   fomodImportOffer: async (h) => (await native.fomodImportOffer(h)) as FomodImportOffer | null,
   fomodImport: (h, accept) => native.fomodImport(h, accept),
+
+  aiState: (dir) => changes.state(dir),
+  aiWait: (since, timeoutMs) => changes.waitEvents(since, timeoutMs),
+  changeSets: (dir, openOnly, limit) => changes.list(dir, openOnly, limit),
+  changeSetApply: (dir, id) => changes.apply(dir, id, 'user'),
+  changeSetReject: (dir, id, note) => changes.reject(dir, id, 'user', note),
+  changeSetUndo: (dir, id) => changes.undo(dir, id, 'user'),
+  changeSetRefresh: (dir, id) => changes.refresh(dir, id),
+  userChange: (dir, profile, title, ops) => changes.userChange(dir, profile, title, ops),
+  setAutonomy: (dir, value) => changes.setAutonomy(dir, value),
+  answerQuestion: (id, answer) => changes.answer(id, answer),
+  lootRules: (dir, profile) => changes.lootRules(dir, profile),
+
+  backups: (h) => native.backupsList(h) as BackupInfo[],
+  backupCreate: (h, name, note) => native.backupCreate(h, name, note) as { id: string; name: string },
+  backupEdit: (h, id, name, note) => void native.backupEdit(h, id, name, note),
+  backupRemove: (h, id) => native.backupRemove(h, id),
+  backupPreview: async (h, id) => {
+    const f = masterlistFiles(isVr(sessionInfo(h)));
+    return (await native.backupPreview(h, id, f.masterlist, f.prelude)) as BackupPreview;
+  },
+  backupRestore: async (h, id, parts) => {
+    const info = sessionInfo(h);
+    const f = masterlistFiles(isVr(info));
+    const r = edited(h, (await native.backupRestore(h, id, parts, f.masterlist, f.prelude)) as RestoreResult);
+    changes.markEdited(info.instanceDir);
+    return r;
+  },
+  mo2ImprovedSnapshotsOffer: (h) => native.mo2ImprovedSnapshotsOffer(h),
+  importMo2ImprovedSnapshots: (h, accept) => native.importMo2ImprovedSnapshots(h, accept),
 
   benchSlice: (rows) => new Uint8Array(native.benchSlice(rows)),
   mcpInfo: () => {
