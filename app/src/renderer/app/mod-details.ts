@@ -1,8 +1,8 @@
-// Details panel of the selected mod: notes, tags, findings, conflict partners, and the
-// conflicting files themselves (paged from the backend).
+// Details panel of the selected mod: notes, tags, findings, conflict partners, the
+// conflicting files themselves (paged from the backend), and the recorded FOMOD choices.
 import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, untracked } from '@angular/core';
 
-import type { ConflictFilePage, ModDetails, ModRow } from '../../shared/backend-api';
+import { type ConflictFilePage, type FomodRecordInfo, ModFlag, type ModDetails, type ModRow } from '../../shared/backend-api';
 import { Backend } from './services';
 
 type Kind = 'all' | 'winning' | 'losing';
@@ -21,6 +21,7 @@ const PAGE = 300;
         <button class="tab" [class.active]="tab() === 'files'" [disabled]="!sel.winning && !sel.losing" (click)="showFiles()">
           Conflicting files <span class="muted">{{ sel.winning + sel.losing }}</span>
         </button>
+        <button class="tab" [class.active]="tab() === 'fomod'" [disabled]="!isFomod(sel)" (click)="showFomod()">FOMOD</button>
       </nav>
       <span class="st-spacer"></span>
       <button class="st-button ghost" (click)="closed.emit()">Close</button>
@@ -66,6 +67,57 @@ const PAGE = 300;
       @if (files(); as f) {
         @if (fileRows().length < f.total) {
           <button class="st-button" (click)="moreFiles()">Show more ({{ f.total - fileRows().length }} left)</button>
+        }
+      }
+    } @else if (tab() === 'fomod') {
+      @if (fomod(); as f) {
+        <div class="fomod-head">
+          @if (f.record; as r) {
+            <span>{{ sourceLabel(r.source) }}</span>
+            @if (r.confidence !== null) {
+              <span class="muted">· {{ pct(r.confidence) }} certain</span>
+            }
+            @if (f.recordedAt) {
+              <span class="muted">· {{ date(f.recordedAt) }}</span>
+            }
+            @if (r.module) {
+              <span class="muted">· {{ r.module }} {{ r.version }}</span>
+            }
+          } @else if (f.fomodPlus) {
+            <span>Installed with FOMOD (MO2 FOMOD Plus, no choices kept)</span>
+          }
+          <span class="st-spacer"></span>
+          <button class="st-button" [disabled]="!f.archiveExists" [title]="f.archive ?? ''" (click)="reconstruct.emit(sel.index)">
+            Reconstruct
+          </button>
+          <button class="st-button" [disabled]="!f.archiveExists" [title]="f.archive ?? ''" (click)="reinstall.emit(sel.index)">
+            Reinstall…
+          </button>
+        </div>
+        @if (!f.archiveExists) {
+          <p class="muted small">
+            {{ f.archive ? 'The download ' + f.archive + ' is not in the downloads folder.' : 'The download is unknown.' }}
+          </p>
+        }
+        @if (f.record; as r) {
+          @if (r.steps.length) {
+            <table class="choices">
+              @for (st of r.steps; track $index) {
+                @for (g of st.groups; track $index) {
+                  <tr>
+                    <td class="muted">{{ st.name }}</td>
+                    <td>{{ g.name }}</td>
+                    <td>{{ g.chosen.join(', ') || '—' }}</td>
+                  </tr>
+                }
+              }
+            </table>
+          } @else {
+            <p class="muted">No choices recorded.</p>
+          }
+          @if (r.uncertain.length) {
+            <p class="muted small">Undecided (no visible effect): {{ r.uncertain.join('; ') }}</p>
+          }
         }
       }
     } @else if (details(); as d) {
@@ -180,6 +232,16 @@ const PAGE = 300;
       gap: 2px;
       margin-left: var(--st-space-3);
     }
+    .fomod-head {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+      margin: var(--st-space-2) 0;
+    }
+    .choices td {
+      padding: 1px var(--st-space-3) 1px 0;
+      vertical-align: top;
+    }
     .tab {
       height: 26px;
       padding: 0 var(--st-space-2);
@@ -289,8 +351,11 @@ export class ModDetailsPanel {
   readonly closed = output<void>();
   /** Notes or tags changed: the list should re-apply its filter. */
   readonly annotated = output<number>();
+  readonly reinstall = output<number>();
+  readonly reconstruct = output<number>();
 
-  readonly tab = signal<'info' | 'files'>('info');
+  readonly tab = signal<'info' | 'files' | 'fomod'>('info');
+  readonly fomod = signal<FomodRecordInfo | null>(null);
   readonly details = signal<ModDetails | null>(null);
   readonly kind = signal<Kind>('all');
   readonly fileFilter = signal('');
@@ -306,6 +371,10 @@ export class ModDetailsPanel {
       untracked(() => {
         void this.loadDetails(handle, index);
         if (this.tab() === 'files') void this.loadFiles(true);
+        if (this.tab() === 'fomod') {
+          if (this.row().flags & ModFlag.Fomod) void this.loadFomod();
+          else this.tab.set('info');
+        }
       });
     });
   }
@@ -318,6 +387,42 @@ export class ModDetailsPanel {
     } catch {
       this.details.set(null);
     }
+  }
+
+  isFomod(row: ModRow): boolean {
+    return (row.flags & ModFlag.Fomod) !== 0;
+  }
+
+  showFomod() {
+    this.tab.set('fomod');
+    void this.loadFomod();
+  }
+
+  private async loadFomod() {
+    const index = this.row().index;
+    const f = await (await this.backend.ready).fomodRecord(this.handle(), index);
+    if (this.row().index === index) this.fomod.set(f);
+  }
+
+  sourceLabel(s: string): string {
+    return (
+      {
+        installer: 'Recorded at installation',
+        reconstructed: 'Reconstructed from the download',
+        fomodPlus: 'Taken over from FOMOD Plus',
+        mo2Improved: 'Taken over from MO2 Improved',
+        rememberChoices: 'Taken over from Remember Installation Choices',
+        manual: 'Marked as FOMOD install by hand',
+      }[s] ?? s
+    );
+  }
+
+  pct(c: number): string {
+    return `${Math.round(c * 100)} %`;
+  }
+
+  date(secs: number): string {
+    return new Date(secs * 1000).toLocaleString();
   }
 
   showFiles() {

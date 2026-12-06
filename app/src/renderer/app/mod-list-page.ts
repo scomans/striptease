@@ -1,5 +1,6 @@
-// Mod list of an opened profile (PLAN Phase 4, 4.6.10, 4.10): editing, nested
-// separators, groups, pins, focus mode, jump to mod, hover card and filters.
+// Mod list of an opened profile (PLAN Phase 4, 4.6.10, 4.10, Phase 5): editing, nested
+// separators, groups, pins, focus mode, jump to mod, hover card, filters, and installing
+// from the downloads panel or files dropped from the desktop.
 //
 // The backend holds the list; this page keeps a sparse cache of fetched rows and asks
 // for the chunks the VirtualList shows. Stale requests (fast scrolling, new filter)
@@ -24,6 +25,7 @@ import {
 import {
   type BackendApi,
   type EditResult,
+  type ReviewEntry,
   ModFlag,
   type ModHover,
   type ModRow,
@@ -33,6 +35,8 @@ import {
 } from '../../shared/backend-api';
 import type { Client } from '../../shared/rpc';
 import { Dialogs, IgnoredConflictsDialog, validateModName } from './dialogs';
+import { type DownloadDrag, DownloadsPanel } from './downloads-panel';
+import { FomodReviewDialog, Installer, type Placement, ReconstructResultDialog } from './install-ui';
 import { ModDetailsPanel } from './mod-details';
 import { JumpDialog, LayoutImportDialog, ModHoverCard, MoveDialog, type MoveTarget, separatorTitle } from './mod-overlays';
 import { Backend, Themes } from './services';
@@ -62,9 +66,21 @@ const CHIPS: { flag: number; label: string }[] = [
   { flag: ModFlag.Unused, label: 'Unused' },
   { flag: ModFlag.HasNotes, label: 'Notes' },
   { flag: ModFlag.HasTags, label: 'Tagged' },
+  { flag: ModFlag.Fomod, label: 'FOMOD' },
 ];
 
+const ARCHIVE = /\.(7z|zip|rar)$/i;
+const DOWNLOADS_KEY = 'striptease.downloads.open';
+
+/** Paths of files dropped from the desktop (exposed by the preload). */
+function droppedPath(f: File): string | undefined {
+  const bridge = (window as unknown as { stripteaseFiles?: { pathFor(f: File): string } }).stripteaseFiles;
+  return bridge?.pathFor(f) || undefined;
+}
+
 const CHUNK = 100;
+/** Drop computations for things that are not list entries (downloads, files). */
+const NO_ENTRIES = { indices: [] as number[], separators: false, startX: 0 };
 const INDENT = 14;
 const CONFLICT_CLASS = ['', 'win', 'lose', 'both'];
 const CONFLICT_TITLE = ['', 'Mostly overwrites others', 'Mostly overwritten', 'Overwrites and is overwritten'];
@@ -91,6 +107,17 @@ interface DragState {
   y: number;
 }
 
+/** Downloads dragged from the panel. */
+interface FileDrag {
+  files: string[];
+  startX: number;
+  startY: number;
+  active: boolean;
+  drop: DropTarget | null;
+  x: number;
+  y: number;
+}
+
 interface MenuState {
   x: number;
   y: number;
@@ -102,7 +129,7 @@ interface MenuState {
 @Component({
   selector: 'st-mod-list-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VirtualList, ModDetailsPanel, ModHoverCard],
+  imports: [VirtualList, ModDetailsPanel, ModHoverCard, DownloadsPanel],
   template: `
     <div class="st-toolbar">
       <label class="filter">
@@ -127,7 +154,34 @@ interface MenuState {
       <button class="st-button ghost" title="Collapse all separators" (click)="collapseAll(true)">Collapse all</button>
       <button class="st-button ghost" title="Expand all separators" (click)="collapseAll(false)">Expand all</button>
       <button class="st-button ghost" title="Jump to mod (Ctrl+G)" (click)="openJump()">Jump…</button>
+      <button
+        class="st-button"
+        [class.primary]="downloadsOpen()"
+        title="Downloads: drag archives onto the list to install"
+        (click)="toggleDownloads()"
+      >
+        Downloads
+      </button>
     </div>
+    @if (installer.busy(); as b) {
+      <div class="st-banner info">{{ b }}</div>
+    }
+    @if (installer.importOffer(); as offer) {
+      <div class="st-banner offer">
+        Found recorded FOMOD choices for {{ offer.total }} mod(s) ({{ importSources(offer.bySource) }}). Take them over, so reinstalls start
+        with those choices?
+        <span class="st-spacer"></span>
+        <button class="st-button primary" (click)="answerImport(true)">Take over</button>
+        <button class="st-button ghost" (click)="answerImport(false)">No</button>
+      </div>
+    }
+    @if (installer.review().length) {
+      <div class="st-banner offer">
+        Review installation options: {{ installer.review().length }} installer(s) would offer something else with the current mod list.
+        <span class="st-spacer"></span>
+        <button class="st-button primary" (click)="openReview()">Review…</button>
+      </div>
+    }
     @if (pinOffer().length) {
       <div class="st-banner offer">
         MO2 Improved has {{ pinOffer().length }} pinned mod(s) for this profile. Pin them here too?
@@ -158,169 +212,196 @@ interface MenuState {
         <button class="st-button ghost" (click)="endFocus()">Show all (Ctrl+Shift+Space)</button>
       </div>
     }
-    <div class="header-clip">
-      <div class="header cols" role="row" [style.transform]="'translateX(' + -scrollLeft() + 'px)'">
-        @for (c of columns; track c.cls) {
-          @if (c.key; as key) {
-            <button
-              type="button"
-              [class]="'sort ' + c.cls"
-              [attr.aria-sort]="sort().key === key ? (sort().desc ? 'descending' : 'ascending') : null"
-              [title]="
-                key === 'priority' ? 'MO2 order (with separators; drag and drop works here)' : 'Sort by ' + c.label + ' (hides separators)'
-              "
-              (click)="sortBy(key)"
-            >
-              {{ c.label }}<span class="arrow">{{ sort().key === key ? (sort().desc ? '▼' : '▲') : '' }}</span>
-            </button>
-          } @else {
-            <span [class]="c.cls"></span>
-          }
-        }
-      </div>
-    </div>
-    <div class="list-wrap" (wheel)="wheel($event)">
-      <st-virtual-list class="list" [count]="count()" [rowHeight]="themes.rowHeight()" (rangeChange)="load($event)">
-        <ng-template let-i>
-          @let row = rows()[i];
-          @if (row) {
-            <div
-              class="cols"
-              [class.mod]="!row.separator"
-              [class.sep]="row.separator && !row.group"
-              [class.group]="row.group"
-              [class.disabled]="!row.separator && row.state === 'Disabled'"
-              [class.unmanaged]="row.state === 'Unmanaged'"
-              [class.selected]="isSelected(row.index)"
-              [class.focused]="row.focused"
-              [class.drop-into]="drag()?.drop?.into === row.index"
-              tabindex="-1"
-              (mousedown)="down($event, row, i)"
-              (contextmenu)="openMenu($event, row, i)"
-              (auxclick)="aux($event, row)"
-              (dblclick)="row.separator && toggleCollapse(row)"
-            >
-              <span class="c-check">
-                @if (row.separator && row.blockMods > 0) {
-                  <input
-                    type="checkbox"
-                    [checked]="row.blockMods > 0 && row.blockEnabled === row.blockMods"
-                    [indeterminate]="row.blockEnabled > 0 && row.blockEnabled < row.blockMods"
-                    [disabled]="readOnly()"
-                    [title]="'Enable or disable all ' + row.blockMods + ' mods of this ' + (row.group ? 'group' : 'separator')"
-                    (mousedown)="$event.stopPropagation()"
-                    (click)="$event.preventDefault(); toggleEnabled(row)"
-                  />
-                } @else if (!row.separator && row.state !== 'Unmanaged') {
-                  <input
-                    type="checkbox"
-                    [checked]="row.state === 'Enabled'"
-                    [disabled]="readOnly()"
-                    (mousedown)="$event.stopPropagation()"
-                    (click)="$event.preventDefault(); toggleEnabled(row)"
-                  />
-                }
-              </span>
-              <span class="c-prio muted">{{ row.separator ? '' : row.priority }}</span>
-              @if (row.separator) {
-                <span class="c-name sep-name" [style.padding-left.px]="row.level * indent">
-                  <button
-                    class="twisty"
-                    [attr.aria-expanded]="!row.collapsed"
-                    [title]="row.collapsed ? 'Expand' : 'Collapse'"
-                    (mousedown)="$event.stopPropagation()"
-                    (click)="toggleCollapse(row)"
-                  >
-                    {{ row.collapsed ? '▸' : '▾' }}
-                  </button>
-                  @if (row.pinned) {
-                    <span class="pin-mark" title="Pinned">●</span>
-                  }
-                  <span class="sep-title">{{ title(row.name) }}</span>
-                  @if (row.group) {
-                    <span class="badge">group</span>
-                  }
-                  @if (row.blockMods) {
-                    <span class="agg muted">{{ row.blockEnabled }}/{{ row.blockMods }}</span>
-                  }
-                  @if (row.collapsed && row.blockConflict) {
-                    <span [class]="'dot ' + conflictClass[row.blockConflict]" [title]="conflictTitles[row.blockConflict]"></span>
-                  }
-                  @if (row.collapsed && row.blockUpdates) {
-                    <span class="badge update" [title]="row.blockUpdates + ' update(s) in this block'">{{ row.blockUpdates }} ↑</span>
-                  }
-                </span>
-                <span class="c-conf"></span>
-                <span class="c-state"></span>
-                <span class="c-cat"></span>
-                <span class="c-ver"></span>
-                <span class="c-id"></span>
+    <div class="main">
+      <div class="left" (dragover)="osDragOver($event)" (dragleave)="osDragLeave($event)" (drop)="osDrop($event)">
+        <div class="header-clip">
+          <div class="header cols" role="row" [style.transform]="'translateX(' + -scrollLeft() + 'px)'">
+            @for (c of columns; track c.cls) {
+              @if (c.key; as key) {
+                <button
+                  type="button"
+                  [class]="'sort ' + c.cls"
+                  [attr.aria-sort]="sort().key === key ? (sort().desc ? 'descending' : 'ascending') : null"
+                  [title]="
+                    key === 'priority'
+                      ? 'MO2 order (with separators; drag and drop works here)'
+                      : 'Sort by ' + c.label + ' (hides separators)'
+                  "
+                  (click)="sortBy(key)"
+                >
+                  {{ c.label }}<span class="arrow">{{ sort().key === key ? (sort().desc ? '▼' : '▲') : '' }}</span>
+                </button>
               } @else {
-                <span
-                  class="c-name"
-                  [style.padding-left.px]="row.level * indent"
-                  (mouseenter)="hoverStart($event, row)"
-                  (mouseleave)="hoverEnd()"
-                >
-                  @if (row.pinned) {
-                    <span class="pin-mark" title="Pinned">●</span>
-                  }
-                  {{ row.name }}
-                </span>
-                <span class="c-conf" [title]="conflictTitle(row)">
-                  @if (row.winning) {
-                    <span class="st-icon win" style="--icon: var(--st-icon-win)"></span>
-                  }
-                  @if (row.losing) {
-                    <span class="st-icon lose" style="--icon: var(--st-icon-lose)"></span>
-                  }
-                </span>
-                <span class="c-state">
-                  @if (has(row.flags, F.SkseBroken)) {
-                    <span
-                      class="badge bad"
-                      title="An SKSE plugin of this mod does not load on the installed game. Select the mod for the reason."
-                      >SKSE</span
-                    >
-                  }
-                  @if (has(row.flags, F.PluginProblem)) {
-                    <span class="badge bad" title="Plugin with missing or late masters">plugin</span>
-                  }
-                  @if (has(row.flags, F.Dirty)) {
-                    <span class="badge warn" title="LOOT: dirty plugin">dirty</span>
-                  } @else if (has(row.flags, F.LootWarning)) {
-                    <span class="badge warn" title="LOOT warning or error">LOOT</span>
-                  }
-                  @if (row.hasNotes) {
-                    <span class="badge" title="Has notes">note</span>
-                  }
-                </span>
-                <span class="c-cat muted">
-                  @for (t of row.tags; track t) {
-                    <span class="tag">{{ t }}</span>
-                  }
-                  {{ row.category ?? '' }}</span
-                >
-                <span
-                  class="c-ver"
-                  [class.update]="row.updateAvailable"
-                  [title]="row.updateAvailable ? 'Newer version: ' + row.newestVersion : ''"
-                  >{{ row.version }}</span
-                >
-                <span class="c-id muted">{{ row.nexusId ?? '' }}</span>
+                <span [class]="c.cls"></span>
               }
-            </div>
-          } @else {
-            <div class="placeholder"></div>
+            }
+          </div>
+        </div>
+        <div class="list-wrap" (wheel)="wheel($event)">
+          <st-virtual-list class="list" [count]="count()" [rowHeight]="themes.rowHeight()" (rangeChange)="load($event)">
+            <ng-template let-i>
+              @let row = rows()[i];
+              @if (row) {
+                <div
+                  class="cols"
+                  [class.mod]="!row.separator"
+                  [class.sep]="row.separator && !row.group"
+                  [class.group]="row.group"
+                  [class.disabled]="!row.separator && row.state === 'Disabled'"
+                  [class.unmanaged]="row.state === 'Unmanaged'"
+                  [class.selected]="isSelected(row.index)"
+                  [class.focused]="row.focused"
+                  [class.drop-into]="dropTarget()?.into === row.index"
+                  tabindex="-1"
+                  (mousedown)="down($event, row, i)"
+                  (contextmenu)="openMenu($event, row, i)"
+                  (auxclick)="aux($event, row)"
+                  (dblclick)="row.separator && toggleCollapse(row)"
+                >
+                  <span class="c-check">
+                    @if (row.separator && row.blockMods > 0) {
+                      <input
+                        type="checkbox"
+                        [checked]="row.blockMods > 0 && row.blockEnabled === row.blockMods"
+                        [indeterminate]="row.blockEnabled > 0 && row.blockEnabled < row.blockMods"
+                        [disabled]="readOnly()"
+                        [title]="'Enable or disable all ' + row.blockMods + ' mods of this ' + (row.group ? 'group' : 'separator')"
+                        (mousedown)="$event.stopPropagation()"
+                        (click)="$event.preventDefault(); toggleEnabled(row)"
+                      />
+                    } @else if (!row.separator && row.state !== 'Unmanaged') {
+                      <input
+                        type="checkbox"
+                        [checked]="row.state === 'Enabled'"
+                        [disabled]="readOnly()"
+                        (mousedown)="$event.stopPropagation()"
+                        (click)="$event.preventDefault(); toggleEnabled(row)"
+                      />
+                    }
+                  </span>
+                  <span class="c-prio muted">{{ row.separator ? '' : row.priority }}</span>
+                  @if (row.separator) {
+                    <span class="c-name sep-name" [style.padding-left.px]="row.level * indent">
+                      <button
+                        class="twisty"
+                        [attr.aria-expanded]="!row.collapsed"
+                        [title]="row.collapsed ? 'Expand' : 'Collapse'"
+                        (mousedown)="$event.stopPropagation()"
+                        (click)="toggleCollapse(row)"
+                      >
+                        {{ row.collapsed ? '▸' : '▾' }}
+                      </button>
+                      @if (row.pinned) {
+                        <span class="pin-mark" title="Pinned">●</span>
+                      }
+                      <span class="sep-title">{{ title(row.name) }}</span>
+                      @if (row.group) {
+                        <span class="badge">group</span>
+                      }
+                      @if (row.blockMods) {
+                        <span class="agg muted">{{ row.blockEnabled }}/{{ row.blockMods }}</span>
+                      }
+                      @if (row.collapsed && row.blockConflict) {
+                        <span [class]="'dot ' + conflictClass[row.blockConflict]" [title]="conflictTitles[row.blockConflict]"></span>
+                      }
+                      @if (row.collapsed && row.blockUpdates) {
+                        <span class="badge update" [title]="row.blockUpdates + ' update(s) in this block'">{{ row.blockUpdates }} ↑</span>
+                      }
+                    </span>
+                    <span class="c-conf"></span>
+                    <span class="c-state"></span>
+                    <span class="c-cat"></span>
+                    <span class="c-ver"></span>
+                    <span class="c-id"></span>
+                  } @else {
+                    <span
+                      class="c-name"
+                      [style.padding-left.px]="row.level * indent"
+                      (mouseenter)="hoverStart($event, row)"
+                      (mouseleave)="hoverEnd()"
+                    >
+                      @if (row.pinned) {
+                        <span class="pin-mark" title="Pinned">●</span>
+                      }
+                      {{ row.name }}
+                    </span>
+                    <span class="c-conf" [title]="conflictTitle(row)">
+                      @if (row.winning) {
+                        <span class="st-icon win" style="--icon: var(--st-icon-win)"></span>
+                      }
+                      @if (row.losing) {
+                        <span class="st-icon lose" style="--icon: var(--st-icon-lose)"></span>
+                      }
+                    </span>
+                    <span class="c-state">
+                      @if (has(row.flags, F.SkseBroken)) {
+                        <span
+                          class="badge bad"
+                          title="An SKSE plugin of this mod does not load on the installed game. Select the mod for the reason."
+                          >SKSE</span
+                        >
+                      }
+                      @if (has(row.flags, F.PluginProblem)) {
+                        <span class="badge bad" title="Plugin with missing or late masters">plugin</span>
+                      }
+                      @if (has(row.flags, F.Dirty)) {
+                        <span class="badge warn" title="LOOT: dirty plugin">dirty</span>
+                      } @else if (has(row.flags, F.LootWarning)) {
+                        <span class="badge warn" title="LOOT warning or error">LOOT</span>
+                      }
+                      @if (row.hasNotes) {
+                        <span class="badge" title="Has notes">note</span>
+                      }
+                      @if (has(row.flags, F.Fomod)) {
+                        <span class="badge fomod" title="Installed with a FOMOD installer (see the details for the choices)">FOMOD</span>
+                      }
+                    </span>
+                    <span class="c-cat muted">
+                      @for (t of row.tags; track t) {
+                        <span class="tag">{{ t }}</span>
+                      }
+                      {{ row.category ?? '' }}</span
+                    >
+                    <span
+                      class="c-ver"
+                      [class.update]="row.updateAvailable"
+                      [title]="row.updateAvailable ? 'Newer version: ' + row.newestVersion : ''"
+                      >{{ row.version }}</span
+                    >
+                    <span class="c-id muted">{{ row.nexusId ?? '' }}</span>
+                  }
+                </div>
+              } @else {
+                <div class="placeholder"></div>
+              }
+            </ng-template>
+          </st-virtual-list>
+          @if (dropTarget(); as d) {
+            @if (d.into === undefined) {
+              <div class="drop-line" [style.top.px]="d.line" [style.left.px]="dropIndent(d)"></div>
+            }
           }
-        </ng-template>
-      </st-virtual-list>
-      @if (drag()?.drop; as d) {
-        @if (d.into === undefined) {
-          <div class="drop-line" [style.top.px]="d.line" [style.left.px]="dropIndent(d)"></div>
-        }
+        </div>
+      </div>
+      @if (downloadsOpen()) {
+        <st-downloads-panel
+          class="downloads"
+          [handle]="session().handle"
+          [version]="installer.downloadsSeq()"
+          [readOnly]="readOnly()"
+          (closed)="toggleDownloads()"
+          (install)="installFiles($event, null)"
+          (dragStart)="startFileDrag($event)"
+        />
       }
     </div>
+    @if (fileDrag(); as fd) {
+      @if (fd.active) {
+        <div class="drag-label" [style.left.px]="fd.x + 14" [style.top.px]="fd.y + 10">
+          Install {{ fd.files.length === 1 ? fd.files[0] : fd.files.length + ' archives' }}
+        </div>
+      }
+    }
     @if (drag(); as d) {
       @if (d.active) {
         <div class="drag-label" [style.left.px]="d.x + 14" [style.top.px]="d.y + 10">
@@ -339,6 +420,8 @@ interface MenuState {
         [version]="ws.editSeq()"
         (closed)="selected.set(null)"
         (annotated)="afterAnnotationChange()"
+        (reinstall)="reinstall({ index: $event, name: sel.name })"
+        (reconstruct)="reconstruct([$event])"
       />
     }
     @if (hover(); as h) {
@@ -384,6 +467,20 @@ interface MenuState {
             </button>
           }
           <button role="menuitem" [disabled]="readOnly() || n !== 1" (click)="act(rename(m.row))">Rename… <kbd>F2</kbd></button>
+          @if (!m.row.separator && m.row.state !== 'Unmanaged') {
+            <button role="menuitem" [disabled]="readOnly() || n !== 1" (click)="act(reinstall(m.row))">Reinstall…</button>
+            <button
+              role="menuitem"
+              [disabled]="readOnly()"
+              title="Work out the FOMOD choices from the download and the installed files"
+              (click)="act(reconstruct(m.indices))"
+            >
+              Reconstruct FOMOD choices{{ many }}
+            </button>
+            <button role="menuitem" [disabled]="readOnly()" (click)="act(setFomodMarker(m.indices, !has(m.row.flags, F.Fomod)))">
+              {{ has(m.row.flags, F.Fomod) ? 'Remove FOMOD mark and choices' : 'Mark as FOMOD install' }}{{ many }}
+            </button>
+          }
           <button role="menuitem" class="danger" [disabled]="readOnly()" (click)="act(remove(m.indices))">
             Remove{{ many }}… <kbd>Del</kbd>
           </button>
@@ -579,6 +676,28 @@ interface MenuState {
       flex: none;
       max-height: 42%;
     }
+    .main {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+    }
+    .left {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .downloads {
+      width: 360px;
+      flex: none;
+    }
+    .badge.fomod {
+      color: var(--st-color-info);
+    }
+    .st-banner.info {
+      background: color-mix(in srgb, var(--st-color-info) 16%, transparent);
+      border-radius: 0;
+    }
     .chips {
       display: flex;
       flex-wrap: wrap;
@@ -744,6 +863,7 @@ export class ModListPage implements AfterViewInit {
   private readonly dialogs = inject(Dialogs);
   private readonly destroyRef = inject(DestroyRef);
   readonly ws = inject(Workspace);
+  readonly installer = inject(Installer);
   readonly F = ModFlag;
   readonly chips = CHIPS;
   readonly columns = MOD_COLUMNS;
@@ -772,6 +892,11 @@ export class ModListPage implements AfterViewInit {
   readonly pinOffer = signal<string[]>([]);
   readonly focusCount = signal(0);
   readonly drag = signal<DragState | null>(null);
+  readonly fileDrag = signal<FileDrag | null>(null);
+  /** Drop position of files dragged in from the desktop. */
+  readonly osDrop_ = signal<DropTarget | null>(null);
+  readonly dropTarget = computed(() => this.drag()?.drop ?? this.fileDrag()?.drop ?? this.osDrop_());
+  readonly downloadsOpen = signal(localStorage.getItem(DOWNLOADS_KEY) === '1');
   readonly menu = signal<MenuState | null>(null);
   readonly hover = signal<{ data: ModHover; x: number; y: number } | null>(null);
   readonly scrollLeft = signal(0);
@@ -799,6 +924,8 @@ export class ModListPage implements AfterViewInit {
       // Collapsed separators hide rows: ask the backend for the visible count.
       void this.applyFilter(false);
       void this.loadPins();
+      void this.installer.loadImportOffer();
+      void this.installer.refreshReview();
     });
     // Filter requests from the dashboard, and fresh flags after an analysis.
     effect(() => {
@@ -818,6 +945,8 @@ export class ModListPage implements AfterViewInit {
       clearInterval(this.autoScroll);
       window.removeEventListener('mousemove', this.onMove);
       window.removeEventListener('mouseup', this.onUp);
+      window.removeEventListener('mousemove', this.onFileMove);
+      window.removeEventListener('mouseup', this.onFileUp);
     });
   }
 
@@ -1121,6 +1250,11 @@ export class ModListPage implements AfterViewInit {
   }
 
   async remove(indices: number[]) {
+    await this.removeMods(indices);
+    void this.installer.refreshReview();
+  }
+
+  private async removeMods(indices: number[]) {
     const rows = indices.map((i) => this.rowByIndex(i)).filter((r): r is ModRow => !!r);
     const what =
       rows.length === 1 && rows[0] ? `"${rows[0].separator ? separatorTitle(rows[0].name) : rows[0].name}"` : `${indices.length} entries`;
@@ -1276,7 +1410,7 @@ export class ModListPage implements AfterViewInit {
   private startAutoScroll() {
     clearInterval(this.autoScroll);
     this.autoScroll = setInterval(() => {
-      const d = this.drag();
+      const d = this.drag() ?? this.fileDrag();
       if (!d?.active) return;
       const el = this.list().scrollElement;
       const r = el.getBoundingClientRect();
@@ -1286,7 +1420,10 @@ export class ModListPage implements AfterViewInit {
       else if (d.y > r.bottom - edge) dy = Math.ceil((d.y - (r.bottom - edge)) / 2);
       if (dy) {
         el.scrollTop += dy;
-        this.drag.set({ ...d, drop: this.dropAt(d.x, d.y, false, d) });
+        const drag = this.drag();
+        const files = this.fileDrag();
+        if (drag) this.drag.set({ ...drag, drop: this.dropAt(drag.x, drag.y, false, drag) });
+        else if (files) this.fileDrag.set({ ...files, drop: this.dropAt(files.x, files.y, false, NO_ENTRIES) });
       }
     }, 30);
   }
@@ -1296,7 +1433,12 @@ export class ModListPage implements AfterViewInit {
    * it; middle half of a separator row: into its block. With Alt, a dragged separator
    * changes its level by the sideways pointer movement.
    */
-  private dropAt(x: number, y: number, alt: boolean, d: DragState): DropTarget | null {
+  private dropAt(
+    x: number,
+    y: number,
+    alt: boolean,
+    d: { indices: number[]; separators: boolean; startX: number; row?: ModRow },
+  ): DropTarget | null {
     const el = this.list().scrollElement;
     const r = el.getBoundingClientRect();
     if (y < r.top - 8 || y > r.bottom + 8) return null;
@@ -1307,7 +1449,7 @@ export class ModListPage implements AfterViewInit {
     const frac = (offset - pos * h) / h;
     const toView = (p: number) => p * h - el.scrollTop;
     // Alt: one level per indent step the pointer moved sideways since the drag started.
-    const depth = alt && d.separators ? Math.max(0, Math.min(8, d.row.level + Math.round((x - d.startX) / INDENT))) : undefined;
+    const depth = alt && d.separators ? Math.max(0, Math.min(8, (d.row?.level ?? 0) + Math.round((x - d.startX) / INDENT))) : undefined;
     const row = this.rows()[pos];
     if (pos >= n || !row) {
       const total = this.session().modCount;
@@ -1323,6 +1465,154 @@ export class ModListPage implements AfterViewInit {
     const unfiltered = !this.filter() && !this.flags() && !this.focusCount();
     const target = next && unfiltered ? next.index : pos + 1 >= n ? this.session().modCount : row.index + 1;
     return { target, line: toView(pos + 1), depth };
+  }
+
+  // ----- installing ------------------------------------------------------------------
+
+  toggleDownloads() {
+    this.downloadsOpen.update((o) => !o);
+    localStorage.setItem(DOWNLOADS_KEY, this.downloadsOpen() ? '1' : '0');
+  }
+
+  importSources(by: Partial<Record<string, number>>): string {
+    const names: Record<string, string> = {
+      fomodPlus: 'FOMOD Plus',
+      mo2Improved: 'MO2 Improved',
+      rememberChoices: 'Remember Installation Choices',
+    };
+    return Object.entries(by)
+      .map(([k, n]) => `${names[k] ?? k}: ${n}`)
+      .join(', ');
+  }
+
+  async answerImport(accept: boolean) {
+    await this.installer.answerImport(accept);
+    if (accept) await this.afterAnnotationChange();
+  }
+
+  async openReview() {
+    const handle = this.session().handle;
+    const entry = await this.dialogs.open<ReviewEntry>(FomodReviewDialog, {
+      entries: this.installer.review(),
+      dismiss: async (e: ReviewEntry) => {
+        (await this.api()).fomodReviewDismiss(
+          handle,
+          e.mod,
+          e.items.map((i) => i.key),
+        );
+        this.installer.review.update((l) => l.filter((x) => x.mod !== e.mod));
+      },
+    });
+    if (entry) await this.reinstall({ index: entry.index, name: entry.mod });
+  }
+
+  /** Installs archives (downloads or dropped files) at a drop position or the end. */
+  async installFiles(files: string[], drop: DropTarget | null) {
+    if (this.readOnly() || !files.length) return;
+    const place: Placement = drop ? { target: drop.target, into: drop.into } : {};
+    const r = await this.installer.install(files, place);
+    if (!r) return;
+    this.reset(r.edit.count);
+    void this.loadPins();
+    if (r.index !== null && r.index !== undefined) await this.jumpTo(r.index);
+  }
+
+  async reinstall(row: Pick<ModRow, 'index' | 'name'>) {
+    const r = await this.installer.reinstall(row);
+    if (!r) return;
+    this.reset(r.edit.count);
+    if (r.index !== null && r.index !== undefined) await this.jumpTo(r.index);
+  }
+
+  async reconstruct(indices: number[]) {
+    const api = await this.api();
+    this.installer.busy.set(`Reconstructing FOMOD choices of ${indices.length} mod(s) from the downloads…`);
+    try {
+      const res = await this.ws.edit(() => api.fomodReconstruct(this.session().handle, indices, true));
+      if (!res) return;
+      await this.dialogs.open(ReconstructResultDialog, res);
+      await this.afterAnnotationChange();
+      void this.installer.refreshReview();
+    } finally {
+      this.installer.busy.set('');
+    }
+  }
+
+  async setFomodMarker(indices: number[], on: boolean) {
+    const n = await this.ws.edit(async () => (await this.api()).setFomodMarker(this.session().handle, indices, on));
+    if (typeof n === 'number') {
+      this.reset(n);
+      void this.ws.refreshCounts();
+    }
+  }
+
+  /** A drag from the downloads panel. */
+  startFileDrag(d: DownloadDrag) {
+    this.fileDrag.set({
+      files: d.files,
+      startX: d.event.clientX,
+      startY: d.event.clientY,
+      active: false,
+      drop: null,
+      x: d.event.clientX,
+      y: d.event.clientY,
+    });
+    window.addEventListener('mousemove', this.onFileMove);
+    window.addEventListener('mouseup', this.onFileUp);
+  }
+
+  private readonly onFileMove = (e: MouseEvent) => {
+    const d = this.fileDrag();
+    if (!d) return;
+    if (!d.active) {
+      if (Math.abs(e.clientX - d.startX) + Math.abs(e.clientY - d.startY) < 5 || this.readOnly()) return;
+      d.active = true;
+      this.startAutoScroll();
+    }
+    this.fileDrag.set({ ...d, x: e.clientX, y: e.clientY, drop: this.dropOnList(e.clientX, e.clientY) });
+  };
+
+  private readonly onFileUp = (e: MouseEvent) => {
+    window.removeEventListener('mousemove', this.onFileMove);
+    window.removeEventListener('mouseup', this.onFileUp);
+    clearInterval(this.autoScroll);
+    const d = this.fileDrag();
+    this.fileDrag.set(null);
+    if (!d?.active) return;
+    const drop = this.dropOnList(e.clientX, e.clientY);
+    if (drop) void this.installFiles(d.files, drop);
+  };
+
+  /** Drop position for installs: only over the list, and only in MO2 order. */
+  private dropOnList(x: number, y: number): DropTarget | null {
+    const r = this.list().scrollElement.getBoundingClientRect();
+    if (x < r.left || x > r.right || !this.canDrag()) return null;
+    return this.dropAt(x, y, false, NO_ENTRIES);
+  }
+
+  osDragOver(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes('Files') || this.readOnly()) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    this.osDrop_.set(this.dropOnList(e.clientX, e.clientY));
+  }
+
+  osDragLeave(e: DragEvent) {
+    const to = e.relatedTarget as Node | null;
+    if (!to || !(e.currentTarget as HTMLElement).contains(to)) this.osDrop_.set(null);
+  }
+
+  osDrop(e: DragEvent) {
+    if (!e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    const drop = this.dropOnList(e.clientX, e.clientY);
+    this.osDrop_.set(null);
+    const paths = [...e.dataTransfer.files].map(droppedPath).filter((p): p is string => !!p && ARCHIVE.test(p));
+    if (!paths.length) {
+      this.ws.editError.set('Only .7z, .zip and .rar archives can be installed.');
+      return;
+    }
+    void this.installFiles(paths, drop);
   }
 
   dropIndent(d: DropTarget): number {

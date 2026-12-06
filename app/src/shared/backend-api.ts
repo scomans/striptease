@@ -8,7 +8,11 @@ export type {
   ConflictFile,
   ConflictFilePage,
   DetectedGame,
+  DownloadRow,
   EditResult,
+  GroupChoice,
+  InstallOptions,
+  InstallResult,
   InstanceInfo,
   ModConflicts,
   ModRow,
@@ -42,6 +46,7 @@ export const ModFlag = {
   HasTags: 1 << 9,
   HasSkse: 1 << 10,
   HasPlugins: 1 << 11,
+  Fomod: 1 << 12,
 } as const;
 export type ModFlagName = keyof typeof ModFlag;
 
@@ -387,6 +392,124 @@ export interface TerminalMessage {
   event: N.PtyEvent;
 }
 
+// ----- installing (PLAN Phase 5) ------------------------------------------------------
+
+export type ArchiveKind = 'simple' | 'fomod' | 'bain' | 'unknown' | 'empty' | 'broken';
+export type InstallMode = 'new' | 'replace' | 'merge';
+
+export interface ModRef {
+  index: number;
+  name: string;
+}
+
+/** Result of `inspectArchive`: what the install dialog needs. */
+export interface ArchiveInspection {
+  file: string;
+  path: string;
+  inDownloads: boolean;
+  format: 'Zip' | 'SevenZip' | 'Rar';
+  kind: ArchiveKind;
+  /** Detected mod root inside the archive (`""` = archive root). */
+  root: string | null;
+  /** All folders of the archive (for choosing another root). */
+  folders: string[];
+  topFolders: string[];
+  /** BAIN packages (numbered folders). */
+  packages: string[];
+  fomodName: string | null;
+  fomodVersion: string | null;
+  /** Suggested mod name: main files → mod name, optional files → file title. */
+  suggested: string;
+  candidates: string[];
+  sameName: ModRef | null;
+  /** A mod installed from this very file. */
+  fromFile: ModRef | null;
+  existing: ModRef[];
+  files: number;
+  size: number;
+  meta: { modName: string; name: string; version: string; modId: number; isMain: boolean } | null;
+}
+
+export type FomodGroupKind = 'SelectExactlyOne' | 'SelectAtMostOne' | 'SelectAtLeastOne' | 'SelectAll' | 'SelectAny';
+export type FomodPluginType = 'Required' | 'Recommended' | 'Optional' | 'CouldBeUsable' | 'NotUsable';
+export type FomodRecordSource = 'installer' | 'reconstructed' | 'fomodPlus' | 'mo2Improved' | 'rememberChoices' | 'manual';
+
+export interface FomodView {
+  id: number;
+  module: string;
+  version: string;
+  author: string;
+  website: string;
+  description: string;
+  image: string | null;
+  steps: {
+    name: string;
+    groups: { name: string; kind: FomodGroupKind; plugins: { name: string; description: string; image: string | null }[] }[];
+  }[];
+  /** The mod's recorded choices (reinstall). `marks`: [step, group, plugin, chosen 0/1]. */
+  previous: {
+    source: FomodRecordSource;
+    confidence: number | null;
+    sameInstaller: boolean;
+    hasChoices: boolean;
+    marks: [number, number, number, number][];
+    choices: N.GroupChoice[];
+  } | null;
+}
+
+export interface FomodEvaluation {
+  steps: { visible: boolean; groups: { types: FomodPluginType[]; selected: number[]; defaulted: boolean }[] }[];
+  flags: Record<string, string>;
+  dependenciesMet: boolean;
+  files: number;
+  missing: string[];
+}
+
+export interface FomodRecord {
+  source: FomodRecordSource;
+  module: string;
+  version: string;
+  configHash: string;
+  archive: string;
+  confidence: number | null;
+  steps: { name: string; groups: { name: string; chosen: string[] }[] }[];
+  flags: Record<string, string>;
+  files: string[];
+  uncertain: string[];
+}
+
+export interface FomodRecordInfo {
+  record: FomodRecord | null;
+  recordedAt: number | null;
+  hasConfig: boolean;
+  fomodPlus: boolean;
+  archive: string | null;
+  archiveExists: boolean;
+}
+
+export type ReviewKind = 'recommended' | 'required' | 'notUsable' | 'newStep';
+
+export interface ReviewEntry {
+  mod: string;
+  index: number;
+  archive: string;
+  items: { kind: ReviewKind; step: string; group: string; option: string; description: string; key: string }[];
+}
+
+export interface ReconstructResult {
+  mod: string;
+  status: 'saved' | 'kept' | 'noArchive' | 'notFomod' | 'error';
+  confidence?: number;
+  uncertain?: string[];
+  archive?: string;
+  error?: string;
+}
+
+export interface FomodImportOffer {
+  total: number;
+  bySource: Partial<Record<FomodRecordSource, number>>;
+}
+
 export type BackendApi = {
   version(): string;
 
@@ -495,6 +618,23 @@ export type BackendApi = {
   overwriteToNewMod(handle: number, paths: string[], name: string): Promise<N.EditResult>;
   overwriteDiscard(handle: number, paths: string[]): Promise<N.EditResult>;
   modNames(handle: number): string[];
+
+  // Installing (PLAN Phase 5).
+  downloadsList(handle: number): Promise<N.DownloadRow[]>;
+  detectDownloadKinds(handle: number, files: string[]): Promise<string[]>;
+  inspectArchive(handle: number, file: string): Promise<ArchiveInspection>;
+  fomodOpen(handle: number, file: string, modName?: string): Promise<FomodView>;
+  fomodEvaluate(id: number, choices: N.GroupChoice[]): FomodEvaluation;
+  fomodImages(id: number, paths: string[]): Promise<Record<string, string | null>>;
+  fomodClose(id: number): void;
+  installArchive(handle: number, options: N.InstallOptions): Promise<N.InstallResult>;
+  fomodRecord(handle: number, index: number): FomodRecordInfo;
+  setFomodMarker(handle: number, indices: number[], on: boolean): Promise<number>;
+  fomodReconstruct(handle: number, indices: number[], force: boolean): Promise<ReconstructResult[]>;
+  fomodReview(handle: number): Promise<ReviewEntry[]>;
+  fomodReviewDismiss(handle: number, modName: string, keys: string[]): void;
+  fomodImportOffer(handle: number): Promise<FomodImportOffer | null>;
+  fomodImport(handle: number, accept: boolean): Promise<number>;
 
   /** Synthetic slice of `rows` × 64 bytes for IPC throughput measurements. */
   benchSlice(rows: number): Uint8Array;

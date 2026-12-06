@@ -3,10 +3,15 @@
 import type { MessagePortMain } from 'electron';
 
 import type {
+  ArchiveInspection,
   BackendApi,
   ChangeEntry,
   EditResult,
   Executable,
+  FomodEvaluation,
+  FomodImportOffer,
+  FomodRecordInfo,
+  FomodView,
   LayoutProposal,
   LootSortResult,
   ModHover,
@@ -15,6 +20,8 @@ import type {
   McpInfo,
   ModDetails,
   PluginDetails,
+  ReconstructResult,
+  ReviewEntry,
   SearchResult,
   SkseReport,
   SystemStatus,
@@ -157,6 +164,26 @@ const api: BackendApi = {
   overwriteToNewMod: edit(native.overwriteToNewMod),
   overwriteDiscard: edit(native.overwriteDiscard),
   modNames: (h) => native.modNames(h),
+
+  downloadsList: (h) => native.downloadsList(h),
+  detectDownloadKinds: (h, files) => native.detectDownloadKinds(h, files),
+  inspectArchive: async (h, file) => (await native.inspectArchive(h, file)) as ArchiveInspection,
+  fomodOpen: async (h, file, modName) => (await native.fomodOpen(h, file, modName)) as FomodView,
+  fomodEvaluate: (id, choices) => native.fomodEvaluate(id, choices) as FomodEvaluation,
+  fomodImages: (id, paths) => native.fomodImages(id, paths),
+  fomodClose: (id) => native.fomodClose(id),
+  installArchive: async (h, options) => {
+    const r = await native.installArchive(h, options);
+    edited(h, r.edit);
+    return r;
+  },
+  fomodRecord: (h, index) => native.fomodRecord(h, index) as FomodRecordInfo,
+  setFomodMarker: (h, indices, on) => native.setFomodMarker(h, indices, on),
+  fomodReconstruct: async (h, indices, force) => (await native.fomodReconstruct(h, indices, force)) as ReconstructResult[],
+  fomodReview: async (h) => (await native.fomodReview(h)) as ReviewEntry[],
+  fomodReviewDismiss: (h, mod, keys) => native.fomodReviewDismiss(h, mod, keys),
+  fomodImportOffer: async (h) => (await native.fomodImportOffer(h)) as FomodImportOffer | null,
+  fomodImport: (h, accept) => native.fomodImport(h, accept),
 
   benchSlice: (rows) => new Uint8Array(native.benchSlice(rows)),
   mcpInfo: () => {
