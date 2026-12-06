@@ -179,6 +179,11 @@ fn summary(s: &Session, a: &ProfileAnalysis) -> napi::Result<Value> {
             "counts": r.counts,
             "brokenMods": r.broken_mods.len(),
             "notes": r.notes,
+            // Read on every call: Steam changes the manifest while the app runs.
+            "updatePending": striptease_game::steam::update_pending(
+                &s.profile.instance.game_path,
+                a.variant.steam_app_id(),
+            ),
         },
         "loot": loot,
         "whiteouts": a.whiteouts.len(),

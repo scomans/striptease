@@ -66,6 +66,29 @@ pub fn app_dir(library: &Path, app_id: u32) -> Option<PathBuf> {
     Some(library.join("steamapps/common").join(dir))
 }
 
+/// Whether Steam has a game update waiting for the install in `game_dir`
+/// (`<library>/steamapps/common/<dir>`): `StateFlags` has "update required" set or the
+/// manifest names a target build other than the installed one. `None` when the folder
+/// is not a Steam install or the manifest cannot be read.
+pub fn update_pending(game_dir: &Path, app_id: u32) -> Option<bool> {
+    let steamapps = game_dir.parent()?.parent()?;
+    let acf = read_vdf(&steamapps.join(format!("appmanifest_{app_id}.acf")))?;
+    Some(manifest_update_pending(acf.get("AppState")?))
+}
+
+fn manifest_update_pending(state: &Vdf) -> bool {
+    const UPDATE_REQUIRED: u32 = 2;
+    let num = |key| {
+        state
+            .str(key)
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    let flags = num("StateFlags") as u32;
+    let target = num("TargetBuildID");
+    flags & UPDATE_REQUIRED != 0 || (target != 0 && target != num("buildid"))
+}
+
 pub fn detect(env: &Env) -> Vec<GameInstall> {
     let mut out = Vec::new();
     for root in roots(env) {
@@ -157,5 +180,25 @@ mod tests {
             );
         }
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn detects_pending_updates() {
+        let pending = |body: &str| {
+            let v = vdf::parse(&format!("\"AppState\" {{ {body} }}"));
+            manifest_update_pending(v.get("AppState").unwrap())
+        };
+        assert!(!pending(
+            r#""StateFlags" "4" "buildid" "10" "TargetBuildID" "0""#
+        ));
+        assert!(pending(
+            r#""StateFlags" "6" "buildid" "10" "TargetBuildID" "0""#
+        ));
+        assert!(pending(
+            r#""StateFlags" "4" "buildid" "10" "TargetBuildID" "11""#
+        ));
+        assert!(!pending(
+            r#""StateFlags" "4" "buildid" "10" "TargetBuildID" "10""#
+        ));
     }
 }

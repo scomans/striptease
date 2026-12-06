@@ -145,6 +145,8 @@ export interface AnalysisSummary {
     counts: Partial<Record<SkseState, number>>;
     brokenMods: number;
     notes: string[];
+    /** Steam has a game update waiting (`null`: not a Steam install). */
+    updatePending: boolean | null;
   };
   loot:
     | { ok: true; masterlist: string; general: number; pluginsWithEntries: number; dirty: number; warnings: number; errors: number }

@@ -64,6 +64,10 @@ const TILES: StateTile[] = [
               </dd>
               <dt>Broken now</dt>
               <dd [class.bad]="a.skse.brokenMods > 0">{{ a.skse.brokenMods }} mods</dd>
+              @if (a.skse.updatePending) {
+                <dt>Game update</dt>
+                <dd class="warn">waiting in Steam</dd>
+              }
             </dl>
             @if (a.skse.notes.length) {
               <ul class="notes">
@@ -74,13 +78,15 @@ const TILES: StateTile[] = [
             }
             <div class="actions">
               <button class="st-button" (click)="ws.page.set('skse')">SKSE report</button>
-              <button
-                class="st-button primary"
-                title="Opens the terminal and runs /check-after-update in Claude Code"
-                (click)="ws.runInTerminal('/check-after-update')"
-              >
-                Check after Skyrim update
-              </button>
+              @if (a.skse.updatePending) {
+                <button
+                  class="st-button primary"
+                  title="Steam has a game update waiting. Opens the terminal and runs /check-after-update in Claude Code"
+                  (click)="ws.runInTerminal('/check-after-update')"
+                >
+                  Check before the Skyrim update
+                </button>
+              }
             </div>
           </div>
 
