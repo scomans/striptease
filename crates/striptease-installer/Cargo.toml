@@ -1,0 +1,23 @@
+[package]
+name = "striptease-installer"
+description = "Archive reading and extraction (7z, zip, rar), archive layout detection, simple/BAIN/FOMOD installs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
+striptease-core.workspace = true
+striptease-fomod.workspace = true
+crc32fast = "1"
+# Archive readers: pure Rust, MIT/Apache-2.0 (GPLv3-compatible), no C toolchain needed
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs", "deflate64", "bzip2", "lzma", "xz"] }
+sevenz-turbo = { version = "0.31", default-features = false, features = ["bzip2-permissive", "ppmd", "deflate"] }
+rars = { version = "0.13", default-features = false, features = ["parallel"] }
+
+[dev-dependencies]
+sevenz-turbo = { version = "0.31", default-features = false, features = ["compress", "util"] }

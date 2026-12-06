@@ -13,6 +13,9 @@ members = [
     "crates/striptease-napi",
     "crates/striptease-deploy",
     "crates/striptease-usvfs",
+    "crates/striptease-fomod",
+    "crates/striptease-installer",
+
     "bins/striptease-launch",
     "bins/striptease-mcp",
     "bins/striptease-spike",
@@ -45,6 +48,8 @@ striptease-plugins = { path = "crates/striptease-plugins" }
 striptease-loot = { path = "crates/striptease-loot" }
 striptease-analysis = { path = "crates/striptease-analysis" }
 striptease-deploy = { path = "crates/striptease-deploy" }
+striptease-fomod = { path = "crates/striptease-fomod" }
+striptease-installer = { path = "crates/striptease-installer" }
 
 [profile.release]
 lto = "thin"

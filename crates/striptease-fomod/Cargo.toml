@@ -1,0 +1,15 @@
+[package]
+name = "striptease-fomod"
+description = "FOMOD installer: ModuleConfig.xml parser, condition evaluation, choice recording, reconstruction and re-evaluation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+quick-xml = "0.42"
+encoding_rs = "0.8"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
