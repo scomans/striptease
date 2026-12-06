@@ -94,31 +94,6 @@ const STATE_ORDER: SkseState[] = [
           }
         </section>
 
-        @if (r.brokenMods.length) {
-          <h2>Broken now ({{ r.brokenMods.length }} mods)</h2>
-          <ul class="mods">
-            @for (m of r.brokenMods; track m.mod) {
-              <li>
-                <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
-                <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
-              </li>
-            }
-          </ul>
-        }
-        @if (r.target) {
-          <h2>Break on the target ({{ r.breakingMods.length }} more mods)</h2>
-          <ul class="mods">
-            @for (m of r.breakingMods; track m.mod) {
-              <li>
-                <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
-                <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
-              </li>
-            } @empty {
-              <li class="muted">None of the currently working plugins lists fixed game versions.</li>
-            }
-          </ul>
-        }
-
         <h2>All SKSE plugins ({{ dlls().length }})</h2>
         <table>
           <thead>
@@ -152,6 +127,31 @@ const STATE_ORDER: SkseState[] = [
             }
           </tbody>
         </table>
+
+        @if (r.brokenMods.length) {
+          <h2>Broken now ({{ r.brokenMods.length }} mods)</h2>
+          <ul class="mods">
+            @for (m of r.brokenMods; track m.mod) {
+              <li>
+                <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
+              </li>
+            }
+          </ul>
+        }
+        @if (r.target) {
+          <h2>Break on the target ({{ r.breakingMods.length }} more mods)</h2>
+          <ul class="mods">
+            @for (m of r.breakingMods; track m.mod) {
+              <li>
+                <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
+              </li>
+            } @empty {
+              <li class="muted">None of the currently working plugins lists fixed game versions.</li>
+            }
+          </ul>
+        }
       </div>
     } @else if (!error()) {
       <div class="center muted">{{ ws.analyzing() ? 'Analyzing…' : 'No analysis yet' }}</div>
