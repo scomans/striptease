@@ -385,6 +385,27 @@ fn archive_path(s: &Session, file: &str) -> PathBuf {
     }
 }
 
+/// Copies an archive from outside into the downloads folder, unless a file of that name
+/// and size is already there (`fs::copy` uses `copy_file_range`, a reflink where the
+/// file system supports it). A different file of the same name is never overwritten.
+fn copy_to_downloads(dir: &Path, src: &Path, name: &str) -> std::io::Result<()> {
+    let dest = dir.join(name);
+    if let Ok(m) = fs::metadata(&dest) {
+        let same = fs::metadata(src).is_ok_and(|s| s.len() == m.len());
+        return if same {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(format!(
+                "a different file named '{name}' is already in the downloads folder"
+            )))
+        };
+    }
+    fs::create_dir_all(dir)?;
+    let part = dir.join(format!("{name}.striptease-part"));
+    fs::copy(src, &part)?;
+    fs::rename(&part, &dest)
+}
+
 fn in_downloads(s: &Session, p: &Path) -> bool {
     p.parent()
         .is_some_and(|d| d == s.profile.instance.downloads_dir.as_path())
@@ -933,8 +954,15 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
         category,
     )
     .map_err(err)?;
-    if in_downloads(s, &path) && meta_path(&path).is_file() {
-        let _ = mark_installed(&path);
+    if in_downloads(s, &path) {
+        if meta_path(&path).is_file() {
+            let _ = mark_installed(&path);
+        }
+    } else {
+        // Like MO2: an archive dropped from outside is kept in the downloads folder, so
+        // reinstalling and reconstructing find it (records name the file only).
+        // Not fatal: the mod is installed either way.
+        let _ = copy_to_downloads(&s.profile.instance.downloads_dir, &path, &file_name);
     }
     let _ = kb.set_archive(
         &name,
@@ -1412,4 +1440,27 @@ pub fn fomod_import(handle: u32, accept: bool) -> AsyncTask<Job<u32>> {
         refresh_flags(handle)?;
         Ok(n)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copies_dropped_archives_into_downloads() {
+        let base = std::env::temp_dir().join(format!("st-copy-dl-{}", std::process::id()));
+        let (outside, downloads) = (base.join("outside"), base.join("downloads"));
+        fs::create_dir_all(&outside).unwrap();
+        let src = outside.join("Mod-1-0.7z");
+        fs::write(&src, b"archive").unwrap();
+        copy_to_downloads(&downloads, &src, "Mod-1-0.7z").unwrap();
+        assert_eq!(fs::read(downloads.join("Mod-1-0.7z")).unwrap(), b"archive");
+        assert!(!downloads.join("Mod-1-0.7z.striptease-part").exists());
+        // Same name and size: nothing to do; a different file is never overwritten.
+        copy_to_downloads(&downloads, &src, "Mod-1-0.7z").unwrap();
+        fs::write(&src, b"other archive").unwrap();
+        assert!(copy_to_downloads(&downloads, &src, "Mod-1-0.7z").is_err());
+        assert_eq!(fs::read(downloads.join("Mod-1-0.7z")).unwrap(), b"archive");
+        fs::remove_dir_all(&base).unwrap();
+    }
 }
