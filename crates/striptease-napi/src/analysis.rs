@@ -769,6 +769,23 @@ pub fn set_plugin_sort(handle: u32, key: String, desc: Option<bool>) -> napi::Re
     apply_plugin_filter(&s, &a)
 }
 
+/// Position of a plugin (by name, case-insensitive) in the filtered plugin list, or
+/// `null` when the filter hides it.
+#[napi(catch_unwind)]
+pub fn plugin_visible_position(handle: u32, name: String) -> napi::Result<Option<u32>> {
+    let s = session(handle)?;
+    let a = analysis(&s)?;
+    let visible = s.plugin_visible.read().map_err(err)?;
+    Ok(visible
+        .iter()
+        .position(|&i| {
+            a.plugins.plugins[i as usize]
+                .name
+                .eq_ignore_ascii_case(&name)
+        })
+        .map(|p| p as u32))
+}
+
 /// Re-applies the session's plugin filter and sort.
 fn apply_plugin_filter(s: &Session, a: &ProfileAnalysis) -> napi::Result<u32> {
     let (text, mode) = s.plugin_filter.read().map_err(err)?.clone();

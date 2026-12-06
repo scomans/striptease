@@ -98,6 +98,7 @@ const api: BackendApi = {
   setModTags: (h, index, tags) => native.setModTags(h, index, tags),
   allTags: (h) => native.allTags(h),
   pluginRows: (h, start, count) => native.pluginRows(h, start, count),
+  pluginVisiblePosition: (h, name) => native.pluginVisiblePosition(h, name) ?? null,
   setPluginFilter: (h, text, mode) => native.setPluginFilter(h, text, mode),
   setPluginSort: (h, key, desc) => native.setPluginSort(h, key, desc),
   pluginDetails: (h, index) => native.pluginDetails(h, index) as PluginDetails,

@@ -483,6 +483,10 @@ export class PluginsPage {
         });
       }
     });
+    // A jump request (e.g. from the installer's plugin report) while the page is open.
+    effect(() => {
+      if (this.ws.pluginFocus() && this.ws.analysis()) untracked(() => void this.apply(false));
+    });
     this.destroyRef.onDestroy(() => {
       window.removeEventListener('mousemove', this.onMove);
       window.removeEventListener('mouseup', this.onUp);
@@ -510,6 +514,35 @@ export class PluginsPage {
     if (toTop) this.list()?.scrollToIndex(0);
     this.list()?.resetRange();
     void this.cache.load(toTop || range.end === 0 ? { start: 0, end: Math.min(n, 60) } : range);
+    await this.applyFocus();
+  }
+
+  /**
+   * Scrolls to and selects the plugins of a pending jump request. Shows all plugins when
+   * the filter hides them. The request stays until an analysis is no longer running, so
+   * the rows of the fresh analysis get the jump too.
+   */
+  private async applyFocus() {
+    const f = this.ws.pluginFocus();
+    const s = this.ws.session();
+    const first = f?.names[0];
+    if (!f || !s || first === undefined) return;
+    const api = await this.backend.ready;
+    const pos = await api.pluginVisiblePosition(s.handle, first);
+    if (pos === null) {
+      if (this.mode() !== 'all' || this.text()) {
+        this.mode.set('all');
+        this.text.set('');
+        await this.apply(false);
+      }
+      return;
+    }
+    if (!this.ws.analyzing()) this.ws.pluginFocus.set(null);
+    this.list()?.scrollToIndex(Math.max(0, pos - 5));
+    this.picked.set(new Set(f.names));
+    this.anchor = pos;
+    const [row] = await api.pluginRows(s.handle, pos, 1);
+    if (row) await this.select(row);
   }
 
   /** After an edit: re-run the analysis right away (the rows come from it). */

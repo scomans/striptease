@@ -23,6 +23,8 @@ export class Workspace {
   readonly analyzing = signal(false);
   readonly analysisError = signal('');
   readonly page = signal<Page>('overview');
+  /** Plugins the plugin page should scroll to and select when it is shown next. */
+  readonly pluginFocus = signal<{ names: string[] } | null>(null);
   /** Flag mask the mod list should apply when it is shown next. */
   readonly modFlagRequest = signal<{ flags: number } | null>(null);
   readonly terminalOpen = signal(false);

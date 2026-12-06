@@ -549,6 +549,8 @@ export type BackendApi = {
   setModTags(handle: number, index: number, tags: string[]): void;
   allTags(handle: number): N.TagCount[];
   pluginRows(handle: number, start: number, count: number): N.PluginRow[];
+  /** Position of a plugin in the filtered list, `null` when the filter hides it. */
+  pluginVisiblePosition(handle: number, name: string): number | null;
   setPluginFilter(handle: number, text: string, mode?: PluginFilterMode): number;
   setPluginSort(handle: number, key: PluginSortKey, desc: boolean): number;
   pluginDetails(handle: number, index: number): PluginDetails;

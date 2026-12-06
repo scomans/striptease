@@ -1153,7 +1153,10 @@ export class Installer {
     if (res?.plugins.length) {
       this.busy.set('');
       const show = await this.dialogs.open<'show', PluginPlacementData>(PluginPlacementDialog, { mod, result: res });
-      if (show) this.ws.page.set('plugins');
+      if (show) {
+        this.ws.pluginFocus.set({ names: res.plugins.map((p) => p.name) });
+        this.ws.page.set('plugins');
+      }
     }
   }
 

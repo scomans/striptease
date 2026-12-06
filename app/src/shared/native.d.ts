@@ -512,6 +512,12 @@ export declare function pluginRows(handle: number, start: number, count: number)
 /** Plugin limits and variant-specific warnings (JSON). */
 export declare function pluginStatus(handle: number): unknown
 
+/**
+ * Position of a plugin (by name, case-insensitive) in the filtered plugin list, or
+ * `null` when the filter hides it.
+ */
+export declare function pluginVisiblePosition(handle: number, name: string): number | null
+
 export interface ProfileInfo {
   name: string
   localSettings: boolean
