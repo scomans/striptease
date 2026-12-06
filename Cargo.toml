@@ -55,3 +55,4 @@ debug = "line-tables-only"
 [patch.crates-io]
 stacker = { path = "vendor/stacker" }
 psm = { path = "vendor/psm" }
+portable-pty = { path = "vendor/portable-pty" }

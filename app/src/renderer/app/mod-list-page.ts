@@ -89,7 +89,11 @@ const CHUNK = 100;
               </span>
               <span class="c-state">
                 @if (has(row.flags, F.SkseBroken)) {
-                  <span class="badge bad" title="An SKSE plugin does not load on the installed game">SKSE</span>
+                  <span
+                    class="badge bad"
+                    title="An SKSE plugin of this mod does not load on the installed game. Select the mod for the reason."
+                    >SKSE</span
+                  >
                 } @else if (has(row.flags, F.SkseBreaksOnUpdate)) {
                   <span class="badge warn" title="An SKSE plugin breaks on the next game update">update</span>
                 }
@@ -163,6 +167,9 @@ const CHUNK = 100;
                     >
                       SKSE {{ dll.name }}: {{ dll.state
                       }}{{ dll.targetState && dll.targetState !== dll.state ? ' → ' + dll.targetState + ' after update' : '' }}
+                      @if (dll.reason ?? (dll.targetState && isBroken(dll.targetState) ? dll.targetReason : null); as why) {
+                        <div class="why">{{ why }}</div>
+                      }
                     </li>
                   }
                   @for (p of f.plugins; track p.index) {
@@ -390,6 +397,10 @@ const CHUNK = 100;
     .badge.warn {
       background: color-mix(in srgb, var(--st-color-warning) 25%, transparent);
       color: var(--st-color-fg);
+    }
+    .why {
+      color: var(--st-color-fg-muted);
+      font-size: var(--st-font-size-small);
     }
     .bad {
       color: var(--st-color-danger);

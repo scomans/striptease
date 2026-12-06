@@ -182,6 +182,7 @@ fn summary(s: &Session, a: &ProfileAnalysis) -> napi::Result<Value> {
             "counts": r.counts,
             "brokenMods": r.broken_mods.len(),
             "breakingOnUpdate": r.breaking_mods.len(),
+            "notes": r.notes,
         },
         "loot": loot,
         "whiteouts": a.whiteouts.len(),

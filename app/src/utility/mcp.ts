@@ -244,6 +244,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
             return {
               name,
               state: target ? d?.targetState : d?.state,
+              reason: (target ? d?.targetReason : d?.reason) ?? undefined,
               compatibleVersions: d?.compatibleVersions.length ? d.compatibleVersions : undefined,
               usesAddressLibrary: d?.usesAddressLibrary,
             };

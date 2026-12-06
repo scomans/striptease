@@ -57,6 +57,16 @@ const STATE_ORDER: SkseState[] = [
     }
     @if (report(); as r) {
       <div class="page">
+        @if (r.notes.length) {
+          <section class="st-card notes">
+            <h3>Why plugins do not load</h3>
+            <ul>
+              @for (n of r.notes; track $index) {
+                <li>{{ n }}</li>
+              }
+            </ul>
+          </section>
+        }
         <section class="summary">
           <div class="st-card box">
             <h3>Installed: {{ r.gameRuntime ?? 'unknown' }}</h3>
@@ -90,6 +100,7 @@ const STATE_ORDER: SkseState[] = [
             @for (m of r.brokenMods; track m.mod) {
               <li>
                 <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
               </li>
             }
           </ul>
@@ -100,6 +111,7 @@ const STATE_ORDER: SkseState[] = [
             @for (m of r.breakingMods; track m.mod) {
               <li>
                 <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
               </li>
             } @empty {
               <li class="muted">None of the currently working plugins lists fixed game versions.</li>
@@ -118,7 +130,7 @@ const STATE_ORDER: SkseState[] = [
                 <th>Target</th>
               }
               <th>Type</th>
-              <th>Versions</th>
+              <th>Why</th>
             </tr>
           </thead>
           <tbody>
@@ -126,12 +138,16 @@ const STATE_ORDER: SkseState[] = [
               <tr>
                 <td [title]="d.file">{{ d.name }}</td>
                 <td class="muted">{{ d.mod }}</td>
-                <td [class]="tone(d.state)" [title]="d.error ?? ''">{{ label(d.state) }}</td>
+                <td [class]="tone(d.state)" [title]="d.reason ?? ''">{{ label(d.state) }}</td>
                 @if (r.target) {
-                  <td [class]="d.targetState ? tone(d.targetState) : ''">{{ d.targetState ? label(d.targetState) : '' }}</td>
+                  <td [class]="d.targetState ? tone(d.targetState) : ''" [title]="d.targetReason ?? ''">
+                    {{ d.targetState ? label(d.targetState) : '' }}
+                  </td>
                 }
-                <td class="muted">{{ kind(d) }}</td>
-                <td class="muted mono small">{{ d.compatibleVersions.join(', ') }}</td>
+                <td class="muted" [title]="d.compatibleVersions.length ? 'Built for ' + d.compatibleVersions.join(', ') : ''">
+                  {{ kind(d) }}
+                </td>
+                <td class="why-cell muted small" [title]="d.reason ?? d.targetReason ?? ''">{{ d.reason ?? d.targetReason ?? '' }}</td>
               </tr>
             }
           </tbody>
@@ -198,6 +214,27 @@ const STATE_ORDER: SkseState[] = [
       border-bottom: 1px solid var(--st-color-border);
       white-space: nowrap;
     }
+    .notes {
+      padding: var(--st-space-2) var(--st-space-3);
+      border-left: 3px solid var(--st-color-warning);
+    }
+    .notes ul {
+      margin: var(--st-space-1) 0 0;
+      padding-left: var(--st-space-3);
+    }
+    .notes li + li {
+      margin-top: 3px;
+    }
+    .why {
+      color: var(--st-color-fg-muted);
+      font-size: var(--st-font-size-small);
+      margin: 0 0 var(--st-space-1) var(--st-space-3);
+    }
+    .why-cell {
+      max-width: 520px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .bad {
       color: var(--st-color-danger);
     }
@@ -256,6 +293,16 @@ export class SksePage {
 
   setTarget(v: string) {
     this.target.set(v);
+  }
+
+  /** Reasons of a mod's affected DLLs (usually one shared reason). */
+  reasonOf(r: SkseReport, mod: string, target: boolean): string {
+    const reasons = new Set(
+      r.dlls
+        .filter((d) => d.mod === mod && (target ? !!d.targetState && isBroken(d.targetState) && !isBroken(d.state) : isBroken(d.state)))
+        .map((d) => (target ? d.targetReason : d.reason) ?? ''),
+    );
+    return [...reasons].filter(Boolean).join(' · ');
   }
 
   states(counts: Partial<Record<SkseState, number>>) {

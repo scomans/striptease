@@ -73,6 +73,13 @@ const TILES: StateTile[] = [
               <dt>After next update</dt>
               <dd [class.warn]="a.skse.breakingOnUpdate > 0">{{ a.skse.breakingOnUpdate }} more mods break</dd>
             </dl>
+            @if (a.skse.notes.length) {
+              <ul class="notes">
+                @for (n of a.skse.notes; track $index) {
+                  <li>{{ n }}</li>
+                }
+              </ul>
+            }
             <div class="actions">
               <button class="st-button" (click)="ws.page.set('skse')">SKSE report</button>
               <button
@@ -305,6 +312,15 @@ const TILES: StateTile[] = [
       display: flex;
       flex-wrap: wrap;
       gap: var(--st-space-2);
+    }
+    .notes {
+      margin: 0;
+      padding-left: var(--st-space-3);
+      font-size: var(--st-font-size-small);
+      color: var(--st-color-warning);
+    }
+    .notes li + li {
+      margin-top: 2px;
     }
     .markers {
       margin: 0;

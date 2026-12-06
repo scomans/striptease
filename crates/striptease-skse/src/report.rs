@@ -128,6 +128,10 @@ pub struct SkseDll {
     pub signature_scanning: bool,
     pub compatible_versions: Vec<String>,
     pub error: Option<String>,
+    /// Why the plugin does not load (or might not) on the installed game, for people.
+    pub reason: Option<String>,
+    /// The same for the what-if target.
+    pub target_reason: Option<String>,
 }
 
 /// A what-if target game version.
@@ -169,6 +173,10 @@ pub struct SkseReport {
     pub breaking_mods: Vec<BreakingMod>,
     /// Versions worth offering as what-if targets (newest first).
     pub candidate_targets: Vec<String>,
+    /// Address Library files found for other game versions (hint: the game was updated).
+    pub other_address_libraries: Vec<String>,
+    /// Plain-language findings about the setup as a whole, most important first.
+    pub notes: Vec<String>,
     pub dlls: Vec<SkseDll>,
 }
 
@@ -264,6 +272,8 @@ impl AnalyzedDlls {
                 signature_scanning: false,
                 compatible_versions: Vec::new(),
                 error: None,
+                reason: None,
+                target_reason: None,
             };
             match info {
                 Ok(info) => {
@@ -296,6 +306,12 @@ impl AnalyzedDlls {
                 }
                 Err(e) => dll.error = Some(e.clone()),
             }
+            if let Some(r) = runtime {
+                dll.reason = explain(&dll, info.as_ref().ok(), dll.state, r, facts, false);
+            }
+            if let (Some((t, future)), Some(state)) = (target, dll.target_state) {
+                dll.target_reason = explain(&dll, info.as_ref().ok(), state, t, facts, future);
+            }
             dlls.push(dll);
         }
         dlls.sort_by(|a, b| {
@@ -327,6 +343,17 @@ impl AnalyzedDlls {
         if runtime.is_some() {
             candidate_targets.insert(0, "next".to_string());
         }
+        let other_address_libraries: Vec<RuntimeVersion> = facts
+            .plugin_dir_files
+            .iter()
+            .filter_map(|f| parse_address_library_file(f))
+            .filter(|v| Some(*v) != runtime)
+            .collect();
+        let notes = runtime
+            .map(|r| setup_notes(r, facts, has_al, &other_address_libraries, &counts))
+            .unwrap_or_else(|| {
+                vec!["The game version could not be read from the executable.".into()]
+            });
         SkseReport {
             vr: facts.vr,
             game_runtime: runtime.map(|r| r.to_string()),
@@ -346,9 +373,175 @@ impl AnalyzedDlls {
             target: target_info,
             target_counts,
             candidate_targets,
+            other_address_libraries: other_address_libraries
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            notes,
             dlls,
         }
     }
+}
+
+/// Game version of an Address Library file name (`versionlib-1-6-1170-0.bin`,
+/// `version-1-6-1170-0.bin`, VR `version-1-4-15-0.csv`).
+fn parse_address_library_file(name: &str) -> Option<RuntimeVersion> {
+    let stem = name
+        .strip_prefix("versionlib-")
+        .or_else(|| name.strip_prefix("version-"))?;
+    let stem = stem
+        .strip_suffix(".bin")
+        .or_else(|| stem.strip_suffix(".csv"))?;
+    let n: Vec<u32> = stem
+        .split('-')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    match n[..] {
+        [a, b, c, d] if a == 1 => Some(RuntimeVersion::new(a, b, c, d)),
+        _ => None,
+    }
+}
+
+fn list_versions(versions: &[String]) -> String {
+    const MAX: usize = 4;
+    let mut shown: Vec<&str> = versions
+        .iter()
+        .rev()
+        .take(MAX)
+        .map(String::as_str)
+        .collect();
+    shown.reverse();
+    let more = versions.len().saturating_sub(MAX);
+    if more > 0 {
+        format!("{} (and {more} older)", shown.join(", "))
+    } else {
+        shown.join(", ")
+    }
+}
+
+/// Plain-language reason for a plugin's state on `runtime` (`None` = nothing to say).
+fn explain(
+    dll: &SkseDll,
+    info: Option<&PluginInfo>,
+    state: SkseState,
+    runtime: RuntimeVersion,
+    facts: &GameFacts,
+    future: bool,
+) -> Option<String> {
+    let game = if future {
+        format!("the next game update ({runtime}, hypothetical)")
+    } else {
+        format!("game version {runtime}")
+    };
+    match state {
+        SkseState::Incompatible => Some(match info {
+            Some(PluginInfo::LegacyQueryOnly) => format!(
+                "Old SE-era plugin (only SKSEPlugin_Query, no version data). Since Skyrim 1.6 \
+                 (AE) SKSE loads only plugins with version data, so it cannot load on {game}. \
+                 Needs an AE build of the mod."
+            ),
+            Some(PluginInfo::Versioned { data, .. })
+                if !facts.vr
+                    && runtime < RuntimeVersion::FIRST_AE
+                    && !data.compatible_versions.is_empty()
+                    && data
+                        .compatible_versions
+                        .iter()
+                        .all(|v| *v >= RuntimeVersion::FIRST_AE) =>
+            {
+                format!(
+                    "Built for Skyrim AE (1.6 or newer); {game} is older (SE). Use the SE build of the mod."
+                )
+            }
+            _ if !dll.compatible_versions.is_empty() => format!(
+                "Built only for game version {}, not for {game}. It checks the exact version, \
+                 so it needs an update of the mod for {runtime} (or the game on a listed version).",
+                list_versions(&dll.compatible_versions)
+            ),
+            _ => format!("Does not declare support for {game}."),
+        }),
+        SkseState::MissingAddressLibrary => {
+            let file = facts.address_library_file(runtime);
+            Some(if future {
+                format!(
+                    "Version independent through the Address Library. After the update it needs \
+                     {file}, which only appears once the Address Library is updated for the new version."
+                )
+            } else {
+                format!(
+                    "Version independent through the Address Library, but {file} (Address Library \
+                     for {runtime}) is not installed. Install \"Address Library for SKSE Plugins\" \
+                     for {runtime}; the plugin itself needs no update."
+                )
+            })
+        }
+        SkseState::Error => Some(format!(
+            "The DLL could not be read: {}",
+            dll.error.as_deref().unwrap_or("unknown error")
+        )),
+        SkseState::Unknown => Some(
+            "Older plugin that checks the game version itself when the game starts; \
+             this cannot be decided without starting the game."
+                .into(),
+        ),
+        _ => None,
+    }
+}
+
+/// Findings about the setup as a whole (SKSE build, Address Library, likely update).
+fn setup_notes(
+    runtime: RuntimeVersion,
+    facts: &GameFacts,
+    has_al: bool,
+    other_al: &[RuntimeVersion],
+    counts: &BTreeMap<SkseState, u32>,
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    // Only an update leaves the previous version's Address Library without the current one.
+    let previous = other_al.iter().copied().filter(|v| *v < runtime).max();
+    if let Some(prev) = previous.filter(|_| !has_al) {
+        notes.push(format!(
+            "The Address Library for {prev} is installed, but the game is {runtime}: the game was \
+             most likely updated from {prev} to {runtime}. Plugins built for {prev} need SKSE, the \
+             Address Library and, if they pin exact versions, mod updates for {runtime} - or the \
+             game back on {prev}."
+        ));
+    }
+    if facts.skse_runtimes.is_empty() {
+        notes.push("SKSE is not installed in the game folder: no SKSE plugin loads.".into());
+    } else if !facts.skse_runtimes.contains(&runtime) {
+        let skse: Vec<String> = facts
+            .skse_runtimes
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        notes.push(format!(
+            "SKSE is installed for {} but the game is {runtime}. SKSE does not start, so no SKSE \
+             plugin loads at all, whatever its state below. Install the SKSE build for {runtime} \
+             (skse.silverlock.org) once it is released, or downgrade the game.",
+            skse.join(", ")
+        ));
+    }
+    let waiting = counts
+        .get(&SkseState::MissingAddressLibrary)
+        .copied()
+        .unwrap_or(0);
+    if !has_al && waiting > 0 {
+        notes.push(format!(
+            "{waiting} plugins only wait for the Address Library for {runtime} ({}). It is usually \
+             released a few days after SKSE for a new game version; these plugins need no update themselves.",
+            facts.address_library_file(runtime)
+        ));
+    }
+    let pinned = counts.get(&SkseState::Incompatible).copied().unwrap_or(0);
+    if pinned > 0 {
+        notes.push(format!(
+            "{pinned} plugins are built for other game versions and need updates of their mods \
+             (or the game on a version they list)."
+        ));
+    }
+    notes
 }
 
 #[cfg(test)]
@@ -371,6 +564,45 @@ mod tests {
                 se_version_required: 0,
             },
         }
+    }
+
+    #[test]
+    fn explains_an_updated_game() {
+        let old = RuntimeVersion::new(1, 6, 1170, 0);
+        let cur = RuntimeVersion::new(1, 7, 104, 0);
+        let facts = GameFacts {
+            vr: false,
+            runtime: Some(cur),
+            skse_runtimes: vec![old],
+            plugin_dir_files: ["versionlib-1-6-1170-0.bin".to_string()].into(),
+        };
+        let dlls = AnalyzedDlls {
+            inputs: ["Pinned", "Independent"]
+                .iter()
+                .map(|m| DllInput {
+                    mod_name: m.to_string(),
+                    rel_path: format!("SKSE/Plugins/{m}.dll"),
+                    path: PathBuf::new(),
+                })
+                .collect(),
+            infos: vec![
+                Ok(versioned(0, &[old], false)),
+                Ok(versioned(independence::ADDRESS_LIBRARY_POST_AE, &[], false)),
+            ],
+        };
+        let r = dlls.report(&facts, None);
+        assert_eq!(r.other_address_libraries, ["1.6.1170"]);
+        assert!(r.notes[0].contains("updated from 1.6.1170 to 1.7.104"));
+        assert!(r.notes[1].contains("SKSE does not start"));
+        let reason = |m: &str| {
+            r.dlls
+                .iter()
+                .find(|d| d.mod_name == m)
+                .and_then(|d| d.reason.clone())
+                .unwrap()
+        };
+        assert!(reason("Pinned").contains("Built only for game version 1.6.1170"));
+        assert!(reason("Independent").contains("versionlib-1-7-104-0.bin"));
     }
 
     #[test]

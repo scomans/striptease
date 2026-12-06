@@ -65,6 +65,10 @@ export interface SkseDll {
   signatureScanning: boolean;
   compatibleVersions: string[];
   error: string | null;
+  /** Why it does not load (or might not) on the installed game. */
+  reason: string | null;
+  /** The same for the what-if target. */
+  targetReason: string | null;
 }
 
 export interface BreakingMod {
@@ -91,6 +95,10 @@ export interface SkseReport {
   targetCounts: Partial<Record<SkseState, number>>;
   breakingMods: BreakingMod[];
   candidateTargets: string[];
+  /** Address Library files for other game versions (hint: the game was updated). */
+  otherAddressLibraries: string[];
+  /** Plain-language findings about the setup, most important first. */
+  notes: string[];
   dlls: SkseDll[];
 }
 
@@ -138,6 +146,7 @@ export interface AnalysisSummary {
     counts: Partial<Record<SkseState, number>>;
     brokenMods: number;
     breakingOnUpdate: number;
+    notes: string[];
   };
   loot:
     | { ok: true; masterlist: string; general: number; pluginsWithEntries: number; dirty: number; warnings: number; errors: number }
