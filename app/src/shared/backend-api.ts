@@ -366,6 +366,10 @@ export interface AddPluginsResult {
   placed: boolean;
   /** Why LOOT could not place them (they are active at the end then). */
   error: string | null;
+  /** Plugins in the load order afterwards. */
+  total: number;
+  /** Where each activated plugin ended up (load-order index) and its neighbours. */
+  plugins: { name: string; index: number; after: string | null; before: string | null }[];
 }
 
 export interface LootSortResult {

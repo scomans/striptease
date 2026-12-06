@@ -6,7 +6,8 @@
  * moves the ones it switched on where LOOT sorts them, keeping every other plugin where
  * it is. Needs an
  * analysis that already lists them (re-analyze after the install first). Returns
- * `{ activated, placed, error }`; a LOOT failure leaves the plugins active at their
+ * `{ activated, placed, error, total, plugins: [{ name, index, after, before }] }`; a LOOT
+ * failure leaves the plugins active at their
  * current place and is reported in `error`.
  */
 export declare function addPlugins(handle: number, names: Array<string>, place: boolean, masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<unknown>

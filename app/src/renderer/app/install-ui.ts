@@ -5,6 +5,7 @@ import { DialogRef, DIALOG_DATA } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, Injectable, computed, inject, signal } from '@angular/core';
 
 import type {
+  AddPluginsResult,
   ArchiveInspection,
   BackendApi,
   FomodEvaluation,
@@ -867,6 +868,105 @@ export class FomodReviewDialog {
 
 // ----- reconstruction results ----------------------------------------------------------
 
+export interface PluginPlacementData {
+  mod: string;
+  result: AddPluginsResult;
+}
+
+/** Where the plugins of an installed mod went; closes with `'show'` to open the Plugins page. */
+@Component({
+  selector: 'st-plugin-placement',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="st-dialog" role="dialog" aria-label="Plugins activated">
+      <h1>Plugins of {{ data.mod }}</h1>
+      <p class="muted">
+        @if (data.result.placed) {
+          Activated and put where LOOT sorts them; all other plugins kept their place.
+        } @else {
+          Activated at the end of the load order.
+        }
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Plugin</th>
+            <th>After</th>
+            <th>Before</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (p of data.result.plugins; track p.name) {
+            <tr>
+              <td class="num">{{ p.index }}</td>
+              <td>
+                <strong>{{ p.name }}</strong>
+              </td>
+              <td class="muted">{{ p.after ?? '—' }}</td>
+              <td class="muted">{{ p.before ?? '(end)' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+      <p class="muted small">{{ data.result.total }} plugins in the load order.</p>
+      <div class="buttons">
+        <button class="st-button ghost" (click)="ref.close('show')">Show in the plugin list</button>
+        <button class="st-button primary" (click)="ref.close()">OK</button>
+      </div>
+    </div>
+  `,
+  styles: `
+    .st-dialog {
+      width: min(880px, 92vw);
+    }
+    h1 {
+      margin: 0;
+      font-size: var(--st-font-size-large);
+    }
+    p {
+      margin: 0;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      table-layout: fixed;
+    }
+    th:first-child {
+      width: 56px;
+    }
+    th,
+    td {
+      text-align: left;
+      padding: 2px var(--st-space-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    th {
+      font-weight: 600;
+      color: var(--st-color-fg-muted);
+      border-bottom: 1px solid var(--st-color-border);
+    }
+    .num {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .small {
+      font-size: var(--st-font-size-small);
+    }
+    .buttons {
+      display: flex;
+      justify-content: flex-end;
+      gap: var(--st-space-2);
+    }
+  `,
+})
+export class PluginPlacementDialog {
+  readonly ref = inject<DialogRef<'show'>>(DialogRef);
+  readonly data = inject<PluginPlacementData>(DIALOG_DATA);
+}
+
 @Component({
   selector: 'st-reconstruct-result',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -1042,7 +1142,7 @@ export class Installer {
   }
 
   /** Activates the plugins of an installed mod (if it is enabled) and places them. */
-  private async activatePlugins(names: string[], place: boolean): Promise<void> {
+  private async activatePlugins(mod: string, names: string[], place: boolean): Promise<void> {
     const h = this.handle();
     if (h === undefined) return;
     const api = await this.api();
@@ -1050,6 +1150,11 @@ export class Installer {
     const res = await this.ws.edit(() => api.addPlugins(h, names, place));
     if (res?.error) this.ws.editError.set(`The plugins are active, but LOOT could not place them: ${res.error}`);
     this.ws.afterEdit(undefined, 0);
+    if (res?.plugins.length) {
+      this.busy.set('');
+      const show = await this.dialogs.open<'show', PluginPlacementData>(PluginPlacementDialog, { mod, result: res });
+      if (show) this.ws.page.set('plugins');
+    }
   }
 
   private async installOne(file: string, place: Placement, reinstall?: string): Promise<InstallResult | undefined> {
@@ -1099,7 +1204,7 @@ export class Installer {
     if (!r) return undefined;
     this.ws.afterEdit(r.edit);
     this.downloadsSeq.update((n) => n + 1);
-    if (choice.plugins && r.plugins.length) await this.activatePlugins(r.plugins, choice.lootPlace);
+    if (choice.plugins && r.plugins.length) await this.activatePlugins(r.name, r.plugins, choice.lootPlace);
     return r;
   }
 }

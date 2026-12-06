@@ -262,7 +262,8 @@ fn place_new(current: &[String], sorted: &[String], new: &HashSet<String>) -> Ve
 /// moves the ones it switched on where LOOT sorts them, keeping every other plugin where
 /// it is. Needs an
 /// analysis that already lists them (re-analyze after the install first). Returns
-/// `{ activated, placed, error }`; a LOOT failure leaves the plugins active at their
+/// `{ activated, placed, error, total, plugins: [{ name, index, after, before }] }`; a LOOT
+/// failure leaves the plugins active at their
 /// current place and is reported in `error`.
 #[napi(ts_return_type = "Promise<unknown>")]
 pub fn add_plugins(
@@ -328,11 +329,31 @@ pub fn add_plugins(
                 Err(e) => error = Some(e),
             }
         }
-        write_plugins(&s, &normalize(order))?;
+        let order = normalize(order);
+        write_plugins(&s, &order)?;
+        // Where each activated plugin ended up (load-order index as on the Plugins page)
+        // and between which plugins, for the report after the install.
+        let positions: Vec<Value> = order
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| new.contains(&p.entry.name.to_lowercase()))
+            .map(|(i, p)| {
+                let name_at =
+                    |j: Option<usize>| j.and_then(|j| order.get(j)).map(|o| o.entry.name.clone());
+                json!({
+                    "name": p.entry.name,
+                    "index": i,
+                    "after": name_at(i.checked_sub(1)),
+                    "before": name_at(Some(i + 1)),
+                })
+            })
+            .collect();
         Ok(Json(json!({
             "activated": activated,
             "placed": placed,
             "error": error,
+            "total": order.len(),
+            "plugins": positions,
         })))
     })
 }
