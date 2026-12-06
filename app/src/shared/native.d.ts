@@ -190,7 +190,10 @@ export interface ModRow {
   collapsed: boolean
   /** The separator is a mod group (behaves like one mod). */
   group: boolean
-  /** Separators: number of mods in the block (nested ones included). */
+  /**
+   * Separators: number of mods in the block that can be enabled (nested ones
+   * included; base game files do not count).
+   */
   blockMods: number
   /** Separators: enabled mods in the block. */
   blockEnabled: number

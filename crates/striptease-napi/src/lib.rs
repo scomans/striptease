@@ -237,7 +237,8 @@ pub struct ModRow {
     pub collapsed: bool,
     /// The separator is a mod group (behaves like one mod).
     pub group: bool,
-    /// Separators: number of mods in the block (nested ones included).
+    /// Separators: number of mods in the block that can be enabled (nested ones
+    /// included; base game files do not count).
     pub block_mods: u32,
     /// Separators: enabled mods in the block.
     pub block_enabled: u32,

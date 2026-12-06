@@ -95,7 +95,17 @@ abstract class VirtualListBase {
   }
 
   scrollToIndex(index: number) {
-    this.scrollElement.scrollTop = index * this.rowHeight();
+    const el = this.scrollElement;
+    const top = index * this.rowHeight();
+    // The count may have grown in this tick (rows revealed) while the canvas still has
+    // the old height: the browser would clamp scrollTop. Grow it now and put the exact
+    // height back after the next render (the binding only writes on changes).
+    const canvas = el.firstElementChild as HTMLElement | null;
+    if (canvas && canvas.offsetHeight < top + el.clientHeight) {
+      canvas.style.height = `${top + el.clientHeight}px`;
+      requestAnimationFrame(() => (canvas.style.height = `${this.totalSize()}px`));
+    }
+    el.scrollTop = top;
   }
 }
 

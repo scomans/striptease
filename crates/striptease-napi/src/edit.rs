@@ -159,7 +159,9 @@ pub fn block_stats(p: &LoadedProfile, o: &Outline) -> Vec<BlockStats> {
         }
         let mut kinds = [0u32; 4];
         for m in &p.mods[i + 1..o.block_end[i] as usize] {
-            if m.is_separator {
+            // Base game files (unmanaged) cannot be toggled: not part of the block's
+            // counts, so a block of only those has no checkbox.
+            if m.is_separator || m.state == EntryState::Unmanaged {
                 continue;
             }
             b.mods += 1;

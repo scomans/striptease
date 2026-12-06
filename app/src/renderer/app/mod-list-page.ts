@@ -34,7 +34,7 @@ import {
 import type { Client } from '../../shared/rpc';
 import { Dialogs, validateModName } from './dialogs';
 import { ModDetailsPanel } from './mod-details';
-import { JumpDialog, LayoutImportDialog, ModHoverCard, separatorTitle } from './mod-overlays';
+import { JumpDialog, LayoutImportDialog, ModHoverCard, MoveDialog, type MoveTarget, separatorTitle } from './mod-overlays';
 import { Backend, Themes } from './services';
 import { type Range, VirtualList } from './virtual-list';
 import { Workspace } from './workspace';
@@ -193,17 +193,17 @@ interface MenuState {
               (dblclick)="row.separator && toggleCollapse(row)"
             >
               <span class="c-check">
-                @if (row.separator) {
+                @if (row.separator && row.blockMods > 0) {
                   <input
                     type="checkbox"
                     [checked]="row.blockMods > 0 && row.blockEnabled === row.blockMods"
                     [indeterminate]="row.blockEnabled > 0 && row.blockEnabled < row.blockMods"
-                    [disabled]="readOnly() || !row.blockMods"
+                    [disabled]="readOnly()"
                     [title]="'Enable or disable all ' + row.blockMods + ' mods of this ' + (row.group ? 'group' : 'separator')"
                     (mousedown)="$event.stopPropagation()"
                     (click)="$event.preventDefault(); toggleEnabled(row)"
                   />
-                } @else if (row.state !== 'Unmanaged') {
+                } @else if (!row.separator && row.state !== 'Unmanaged') {
                   <input
                     type="checkbox"
                     [checked]="row.state === 'Enabled'"
@@ -232,7 +232,9 @@ interface MenuState {
                   @if (row.group) {
                     <span class="badge">group</span>
                   }
-                  <span class="agg muted">{{ row.blockEnabled }}/{{ row.blockMods }}</span>
+                  @if (row.blockMods) {
+                    <span class="agg muted">{{ row.blockEnabled }}/{{ row.blockMods }}</span>
+                  }
                   @if (row.collapsed && row.blockConflict) {
                     <span [class]="'dot ' + conflictClass[row.blockConflict]" [title]="conflictTitles[row.blockConflict]"></span>
                   }
@@ -349,6 +351,10 @@ interface MenuState {
           @let many = n > 1 ? ' (' + n + ')' : '';
           <button role="menuitem" [disabled]="readOnly()" (click)="act(setEnabled(m.indices, true))">Enable{{ many }}</button>
           <button role="menuitem" [disabled]="readOnly()" (click)="act(setEnabled(m.indices, false))">Disable{{ many }}</button>
+          <hr />
+          <button role="menuitem" [disabled]="readOnly() || !canMove()" (click)="act(moveTo(m.indices))">
+            Move to… <kbd>separator, group, priority</kbd>
+          </button>
           <hr />
           <button role="menuitem" (click)="act(togglePin(m.row))">{{ m.row.pinned ? 'Unpin' : 'Pin' }} <kbd>middle click</kbd></button>
           <button role="menuitem" (click)="act(focusOn(m.indices))">Focus on selection <kbd>Ctrl+Shift+Space</kbd></button>
@@ -978,6 +984,34 @@ export class ModListPage implements AfterViewInit {
   act(p: Promise<unknown> | void) {
     this.menu.set(null);
     void p;
+  }
+
+  /** Moving needs the MO2 order (like drag and drop). */
+  canMove(): boolean {
+    return this.canDrag();
+  }
+
+  /** Context menu "Move to…": into a separator or group, before a priority, or to the end. */
+  async moveTo(indices: number[]) {
+    const rows = indices.map((i) => this.rowByIndex(i));
+    const first = rows[0];
+    const label = indices.length === 1 && first ? (first.separator ? separatorTitle(first.name) : first.name) : `${indices.length} entries`;
+    const dest = await this.dialogs.open<MoveTarget>(MoveDialog, {
+      handle: this.session().handle,
+      label,
+      modCount: this.session().modCount,
+      exclude: indices,
+    });
+    if (!dest) return;
+    const names = rows.map((r) => r?.name).filter((n): n is string => !!n);
+    await this.edited((c, h) => c.moveMods(h, indices, dest.target, dest.into), true);
+    await this.reselect(names);
+    // Show where they went (jumpTo selects one row: keep the whole selection).
+    const moved = [...this.selection()].sort((a, b) => a - b);
+    if (moved.length) {
+      await this.jumpTo(moved[0]!);
+      this.selection.set(new Set(moved));
+    }
   }
 
   /** Selects mods by name again after their indices changed (names are unique). */
