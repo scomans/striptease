@@ -29,6 +29,7 @@ const STATE_ORDER: SkseState[] = [
 @Component({
   selector: 'st-skse-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:keydown.escape)': 'tableFull.set(false)' },
   template: `
     <div class="st-toolbar">
       <span class="muted">What if the game is</span>
@@ -57,44 +58,56 @@ const STATE_ORDER: SkseState[] = [
     }
     @if (report(); as r) {
       <div class="page">
-        @if (r.notes.length) {
-          <section class="st-card notes">
-            <h3>Why plugins do not load</h3>
-            <ul>
-              @for (n of r.notes; track $index) {
-                <li>{{ n }}</li>
-              }
-            </ul>
-          </section>
-        }
-        <section class="summary">
-          <div class="st-card box">
-            <h3>Installed: {{ r.gameRuntime ?? 'unknown' }}</h3>
-            <p [class.bad]="!r.skseMatchesGame">
-              SKSE {{ r.skseRuntimes.join(', ') || 'missing' }}{{ r.skseMatchesGame ? '' : ' — does not match' }}
-            </p>
-            <p [class.bad]="!r.addressLibraryPresent">Address Library {{ r.addressLibraryPresent ? 'present' : 'missing' }}</p>
-            <ul class="counts">
-              @for (s of states(r.counts); track s.state) {
-                <li [class]="tone(s.state)">{{ s.count }} {{ label(s.state) }}</li>
-              }
-            </ul>
-          </div>
-          @if (r.target; as t) {
+        @if (!tableFull()) {
+          @if (r.notes.length) {
+            <section class="st-card notes">
+              <h3>Why plugins do not load</h3>
+              <ul>
+                @for (n of r.notes; track $index) {
+                  <li>{{ n }}</li>
+                }
+              </ul>
+            </section>
+          }
+          <section class="summary">
             <div class="st-card box">
-              <h3>{{ t.unknownFuture ? 'Next update (hypothetical)' : 'Target ' + t.runtime }}</h3>
-              <p [class.bad]="!t.skseInstalled">SKSE for it {{ t.skseInstalled ? 'installed' : 'not installed' }}</p>
-              <p [class.bad]="!t.addressLibraryPresent">Address Library {{ t.addressLibraryPresent ? 'present' : 'not installed' }}</p>
+              <h3>Installed: {{ r.gameRuntime ?? 'unknown' }}</h3>
+              <p [class.bad]="!r.skseMatchesGame">
+                SKSE {{ r.skseRuntimes.join(', ') || 'missing' }}{{ r.skseMatchesGame ? '' : ' — does not match' }}
+              </p>
+              <p [class.bad]="!r.addressLibraryPresent">Address Library {{ r.addressLibraryPresent ? 'present' : 'missing' }}</p>
               <ul class="counts">
-                @for (s of states(r.targetCounts); track s.state) {
+                @for (s of states(r.counts); track s.state) {
                   <li [class]="tone(s.state)">{{ s.count }} {{ label(s.state) }}</li>
                 }
               </ul>
             </div>
-          }
-        </section>
+            @if (r.target; as t) {
+              <div class="st-card box">
+                <h3>{{ t.unknownFuture ? 'Next update (hypothetical)' : 'Target ' + t.runtime }}</h3>
+                <p [class.bad]="!t.skseInstalled">SKSE for it {{ t.skseInstalled ? 'installed' : 'not installed' }}</p>
+                <p [class.bad]="!t.addressLibraryPresent">Address Library {{ t.addressLibraryPresent ? 'present' : 'not installed' }}</p>
+                <ul class="counts">
+                  @for (s of states(r.targetCounts); track s.state) {
+                    <li [class]="tone(s.state)">{{ s.count }} {{ label(s.state) }}</li>
+                  }
+                </ul>
+              </div>
+            }
+          </section>
+        }
 
-        <h2>All SKSE plugins ({{ dlls().length }})</h2>
+        <div class="table-head">
+          <h2>All SKSE plugins ({{ dlls().length }})</h2>
+          <span class="st-spacer"></span>
+          <button
+            class="st-button ghost"
+            [title]="tableFull() ? 'Show the summary again (Esc)' : 'Use the whole page for the table'"
+            (click)="tableFull.update((v) => !v)"
+          >
+            {{ tableFull() ? 'Exit full view' : 'Full view' }}
+          </button>
+        </div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -130,37 +143,39 @@ const STATE_ORDER: SkseState[] = [
           </table>
         </div>
 
-        <details class="by-mod">
-          <summary>
-            By mod: {{ r.brokenMods.length }} broken now{{ r.target ? ' · ' + r.breakingMods.length + ' break on the target' : '' }}
-          </summary>
-          <div class="by-mod-body">
-            @if (r.brokenMods.length) {
-              <h3>Broken now ({{ r.brokenMods.length }} mods)</h3>
-              <ul class="mods">
-                @for (m of r.brokenMods; track m.mod) {
-                  <li>
-                    <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
-                    <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
-                  </li>
-                }
-              </ul>
-            }
-            @if (r.target) {
-              <h3>Break on the target ({{ r.breakingMods.length }} more mods)</h3>
-              <ul class="mods">
-                @for (m of r.breakingMods; track m.mod) {
-                  <li>
-                    <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
-                    <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
-                  </li>
-                } @empty {
-                  <li class="muted">None of the currently working plugins lists fixed game versions.</li>
-                }
-              </ul>
-            }
-          </div>
-        </details>
+        @if (!tableFull()) {
+          <details class="by-mod">
+            <summary>
+              By mod: {{ r.brokenMods.length }} broken now{{ r.target ? ' · ' + r.breakingMods.length + ' break on the target' : '' }}
+            </summary>
+            <div class="by-mod-body">
+              @if (r.brokenMods.length) {
+                <h3>Broken now ({{ r.brokenMods.length }} mods)</h3>
+                <ul class="mods">
+                  @for (m of r.brokenMods; track m.mod) {
+                    <li>
+                      <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                      <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
+                    </li>
+                  }
+                </ul>
+              }
+              @if (r.target) {
+                <h3>Break on the target ({{ r.breakingMods.length }} more mods)</h3>
+                <ul class="mods">
+                  @for (m of r.breakingMods; track m.mod) {
+                    <li>
+                      <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                      <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
+                    </li>
+                  } @empty {
+                    <li class="muted">None of the currently working plugins lists fixed game versions.</li>
+                  }
+                </ul>
+              }
+            </div>
+          </details>
+        }
       </div>
     } @else if (!error()) {
       <div class="center muted">{{ ws.analyzing() ? 'Analyzing…' : 'No analysis yet' }}</div>
@@ -176,9 +191,9 @@ const STATE_ORDER: SkseState[] = [
     .page {
       flex: 1;
       min-height: 0;
-      /* The page scrolls vertically; the wide plugin table scrolls horizontally on its own. */
-      overflow-x: hidden;
-      overflow-y: auto;
+      /* The plugin table fills the rest of the page and scrolls on its own (sticky
+         header); the page scrolls only when the window is too small for that. */
+      overflow: auto;
       padding: var(--st-space-3);
       display: flex;
       flex-direction: column;
@@ -188,7 +203,18 @@ const STATE_ORDER: SkseState[] = [
       flex: none;
     }
     .page > .table-wrap {
-      overflow-x: auto;
+      flex: 1 1 0;
+      min-height: 200px;
+      overflow: auto;
+      border: 1px solid var(--st-color-border);
+    }
+    .table-head {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+    }
+    .table-head h2 {
+      margin: 0;
     }
     .by-mod summary {
       cursor: pointer;
@@ -230,6 +256,9 @@ const STATE_ORDER: SkseState[] = [
       width: 100%;
     }
     th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
       background: var(--st-color-surface);
       color: var(--st-color-fg-muted);
       font-weight: 500;
@@ -288,6 +317,8 @@ export class SksePage {
 
   readonly target = signal('next');
   readonly problemsOnly = signal(false);
+  /** The plugin table uses the whole page (summary, notes and per-mod lists hidden). */
+  readonly tableFull = signal(false);
   readonly report = signal<SkseReport | null>(null);
   readonly error = signal('');
   readonly dlls = computed(() => {
