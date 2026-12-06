@@ -3,10 +3,10 @@
 // terminal).
 import { Injectable, inject, signal } from '@angular/core';
 
-import type { AnalysisSummary, CliStatus, EditResult, OpenResult, WriteStatus } from '../../shared/backend-api';
+import type { AiState, AnalysisSummary, CliStatus, EditResult, OpenResult, WriteStatus } from '../../shared/backend-api';
 import { Backend } from './services';
 
-export type Page = 'overview' | 'mods' | 'plugins' | 'skse' | 'executables' | 'overwrite';
+export type Page = 'overview' | 'mods' | 'plugins' | 'skse' | 'executables' | 'overwrite' | 'changes';
 
 /** A command for the terminal panel; `seq` makes repeated requests distinct. */
 export interface TerminalRequest {
@@ -36,7 +36,10 @@ export class Workspace {
   readonly editSeq = signal(0);
   /** Last error of an edit, shown as a banner by the app shell. */
   readonly editError = signal('');
+  /** Open change sets, questions and autonomy of the instance (live, see `watchAi`). */
+  readonly ai = signal<AiState | null>(null);
   private seq = 0;
+  private aiLoop = 0;
   private analyzeTimer?: ReturnType<typeof setTimeout>;
   private statusTimer?: ReturnType<typeof setInterval>;
 
@@ -78,6 +81,64 @@ export class Workspace {
     clearInterval(this.statusTimer);
     void this.pollWriteStatus();
     this.statusTimer = setInterval(() => void this.pollWriteStatus(), 3000);
+  }
+
+  /**
+   * Follows the backend's event feed (long poll) while a session is open: change sets the
+   * AI proposes or applies, questions, and edits made outside the UI (apply, undo,
+   * restore), after which the pages reload.
+   */
+  watchAi(): void {
+    const loop = ++this.aiLoop;
+    void (async () => {
+      const backend = await this.backend.ready;
+      let editSeq = -1;
+      while (loop === this.aiLoop) {
+        const s = this.session();
+        if (!s) return;
+        let since = 0;
+        try {
+          const st = await backend.aiState(s.instanceDir);
+          if (loop !== this.aiLoop) return;
+          this.ai.set(st);
+          since = st.seq;
+          if (editSeq >= 0 && st.editSeq !== editSeq) await this.reloadAfterExternalEdit();
+          editSeq = st.editSeq;
+          await backend.aiWait(since, 25_000);
+        } catch {
+          // backend restarting or session gone: retry a bit later
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      }
+    })();
+  }
+
+  /** Brings the session's counts up to date after the backend changed the lists. */
+  private async reloadAfterExternalEdit(): Promise<void> {
+    const s = this.session();
+    if (!s) return;
+    try {
+      const r = await (await this.backend.ready).refreshSession(s.handle);
+      if (this.session()?.handle === s.handle) this.afterEdit(r, 300);
+    } catch (e) {
+      this.editError.set((e as Error).message);
+    }
+  }
+
+  /** Runs a change-set action; the event feed then reloads the pages. */
+  async aiAction<T>(f: () => Promise<T>): Promise<T | undefined> {
+    const r = await this.edit(f);
+    // Pick up the new state at once instead of waiting for the next event.
+    const s = this.session();
+    if (s) {
+      try {
+        const st = await (await this.backend.ready).aiState(s.instanceDir);
+        if (this.session()?.handle === s.handle) this.ai.set(st);
+      } catch {
+        // ignored
+      }
+    }
+    return r;
   }
 
   async analyze(force = false): Promise<void> {
@@ -126,7 +187,7 @@ export class Workspace {
         return;
       }
       await backend.writeProjectFiles(s.instanceDir);
-      command = shellQuote(cli.path) + (claudeCommand ? ` "${claudeCommand}"` : '');
+      command = shellQuote(cli.path) + (claudeCommand ? ` ${shellArg(claudeCommand)}` : '');
     }
     this.terminalOpen.set(true);
     this.terminalRequest.set({ seq: ++this.seq, command });
@@ -135,6 +196,8 @@ export class Workspace {
   reset(): void {
     clearTimeout(this.analyzeTimer);
     clearInterval(this.statusTimer);
+    this.aiLoop++;
+    this.ai.set(null);
     this.writeStatus.set(null);
     this.editError.set('');
     this.analysis.set(null);
@@ -142,6 +205,12 @@ export class Workspace {
     this.page.set('overview');
     this.modFlagRequest.set(null);
   }
+}
+
+/** One argument, without expansion of `$`, backticks and the like. */
+function shellArg(arg: string): string {
+  if (navigator.userAgent.includes('Windows')) return `'${arg.replaceAll("'", "''")}'`;
+  return `'${arg.replaceAll("'", "'\\''")}'`;
 }
 
 function shellQuote(path: string): string {

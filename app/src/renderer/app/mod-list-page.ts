@@ -155,6 +155,13 @@ interface MenuState {
       <button class="st-button ghost" title="Expand all separators" (click)="collapseAll(false)">Expand all</button>
       <button class="st-button ghost" title="Jump to mod (Ctrl+G)" (click)="openJump()">Jump…</button>
       <button
+        class="st-button ghost"
+        title="Opens the terminal: Claude Code proposes a better mod priority as a change set (/sort-mods). You approve it on the Changes page."
+        (click)="ws.runInTerminal('/sort-mods')"
+      >
+        Sort with Claude
+      </button>
+      <button
         class="st-button"
         [class.primary]="downloadsOpen()"
         title="Downloads: drag archives onto the list to install"

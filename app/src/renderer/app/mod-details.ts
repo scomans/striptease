@@ -4,6 +4,7 @@ import { ChangeDetectionStrategy, Component, effect, inject, input, output, sign
 
 import { type ConflictFilePage, type FomodRecordInfo, ModFlag, type ModDetails, type ModRow } from '../../shared/backend-api';
 import { Backend } from './services';
+import { Workspace } from './workspace';
 
 type Kind = 'all' | 'winning' | 'losing';
 const PAGE = 300;
@@ -23,6 +24,13 @@ const PAGE = 300;
         </button>
         <button class="tab" [class.active]="tab() === 'fomod'" [disabled]="!isFomod(sel)" (click)="showFomod()">FOMOD</button>
       </nav>
+      <button
+        class="st-button ghost"
+        title="Opens the terminal: Claude Code explains what this mod does and how it fits into the list (/explain-mod)"
+        (click)="ws.runInTerminal('/explain-mod ' + sel.name)"
+      >
+        Explain with Claude
+      </button>
       <span class="st-spacer"></span>
       <button class="st-button ghost" (click)="closed.emit()">Close</button>
     </div>
@@ -343,6 +351,7 @@ const PAGE = 300;
 })
 export class ModDetailsPanel {
   private readonly backend = inject(Backend);
+  readonly ws = inject(Workspace);
 
   readonly handle = input.required<number>();
   readonly row = input.required<ModRow>();

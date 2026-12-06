@@ -62,6 +62,13 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
       >
         {{ sorting() ? 'Sorting…' : 'Sort with LOOT' }}
       </button>
+      <button
+        class="st-button"
+        title="Opens the terminal: Claude Code looks at the load order and proposes LOOT rules with reasons (/sort-plugins). You approve them on the Changes page."
+        (click)="ws.runInTerminal('/sort-plugins')"
+      >
+        Sort with Claude
+      </button>
     </div>
     @for (w of status()?.warnings ?? []; track w) {
       <div class="st-banner warnbar">{{ w }}</div>

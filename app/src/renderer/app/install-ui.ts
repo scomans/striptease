@@ -794,6 +794,15 @@ const REVIEW_LABEL: Record<ReviewKind, string> = {
         }
       </div>
       <div class="buttons">
+        @if (entries().length) {
+          <button
+            class="st-button"
+            title="Opens the terminal: Claude Code goes through these options and recommends what to do (/review-install-options)"
+            (click)="askClaude()"
+          >
+            Ask Claude
+          </button>
+        }
         <button class="st-button primary" (click)="ref.close()">Close</button>
       </div>
     </div>
@@ -848,6 +857,7 @@ const REVIEW_LABEL: Record<ReviewKind, string> = {
     .buttons {
       display: flex;
       justify-content: flex-end;
+      gap: var(--st-space-2);
     }
   `,
 })
@@ -855,6 +865,12 @@ export class FomodReviewDialog {
   readonly ref = inject<DialogRef<ReviewEntry>>(DialogRef);
   readonly data = inject<{ entries: ReviewEntry[]; dismiss: (e: ReviewEntry) => Promise<void> }>(DIALOG_DATA);
   readonly entries = signal(this.data.entries);
+  private readonly ws = inject(Workspace);
+
+  askClaude() {
+    this.ref.close();
+    void this.ws.runInTerminal('/review-install-options');
+  }
 
   label(k: ReviewKind): string {
     return REVIEW_LABEL[k];

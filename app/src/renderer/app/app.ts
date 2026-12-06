@@ -3,7 +3,9 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, viewChild } from '@angular/core';
 
 import type { StartMode } from '../../shared/app-api';
+import { AiQuestions } from './ai-questions';
 import { type BenchResult, BenchPage } from './bench-page';
+import { ChangesPage } from './changes-page';
 import { Dialogs } from './dialogs';
 import { ExecutablesPage } from './executables-page';
 import { InstancesPage } from './instances-page';
@@ -24,12 +26,25 @@ const PAGES: { id: Page; label: string }[] = [
   { id: 'skse', label: 'SKSE' },
   { id: 'executables', label: 'Run' },
   { id: 'overwrite', label: 'Overwrite' },
+  { id: 'changes', label: 'Changes' },
 ];
 
 @Component({
   selector: 'st-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [InstancesPage, ModListPage, BenchPage, OverviewPage, PluginsPage, SksePage, ExecutablesPage, OverwritePage, TerminalPanel],
+  imports: [
+    InstancesPage,
+    ModListPage,
+    BenchPage,
+    OverviewPage,
+    PluginsPage,
+    SksePage,
+    ExecutablesPage,
+    OverwritePage,
+    ChangesPage,
+    AiQuestions,
+    TerminalPanel,
+  ],
   template: `
     <header class="appbar">
       @if (session(); as s) {
@@ -48,7 +63,12 @@ const PAGES: { id: Page; label: string }[] = [
         <button class="st-button ghost" title="Create, copy, rename or remove profiles" (click)="manageProfiles()">Profiles…</button>
         <nav class="tabs">
           @for (p of pages; track p.id) {
-            <button class="tab" [class.active]="ws.page() === p.id" (click)="ws.page.set(p.id)">{{ p.label }}</button>
+            <button class="tab" [class.active]="ws.page() === p.id" (click)="ws.page.set(p.id)">
+              {{ p.label }}
+              @if (p.id === 'changes' && pendingCount()) {
+                <span class="st-badge pending" [title]="pendingCount() + ' change sets wait for approval'">{{ pendingCount() }}</span>
+              }
+            </button>
           }
         </nav>
         @if (ws.analyzing()) {
@@ -82,6 +102,16 @@ const PAGES: { id: Page; label: string }[] = [
     @if (session() && ws.writeStatus()?.readOnly) {
       <div class="st-banner readonly">Read-only: {{ ws.writeStatus()?.reason }} Editing works again as soon as it is closed.</div>
     }
+    @if (session()) {
+      <st-ai-questions />
+      @if (ws.ai()?.requested?.length && ws.page() !== 'changes') {
+        <div class="st-banner waiting">
+          Claude is waiting for your approval of {{ ws.ai()?.requested?.length === 1 ? 'a change set' : 'change sets' }}.
+          <span class="st-spacer"></span>
+          <button class="st-button primary" (click)="ws.page.set('changes')">Review</button>
+        </div>
+      }
+    }
     @if (ws.editError()) {
       <div class="st-banner error">
         {{ ws.editError() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="ws.editError.set('')">Dismiss</button>
@@ -110,6 +140,9 @@ const PAGES: { id: Page; label: string }[] = [
             }
             @case ('overwrite') {
               <st-overwrite-page />
+            }
+            @case ('changes') {
+              <st-changes-page />
             }
           }
         </div>
@@ -161,8 +194,12 @@ const PAGES: { id: Page; label: string }[] = [
       font-size: var(--st-font-size-small);
     }
     .error,
+    .waiting,
     .readonly {
       margin: var(--st-space-2);
+    }
+    .waiting {
+      background: color-mix(in srgb, var(--st-color-accent) 22%, transparent);
     }
     .readonly {
       background: color-mix(in srgb, var(--st-color-warning) 22%, transparent);
@@ -199,6 +236,11 @@ const PAGES: { id: Page; label: string }[] = [
       font: inherit;
       cursor: pointer;
     }
+    .pending {
+      margin-left: 4px;
+      background: var(--st-color-accent);
+      color: var(--st-color-accent-fg);
+    }
     .tab.active {
       border-bottom-color: var(--st-color-accent);
       color: var(--st-color-fg);
@@ -226,6 +268,8 @@ export class App {
   readonly opening = signal('');
   readonly error = signal('');
   private readonly modList = viewChild(ModListPage);
+
+  readonly pendingCount = computed(() => this.ws.ai()?.open.filter((c) => c.status === 'pending').length ?? 0);
 
   readonly instanceName = computed(() => {
     const dir = this.session()?.instanceDir ?? '';
@@ -267,6 +311,7 @@ export class App {
       this.ws.reset();
       this.session.set(s);
       this.ws.watchWriteStatus();
+      this.ws.watchAi();
       if (previous) backend.closeSession(previous.handle);
       // Measurements open the mod list directly and skip the analysis.
       if (this.mode() === 'selftest') this.ws.page.set('mods');
