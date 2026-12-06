@@ -222,7 +222,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       title: 'SKSE plugin compatibility',
       description:
         'Checks every SKSE plugin DLL against the installed game version and a what-if target: "next" (the next, ' +
-        'still unknown game update; default), a version like "1.6.1170", or "none". Returns game/SKSE versions, ' +
+        'still unknown game update; default — its target.runtime is a placeholder, not a real version), a version like "1.6.1170", or "none". Returns game/SKSE versions, ' +
         'Address Library, counts per state, mods broken now, mods that break on the target, and with ' +
         'includeAll=true every DLL.',
       inputSchema: {

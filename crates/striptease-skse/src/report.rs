@@ -429,10 +429,14 @@ fn explain(
     facts: &GameFacts,
     future: bool,
 ) -> Option<String> {
-    let game = if future {
-        format!("the next game update ({runtime}, hypothetical)")
+    // The "next update" runtime is synthetic: never show it as if it were a real version.
+    let (game, new_version) = if future {
+        (
+            "the next game update (hypothetical)".to_string(),
+            "the new version".to_string(),
+        )
     } else {
-        format!("game version {runtime}")
+        (format!("game version {runtime}"), runtime.to_string())
     };
     match state {
         SkseState::Incompatible => Some(match info {
@@ -456,26 +460,23 @@ fn explain(
             }
             _ if !dll.compatible_versions.is_empty() => format!(
                 "Built only for game version {}, not for {game}. It checks the exact version, \
-                 so it needs an update of the mod for {runtime} (or the game on a listed version).",
+                 so it needs an update of the mod for {new_version} (or the game on a listed version).",
                 list_versions(&dll.compatible_versions)
             ),
             _ => format!("Does not declare support for {game}."),
         }),
-        SkseState::MissingAddressLibrary => {
+        SkseState::MissingAddressLibrary => Some(if future {
+            "Version independent through the Address Library. After the update it works again \
+                 once the Address Library is updated for the new version."
+                .to_string()
+        } else {
             let file = facts.address_library_file(runtime);
-            Some(if future {
-                format!(
-                    "Version independent through the Address Library. After the update it needs \
-                     {file}, which only appears once the Address Library is updated for the new version."
-                )
-            } else {
-                format!(
-                    "Version independent through the Address Library, but {file} (Address Library \
+            format!(
+                "Version independent through the Address Library, but {file} (Address Library \
                      for {runtime}) is not installed. Install \"Address Library for SKSE Plugins\" \
                      for {runtime}; the plugin itself needs no update."
-                )
-            })
-        }
+            )
+        }),
         SkseState::Error => Some(format!(
             "The DLL could not be read: {}",
             dll.error.as_deref().unwrap_or("unknown error")

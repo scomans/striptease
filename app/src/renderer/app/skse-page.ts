@@ -82,7 +82,7 @@ const STATE_ORDER: SkseState[] = [
           </div>
           @if (r.target; as t) {
             <div class="st-card box">
-              <h3>{{ t.unknownFuture ? 'Next update (' + t.runtime + ', hypothetical)' : 'Target ' + t.runtime }}</h3>
+              <h3>{{ t.unknownFuture ? 'Next update (hypothetical)' : 'Target ' + t.runtime }}</h3>
               <p [class.bad]="!t.skseInstalled">SKSE for it {{ t.skseInstalled ? 'installed' : 'not installed' }}</p>
               <p [class.bad]="!t.addressLibraryPresent">Address Library {{ t.addressLibraryPresent ? 'present' : 'not installed' }}</p>
               <ul class="counts">
