@@ -5,17 +5,23 @@
 import type * as N from './native';
 
 export type {
+  ConflictFile,
+  ConflictFilePage,
   DetectedGame,
+  EditResult,
   InstanceInfo,
   ModConflicts,
   ModRow,
   ModState,
   OpenResult,
   OpenStats,
+  OverwriteEntry,
   PluginRow,
+  ProfileInfo,
   PtyEvent,
   TagCount,
   TreeEntry,
+  WriteStatus,
 } from './native';
 
 /** Mod list columns the backend can sort by (`priority` = MO2 order, keeps separators). */
@@ -291,6 +297,76 @@ export interface McpInfo {
   token: string;
 }
 
+/** A program of the instance (`[customExecutables]`) with the profile's output mod. */
+export interface Executable {
+  title: string;
+  binary: string;
+  arguments: string;
+  workingDirectory: string | null;
+  steamAppId: string;
+  hide: boolean;
+  toolbar: boolean;
+  /** Mod that receives the program's new files instead of overwrite (per profile). */
+  outputMod: string | null;
+  /** Read-only, from the backend. */
+  exists?: boolean;
+  outputModPath?: string | null;
+  insideGame?: boolean;
+}
+
+/** A program started by the app. */
+export interface LaunchInfo {
+  pid: number;
+  title: string;
+  profile: string;
+  log: string;
+  startedAt: number;
+  /** `null` while it runs. */
+  exitCode: number | null;
+  error?: string;
+}
+
+/** Data for the hover card of a mod. */
+export interface ModHover {
+  name: string;
+  files: number;
+  size: number;
+  textures: { dds: number; k8: number; k4: number; k2: number; k1: number; smaller: number; sampled: number };
+  plugins: { name: string; master: boolean; light: boolean }[];
+  bsas: { name: string; size: number }[];
+  winning: number;
+  losing: number;
+  overwrites: number;
+  overwrittenBy: number;
+  version: string;
+  updateAvailable: boolean;
+}
+
+export interface PluginStatus {
+  activeRegular: number;
+  activeLight: number;
+  maxRegular: number;
+  maxLight: number;
+  vr: boolean;
+  vrEslSupport: boolean;
+  warnings: string[];
+}
+
+export interface LootSortResult {
+  moved: number;
+  order: string[];
+}
+
+export interface LayoutProposal {
+  separator: string;
+  source: string;
+  depth: number;
+  last: string | null;
+  collapsed: boolean;
+  currentDepth: number;
+  currentLast: string | null;
+}
+
 export type PluginFilterMode = 'all' | 'active' | 'problems' | 'loot' | 'conflicts' | 'eslEligible';
 
 /** Terminal API, served on its own MessagePort (the terminal stream never goes over tRPC). */
@@ -352,6 +428,65 @@ export type BackendApi = {
   treeStats(dir: string, profile?: string): Promise<TreeStats>;
   cliStatus(): CliStatus;
   writeProjectFiles(instanceDir: string): ProjectFilesResult;
+
+  // Editing the mod list (PLAN Phase 4, 4.10). Indices are full-list indices (ModRow.index).
+  writeStatus(handle: number): N.WriteStatus;
+  setModsEnabled(handle: number, indices: number[], enabled: boolean): Promise<N.EditResult>;
+  moveMods(handle: number, indices: number[], target: number, into?: number, depth?: number): Promise<N.EditResult>;
+  createSeparator(handle: number, name: string, before: number, members: number[], group: boolean): Promise<N.EditResult>;
+  setGroup(handle: number, index: number, group: boolean): Promise<N.EditResult>;
+  setSeparatorDepth(handle: number, index: number, depth: number): Promise<N.EditResult>;
+  renameMod(handle: number, index: number, newName: string): Promise<N.EditResult>;
+  removeMods(handle: number, indices: number[]): Promise<N.EditResult>;
+  orderFromProfile(handle: number, from: string): Promise<N.EditResult>;
+  refreshSession(handle: number): Promise<N.EditResult>;
+  setCollapsed(handle: number, indices: number[], collapsed: boolean): number;
+  setAllCollapsed(handle: number, collapsed: boolean): number;
+  setPinned(handle: number, indices: number[], pinned: boolean): N.ModRow[];
+  pinnedRows(handle: number): N.ModRow[];
+  setFocus(handle: number, indices: number[]): number;
+  jumpCandidates(handle: number, query: string, limit: number): N.ModRow[];
+  revealMod(handle: number, index: number): number | null;
+  modHover(handle: number, index: number): Promise<ModHover>;
+  modConflictFiles(
+    handle: number,
+    index: number,
+    kind: 'all' | 'winning' | 'losing',
+    filter: string,
+    offset: number,
+    limit: number,
+  ): N.ConflictFilePage;
+  layoutImportPreview(handle: number): LayoutProposal[];
+  layoutImportApply(handle: number): Promise<N.EditResult>;
+
+  // Plugins.
+  setPluginsActive(handle: number, names: string[], active: boolean): number;
+  movePlugins(handle: number, names: string[], target: number): void;
+  lootSortPlugins(handle: number, apply: boolean): Promise<LootSortResult>;
+  pluginStatus(handle: number): PluginStatus;
+
+  // Profiles (by instance folder; the UI reopens its session afterwards).
+  listProfiles(dir: string): N.ProfileInfo[];
+  createProfile(dir: string, name: string, template: string | null, localSettings: boolean, localSaves: boolean): void;
+  copyProfile(dir: string, from: string, to: string): void;
+  renameProfile(dir: string, from: string, to: string): void;
+  removeProfile(dir: string, name: string): string;
+  selectProfile(dir: string, name: string): void;
+  setProfileSettings(dir: string, name: string, localSettings: boolean, localSaves: boolean): void;
+
+  // Executables and launching.
+  listExecutables(dir: string, profile: string): Executable[];
+  defaultExecutables(dir: string): Executable[];
+  saveExecutables(dir: string, profile: string, list: Executable[]): void;
+  launch(dir: string, profile: string, title: string): LaunchInfo;
+  launches(): LaunchInfo[];
+
+  // Overwrite folder.
+  overwriteEntries(handle: number, path: string): N.OverwriteEntry[];
+  overwriteToMod(handle: number, paths: string[], modName: string): Promise<N.EditResult>;
+  overwriteToNewMod(handle: number, paths: string[], name: string): Promise<N.EditResult>;
+  overwriteDiscard(handle: number, paths: string[]): Promise<N.EditResult>;
+  modNames(handle: number): string[];
 
   /** Synthetic slice of `rows` × 64 bytes for IPC throughput measurements. */
   benchSlice(rows: number): Uint8Array;

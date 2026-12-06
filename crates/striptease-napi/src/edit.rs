@@ -58,7 +58,17 @@ pub struct Shared {
     backed_up: Mutex<HashSet<String>>,
     /// Hover card data per mod name and folder fingerprint.
     hover: Mutex<HashMap<String, (u64, Arc<Value>)>>,
+    /// Plugin order written since the analysis it is based on (edits before the next
+    /// analysis build on it instead of the analysis' stale list).
+    pub plugin_pending: Mutex<Option<PendingPlugins>>,
 }
+
+/// See [`Shared::plugin_pending`]: the base analysis and the written order
+/// (entry, is master).
+pub type PendingPlugins = (
+    Arc<striptease_analysis::ProfileAnalysis>,
+    Vec<(striptease_core::pluginlist::PluginEntry, bool)>,
+);
 
 const COLLAPSED_KEY: &str = "MO2 Improved/collapsed/";
 
@@ -99,6 +109,7 @@ impl Shared {
             lock: Mutex::new(None),
             backed_up: Mutex::new(HashSet::new()),
             hover: Mutex::new(HashMap::new()),
+            plugin_pending: Mutex::new(None),
         }
     }
 
@@ -217,6 +228,20 @@ pub(crate) fn install(handle: u32, s: Session) -> napi::Result<Arc<Session>> {
 
 /// Re-applies the outline (after layout, collapse or focus changes) without touching
 /// the mod list files.
+/// The level the separator `name` gets in `entries` with `layouts` (its stored depth
+/// is capped at its parent's level + 1).
+fn effective_depth(entries: &[ModEntry], layouts: &HashMap<String, SepLayout>, name: &str) -> u32 {
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    let is_sep: Vec<bool> = entries.iter().map(|e| e.is_separator).collect();
+    let o = Outline::build(&names, &is_sep, |i| {
+        layouts.get(names[i]).cloned().unwrap_or_default()
+    });
+    names
+        .iter()
+        .position(|&n| n == name)
+        .map_or(0, |i| o.level[i])
+}
+
 fn relayout(handle: u32, s: &Session) -> napi::Result<Arc<Session>> {
     let new = derive(s, s.profile.clone())?;
     install(handle, new)
@@ -496,6 +521,10 @@ pub fn move_mods(
         {
             check_writable(s)?;
             let name = entries[head].name.clone();
+            layouts.entry(name.clone()).or_default().depth = d;
+            // Store the level it really gets at its new place (deeper than its parent + 1
+            // is not possible).
+            let d = effective_depth(&moved_entries, &layouts, &name);
             let l = layouts.entry(name.clone()).or_default();
             l.depth = d;
             l.write(&s.profile.instance.mod_path(&name)).map_err(err)?;
@@ -549,11 +578,8 @@ pub fn create_separator(
         let moved = expand(o, &sel);
         let member_entries: Vec<ModEntry> = moved.iter().map(|&i| entries[i].clone()).collect();
         let last = member_entries.last().map(|e| e.name.clone());
-        let layout = SepLayout {
-            depth,
-            last: if group { None } else { last },
-            group,
-        };
+        // The block ends at the last member (groups too: they hold exactly these mods).
+        let layout = SepLayout { depth, last, group };
         layout.write(&dir).map_err(err)?;
         s.shared
             .layouts
@@ -1458,6 +1484,8 @@ pub fn set_separator_depth(handle: u32, index: u32, depth: u32) -> AsyncTask<Job
             return Err(err("not a separator"));
         }
         let mut layouts = s.shared.layouts.write().map_err(err)?;
+        layouts.entry(m.name.clone()).or_default().depth = depth;
+        let depth = effective_depth(&s.profile.entries(), &layouts, &m.name);
         let l = layouts.entry(m.name.clone()).or_default();
         l.depth = depth;
         l.write(&s.profile.instance.mod_path(&m.name))

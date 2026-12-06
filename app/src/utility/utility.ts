@@ -5,6 +5,12 @@ import type { MessagePortMain } from 'electron';
 import type {
   BackendApi,
   ChangeEntry,
+  EditResult,
+  Executable,
+  LayoutProposal,
+  LootSortResult,
+  ModHover,
+  PluginStatus,
   LootResult,
   McpInfo,
   ModDetails,
@@ -22,7 +28,8 @@ import { startMcpServer } from './mcp';
 import { native } from './native';
 import { bundledBin, installHelper, installedBin } from './paths';
 import { writeProjectFiles } from './project-files';
-import { analyze, closeSession, openUiSession } from './sessions';
+import { launch, launches } from './launch';
+import { analyze, closeSession, edited, editedInstance, lootSort, openUiSession } from './sessions';
 import { serveTerminal } from './terminal';
 
 function endpointFor(port: MessagePortMain): Endpoint {
@@ -48,6 +55,19 @@ try {
 } catch (e) {
   console.error('installing helper binaries failed:', e);
 }
+
+/** Wraps an editing call: stale MCP sessions of the instance are closed afterwards. */
+const edit =
+  <A extends unknown[]>(f: (h: number, ...a: A) => Promise<EditResult>) =>
+  async (h: number, ...a: A): Promise<EditResult> =>
+    edited(h, await f(h, ...a));
+const byDir =
+  <A extends unknown[], R>(f: (dir: string, ...a: A) => R) =>
+  (dir: string, ...a: A): R => {
+    const r = f(dir, ...a);
+    editedInstance(dir);
+    return r;
+  };
 
 const api: BackendApi = {
   version: () => native.version(),
@@ -86,6 +106,53 @@ const api: BackendApi = {
   treeStats: async (dir, profile) => (await native.treeStats(dir, profile)) as TreeStats,
   cliStatus: () => findClaude(),
   writeProjectFiles: (dir) => writeProjectFiles(dir, bridge),
+
+  writeStatus: (h) => native.writeStatus(h),
+  setModsEnabled: edit(native.setModsEnabled),
+  moveMods: edit(native.moveMods),
+  createSeparator: edit(native.createSeparator),
+  setGroup: edit(native.setGroup),
+  setSeparatorDepth: edit(native.setSeparatorDepth),
+  renameMod: edit(native.renameMod),
+  removeMods: edit(native.removeMods),
+  orderFromProfile: edit(native.orderFromProfile),
+  refreshSession: edit(native.refreshSession),
+  setCollapsed: (h, i, c) => native.setCollapsed(h, i, c),
+  setAllCollapsed: (h, c) => native.setAllCollapsed(h, c),
+  setPinned: (h, i, p) => native.setPinned(h, i, p),
+  pinnedRows: (h) => native.pinnedRows(h),
+  setFocus: (h, i) => native.setFocus(h, i),
+  jumpCandidates: (h, q, limit) => native.jumpCandidates(h, q, limit),
+  revealMod: (h, i) => native.revealMod(h, i),
+  modHover: async (h, i) => (await native.modHover(h, i)) as ModHover,
+  modConflictFiles: (h, i, kind, filter, offset, limit) => native.modConflictFiles(h, i, kind, filter, offset, limit),
+  layoutImportPreview: (h) => native.layoutImportPreview(h) as LayoutProposal[],
+  layoutImportApply: edit(native.layoutImportApply),
+
+  setPluginsActive: (h, names, active) => edited(h, native.setPluginsActive(h, names, active)),
+  movePlugins: (h, names, target) => edited(h, native.movePlugins(h, names, target)),
+  lootSortPlugins: async (h, apply) => edited(h, (await lootSort(h, apply)) as LootSortResult),
+  pluginStatus: (h) => native.pluginStatus(h) as PluginStatus,
+
+  listProfiles: (dir) => native.listProfiles(dir),
+  createProfile: byDir((dir, name, template, ls, lsaves) => native.createProfile(dir, name, template, ls, lsaves)),
+  copyProfile: byDir((dir, from, to) => native.copyProfile(dir, from, to)),
+  renameProfile: byDir((dir, from, to) => native.renameProfile(dir, from, to)),
+  removeProfile: byDir((dir, name) => native.removeProfile(dir, name)),
+  selectProfile: byDir((dir, name) => native.selectProfile(dir, name)),
+  setProfileSettings: byDir((dir, name, ls, lsaves) => native.setProfileSettings(dir, name, ls, lsaves)),
+
+  listExecutables: (dir, profile) => native.listExecutables(dir, profile) as Executable[],
+  defaultExecutables: (dir) => native.defaultExecutables(dir) as Executable[],
+  saveExecutables: (dir, profile, list) => native.saveExecutables(dir, profile, list),
+  launch: (dir, profile, title) => launch(dir, profile, title),
+  launches: () => launches(),
+
+  overwriteEntries: (h, path) => native.overwriteEntries(h, path),
+  overwriteToMod: edit(native.overwriteToMod),
+  overwriteToNewMod: edit(native.overwriteToNewMod),
+  overwriteDiscard: edit(native.overwriteDiscard),
+  modNames: (h) => native.modNames(h),
 
   benchSlice: (rows) => new Uint8Array(native.benchSlice(rows)),
   mcpInfo: () => {

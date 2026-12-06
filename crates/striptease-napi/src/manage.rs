@@ -36,6 +36,17 @@ fn plugin_order(s: &Session) -> napi::Result<Vec<OrderItem>> {
         .map_err(err)?
         .clone()
         .ok_or_else(|| err("the profile has not been analyzed yet"))?;
+    if let Some((base, order)) = s.shared.plugin_pending.lock().map_err(err)?.as_ref()
+        && std::sync::Arc::ptr_eq(base, &a)
+    {
+        return Ok(order
+            .iter()
+            .map(|(entry, master)| OrderItem {
+                entry: entry.clone(),
+                master: *master,
+            })
+            .collect());
+    }
     Ok(a.plugins
         .plugins
         .iter()
@@ -73,7 +84,35 @@ fn write_plugins(s: &Session, order: &[OrderItem]) -> napi::Result<()> {
         &dir.join("loadorder.txt"),
         serialize_loadorder_txt(&entries).as_bytes(),
     )
-    .map_err(err)
+    .map_err(err)?;
+    if let Some(a) = s.analysis.read().map_err(err)?.clone() {
+        *s.shared.plugin_pending.lock().map_err(err)? = Some((
+            a,
+            order.iter().map(|o| (o.entry.clone(), o.master)).collect(),
+        ));
+    }
+    Ok(())
+}
+
+/// How many entries must move to turn `current` into `new`: everything outside the
+/// longest common subsequence (both are permutations of the same names).
+fn moved_count(current: &[String], new: &[String]) -> usize {
+    let pos: std::collections::HashMap<String, usize> = current
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.to_lowercase(), i))
+        .collect();
+    // Longest increasing subsequence of the old positions in the new order.
+    let mut tails: Vec<usize> = Vec::new();
+    for p in new.iter().filter_map(|n| pos.get(&n.to_lowercase())) {
+        let at = tails.partition_point(|&t| t < *p);
+        if at == tails.len() {
+            tails.push(*p);
+        } else {
+            tails[at] = *p;
+        }
+    }
+    new.len() - tails.len()
 }
 
 /// Activates or deactivates plugins (by name). Implicitly active plugins cannot be
@@ -145,16 +184,27 @@ pub fn loot_sort_plugins(
             prelude: prelude.map(PathBuf::from),
             language: "en".into(),
         };
-        let sorted = striptease_analysis::loot_sort(&s.profile, &a, &opts).map_err(err)?;
         let _guard = s.shared.edit_lock.lock().map_err(err)?;
         let order = plugin_order(&s)?;
-        let current: Vec<String> = order.iter().map(|p| p.entry.name.clone()).collect();
-        let merged = crate::edit::merge_order(&current, &sorted, |n| n.to_lowercase());
-        let moved = merged
+        let input: Vec<(String, bool)> = order
             .iter()
-            .zip(&current)
-            .filter(|(a, b)| !a.eq_ignore_ascii_case(b))
-            .count();
+            .map(|p| (p.entry.name.clone(), p.entry.active))
+            .collect();
+        let sorted =
+            striptease_analysis::loot_sort(&s.profile, &a, &opts, Some(&input)).map_err(err)?;
+        let current: Vec<String> = order.iter().map(|p| p.entry.name.clone()).collect();
+        // The game loads implicit plugins (main files, Skyrim.ccc) in its own fixed
+        // order; LOOT may suggest another one, which would not take effect.
+        let implicit: HashSet<String> = order
+            .iter()
+            .filter(|p| p.entry.implicit)
+            .map(|p| p.entry.name.to_lowercase())
+            .collect();
+        let sorted: Vec<String> = sorted
+            .into_iter()
+            .filter(|n| !implicit.contains(&n.to_lowercase()))
+            .collect();
+        let merged = crate::edit::merge_order(&current, &sorted, |n| n.to_lowercase());
         let mut by_name: std::collections::HashMap<String, OrderItem> = order
             .into_iter()
             .map(|p| (p.entry.name.to_lowercase(), p))
@@ -164,12 +214,14 @@ pub fn loot_sort_plugins(
             .filter_map(|n| by_name.remove(&n.to_lowercase()))
             .collect();
         let new = normalize(new);
+        let names: Vec<String> = new.iter().map(|p| p.entry.name.clone()).collect();
+        let moved = moved_count(&current, &names);
         if apply && moved > 0 {
             write_plugins(&s, &new)?;
         }
         Ok(Json(json!({
             "moved": moved,
-            "order": new.iter().map(|p| p.entry.name.clone()).collect::<Vec<_>>(),
+            "order": names,
         })))
     })
 }
@@ -356,6 +408,7 @@ fn exe_json(inst: &Instance, e: &Executable, output: Option<&String>) -> Value {
         "toolbar": e.toolbar,
         "exists": e.binary.is_file(),
         "outputMod": output,
+        "outputModPath": output.map(|m| inst.mods_dir.join(m).to_string_lossy().into_owned()),
         "insideGame": e.binary.starts_with(&inst.game_path),
     })
 }
@@ -754,4 +807,23 @@ pub fn mod_names(handle: u32) -> napi::Result<Vec<String>> {
         .filter(|m| !m.is_separator && m.state != EntryState::Unmanaged)
         .map(|m| m.name.clone())
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moved_count;
+
+    fn v(s: &[&str]) -> Vec<String> {
+        s.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn counts_minimal_moves() {
+        let cur = v(&["a", "b", "c", "d", "e"]);
+        assert_eq!(moved_count(&cur, &cur), 0);
+        // One plugin moved to the front shifts all others, but only one moved.
+        assert_eq!(moved_count(&cur, &v(&["e", "a", "b", "c", "d"])), 1);
+        assert_eq!(moved_count(&cur, &v(&["b", "a", "d", "c", "e"])), 2);
+        assert_eq!(moved_count(&cur, &v(&["E", "D", "C", "B", "A"])), 4);
+    }
 }

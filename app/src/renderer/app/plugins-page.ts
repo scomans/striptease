@@ -1,8 +1,8 @@
 // Plugin list (PLAN 4.6.3/4.6.4): load order with flags, masters, record conflicts and
 // LOOT results. Filtering happens in the backend; the list fetches visible slices.
-import { ChangeDetectionStrategy, Component, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 
-import type { PluginDetails, PluginFilterMode, PluginRow, PluginSortKey } from '../../shared/backend-api';
+import type { LootSortResult, PluginDetails, PluginFilterMode, PluginRow, PluginSortKey, PluginStatus } from '../../shared/backend-api';
 import { RowCache } from './row-cache';
 import { Backend, Themes } from './services';
 import { VirtualList } from './virtual-list';
@@ -18,7 +18,8 @@ const MODES: { mode: PluginFilterMode; label: string }[] = [
 ];
 
 /** Header columns; each sorts the list in the backend. */
-const PLUGIN_COLUMNS: { key: PluginSortKey; label: string; cls: string }[] = [
+const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[] = [
+  { key: null, label: '', cls: 'c-check' },
   { key: 'index', label: '#', cls: 'c-idx' },
   { key: 'name', label: 'Plugin', cls: 'c-name' },
   { key: 'type', label: 'Type', cls: 'c-flags' },
@@ -44,19 +45,60 @@ const PLUGIN_COLUMNS: { key: PluginSortKey; label: string; cls: string }[] = [
         }
       </div>
       <span class="st-spacer"></span>
+      @if (status(); as st) {
+        <span class="limits" [class.bad]="st.activeRegular > st.maxRegular" title="Active regular plugins (the game loads at most 254)">
+          {{ st.activeRegular }}/{{ st.maxRegular }} regular
+        </span>
+        <span class="limits" [class.bad]="st.activeLight > st.maxLight" title="Active light plugins (ESL, at most 4096)">
+          {{ st.activeLight }}/{{ st.maxLight }} light
+        </span>
+      }
       <span class="muted">{{ cache.count() }} plugins</span>
+      <button
+        class="st-button"
+        [disabled]="readOnly() || sorting() || !ws.analysis()"
+        title="Sort the load order with LOOT (preview first)"
+        (click)="lootPreview()"
+      >
+        {{ sorting() ? 'Sorting…' : 'Sort with LOOT' }}
+      </button>
     </div>
+    @for (w of status()?.warnings ?? []; track w) {
+      <div class="st-banner warnbar">{{ w }}</div>
+    }
+    @if (preview(); as pv) {
+      <div class="st-banner preview">
+        @if (pv.moved) {
+          LOOT would move {{ pv.moved }} plugin(s).
+          <span class="st-spacer"></span>
+          <button class="st-button primary" (click)="lootApply()">Apply new order</button>
+        } @else {
+          The load order already matches LOOT.
+          <span class="st-spacer"></span>
+        }
+        <button class="st-button ghost" (click)="preview.set(null)">Close</button>
+      </div>
+    }
+    @if (error()) {
+      <div class="st-banner">
+        {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
+      </div>
+    }
     <div class="header cols">
-      @for (c of columns; track c.key) {
-        <button
-          type="button"
-          [class]="'sort ' + c.cls"
-          [attr.aria-sort]="sort().key === c.key ? (sort().desc ? 'descending' : 'ascending') : null"
-          [title]="c.key === 'index' ? 'Load order' : 'Sort by ' + c.label"
-          (click)="sortBy(c.key)"
-        >
-          {{ c.label }}<span class="arrow">{{ sort().key === c.key ? (sort().desc ? '▼' : '▲') : '' }}</span>
-        </button>
+      @for (c of columns; track c.cls) {
+        @if (!c.key) {
+          <span [class]="c.cls"></span>
+        } @else {
+          <button
+            type="button"
+            [class]="'sort ' + c.cls"
+            [attr.aria-sort]="sort().key === c.key ? (sort().desc ? 'descending' : 'ascending') : null"
+            [title]="c.key === 'index' ? 'Load order' : 'Sort by ' + c.label"
+            (click)="sortBy(c.key)"
+          >
+            {{ c.label }}<span class="arrow">{{ sort().key === c.key ? (sort().desc ? '▼' : '▲') : '' }}</span>
+          </button>
+        }
       }
     </div>
     @if (ws.analysis()) {
@@ -67,11 +109,21 @@ const PLUGIN_COLUMNS: { key: PluginSortKey; label: string; cls: string }[] = [
             <div
               class="cols row"
               [class.inactive]="!p.active"
-              [class.selected]="p.index === selected()?.info?.index"
+              [class.selected]="p.index === selected()?.info?.index || picked().has(p.name)"
               tabindex="0"
-              (click)="select(p)"
+              (mousedown)="down($event, p, i)"
               (keydown.enter)="select(p)"
             >
+              <span class="c-check">
+                <input
+                  type="checkbox"
+                  [checked]="p.active"
+                  [disabled]="readOnly() || p.implicit"
+                  [title]="p.implicit ? 'Loaded by the game itself' : ''"
+                  (mousedown)="$event.stopPropagation()"
+                  (click)="$event.preventDefault(); toggleActive(p)"
+                />
+              </span>
               <span class="c-idx muted">{{ p.index }}</span>
               <span class="c-name" [title]="p.name">{{ p.name }}</span>
               <span class="c-flags muted">{{ p.master ? 'master' : '' }}{{ p.light ? (p.master ? ' · ' : '') + 'light' : '' }}</span>
@@ -104,6 +156,9 @@ const PLUGIN_COLUMNS: { key: PluginSortKey; label: string; cls: string }[] = [
           }
         </ng-template>
       </st-virtual-list>
+      @if (dropLine() !== null) {
+        <div class="drop-line" [style.top.px]="dropLine()"></div>
+      }
     } @else {
       <div class="list center muted">{{ ws.analyzing() ? 'Analyzing…' : 'No analysis yet' }}</div>
     }
@@ -197,6 +252,7 @@ const PLUGIN_COLUMNS: { key: PluginSortKey; label: string; cls: string }[] = [
       flex-direction: column;
       height: 100%;
       min-height: 0;
+      position: relative;
     }
     .filter {
       display: flex;
@@ -215,9 +271,45 @@ const PLUGIN_COLUMNS: { key: PluginSortKey; label: string; cls: string }[] = [
       height: 24px;
       padding: 0 var(--st-space-2);
     }
+    .c-check {
+      display: flex;
+      justify-content: center;
+    }
+    .c-check input {
+      margin: 0;
+    }
+    .limits {
+      font-size: var(--st-font-size-small);
+      color: var(--st-color-fg-muted);
+    }
+    .limits.bad {
+      color: var(--st-color-danger);
+    }
+    .warnbar,
+    .preview {
+      margin: var(--st-space-1) var(--st-space-3);
+    }
+    .warnbar {
+      background: color-mix(in srgb, var(--st-color-warning) 20%, transparent);
+    }
+    .preview {
+      background: color-mix(in srgb, var(--st-color-accent) 18%, transparent);
+    }
+    .drop-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 2px;
+      margin-top: -1px;
+      background: var(--st-color-accent);
+      pointer-events: none;
+    }
+    .row {
+      user-select: none;
+    }
     .cols {
       display: grid;
-      grid-template-columns: 56px minmax(220px, 2fr) 90px 70px 80px 190px minmax(140px, 1fr);
+      grid-template-columns: 24px 56px minmax(220px, 2fr) 90px 70px 80px 190px minmax(140px, 1fr);
       align-items: center;
       gap: var(--st-space-2);
       padding: 0 var(--st-space-3);
@@ -353,6 +445,19 @@ export class PluginsPage {
   readonly ws = inject(Workspace);
   readonly themes = inject(Themes);
   private readonly backend = inject(Backend);
+  private readonly destroyRef = inject(DestroyRef);
+  readonly status = signal<PluginStatus | null>(null);
+  readonly preview = signal<LootSortResult | null>(null);
+  readonly sorting = signal(false);
+  readonly error = signal('');
+  /** Selected plugin names (for toggling and dragging several). */
+  readonly picked = signal<ReadonlySet<string>>(new Set());
+  readonly dropLine = signal<number | null>(null);
+  readonly readOnly = computed(() => this.ws.writeStatus()?.readOnly ?? false);
+  private anchor = 0;
+  /** The next analysis came from an edit here: keep the scroll position. */
+  private keepScroll = false;
+  private dragging: { names: string[]; startY: number; active: boolean; row: PluginRow; target: number | null } | null = null;
   private readonly list = viewChild(VirtualList);
   readonly modes = MODES;
 
@@ -369,24 +474,175 @@ export class PluginsPage {
 
   constructor() {
     effect(() => {
-      if (this.ws.analysis()) untracked(() => void this.apply());
+      if (this.ws.analysis()) {
+        untracked(() => {
+          const keep = this.keepScroll;
+          this.keepScroll = false;
+          void this.apply(!keep);
+          void this.loadStatus();
+        });
+      }
+    });
+    this.destroyRef.onDestroy(() => {
+      window.removeEventListener('mousemove', this.onMove);
+      window.removeEventListener('mouseup', this.onUp);
     });
   }
 
-  private async apply() {
+  private async loadStatus() {
+    const s = this.ws.session();
+    if (!s) return;
+    try {
+      this.status.set(await (await this.backend.ready).pluginStatus(s.handle));
+    } catch {
+      this.status.set(null);
+    }
+  }
+
+  private async apply(toTop = true) {
     const s = this.ws.session();
     if (!s) return;
     const gen = this.cache.begin();
     const n = await (await this.backend.ready).setPluginFilter(s.handle, this.text(), this.mode());
     if (!this.cache.current(gen)) return;
+    const range = this.cache.lastRange;
     this.cache.reset(n);
-    this.list()?.scrollToIndex(0);
+    if (toTop) this.list()?.scrollToIndex(0);
     this.list()?.resetRange();
-    void this.cache.load({ start: 0, end: Math.min(n, 60) });
+    void this.cache.load(toTop || range.end === 0 ? { start: 0, end: Math.min(n, 60) } : range);
   }
 
+  /** After an edit: re-run the analysis right away (the rows come from it). */
+  private edited() {
+    this.keepScroll = true;
+    this.ws.afterEdit(undefined, 0);
+  }
+
+  private async run(f: (handle: number) => Promise<unknown>) {
+    const s = this.ws.session();
+    if (!s) return;
+    this.error.set('');
+    try {
+      await f(s.handle);
+      this.edited();
+    } catch (e) {
+      this.error.set((e as Error).message);
+      void this.ws.pollWriteStatus();
+    }
+  }
+
+  toggleActive(p: PluginRow) {
+    if (this.readOnly() || p.implicit) return;
+    const names = this.picked().has(p.name) && this.picked().size > 1 ? [...this.picked()] : [p.name];
+    const active = !p.active;
+    // Optimistic: show the new state until the analysis has the real one.
+    this.cache.rows.update((rows) => rows.map((r) => (r && names.includes(r.name) && !r.implicit ? { ...r, active } : r)));
+    return this.run(async (h) => (await this.backend.ready).setPluginsActive(h, names, active));
+  }
+
+  async lootPreview() {
+    const s = this.ws.session();
+    if (!s) return;
+    this.sorting.set(true);
+    this.error.set('');
+    try {
+      this.preview.set(await (await this.backend.ready).lootSortPlugins(s.handle, false));
+    } catch (e) {
+      this.error.set((e as Error).message);
+    } finally {
+      this.sorting.set(false);
+    }
+  }
+
+  async lootApply() {
+    this.preview.set(null);
+    this.sorting.set(true);
+    await this.run(async (h) => (await this.backend.ready).lootSortPlugins(h, true));
+    this.sorting.set(false);
+  }
+
+  // ----- selection and drag (load order only) ----------------------------------------
+
+  private canDrag(): boolean {
+    return !this.readOnly() && this.sort().key === 'index' && !this.sort().desc;
+  }
+
+  down(e: MouseEvent, p: PluginRow, pos: number) {
+    if (e.button !== 0) return;
+    const sel = this.picked();
+    if (e.shiftKey) {
+      e.preventDefault();
+      const [lo, hi] = this.anchor < pos ? [this.anchor, pos] : [pos, this.anchor];
+      const names = this.cache
+        .rows()
+        .slice(lo, hi + 1)
+        .filter((r): r is PluginRow => !!r)
+        .map((r) => r.name);
+      this.picked.set(new Set(names));
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      const next = new Set(sel);
+      if (next.has(p.name)) next.delete(p.name);
+      else next.add(p.name);
+      this.picked.set(next);
+      this.anchor = pos;
+      return;
+    }
+    const keep = sel.has(p.name) && sel.size > 1;
+    if (!keep) this.picked.set(new Set([p.name]));
+    this.anchor = pos;
+    this.dragging = { names: keep ? [...sel] : [p.name], startY: e.clientY, active: false, row: p, target: null };
+    window.addEventListener('mousemove', this.onMove);
+    window.addEventListener('mouseup', this.onUp);
+  }
+
+  private readonly onMove = (e: MouseEvent) => {
+    const d = this.dragging;
+    if (!d) return;
+    if (!d.active) {
+      if (Math.abs(e.clientY - d.startY) < 5 || !this.canDrag()) return;
+      d.active = true;
+    }
+    const list = this.list();
+    if (!list) return;
+    const el = list.scrollElement;
+    const r = el.getBoundingClientRect();
+    if (e.clientY < r.top + 24) el.scrollTop -= 12;
+    else if (e.clientY > r.bottom - 24) el.scrollTop += 12;
+    const h = this.themes.rowHeight();
+    const offset = Math.max(0, e.clientY - r.top + el.scrollTop);
+    const n = this.cache.count();
+    let pos = Math.min(n, Math.round(offset / h));
+    const row = this.cache.rows()[pos];
+    const prev = this.cache.rows()[pos - 1];
+    // Load-order index to insert before (`index` of the row below the line).
+    d.target = row ? row.index : prev ? prev.index + 1 : null;
+    if (d.target === null) pos = n;
+    const host = (el.closest('st-plugins-page') as HTMLElement).getBoundingClientRect();
+    this.dropLine.set(r.top - host.top + pos * h - el.scrollTop);
+  };
+
+  private readonly onUp = () => {
+    window.removeEventListener('mousemove', this.onMove);
+    window.removeEventListener('mouseup', this.onUp);
+    const d = this.dragging;
+    this.dragging = null;
+    this.dropLine.set(null);
+    if (!d) return;
+    if (!d.active) {
+      this.picked.set(new Set([d.row.name]));
+      void this.select(d.row);
+      return;
+    }
+    if (d.target === null) return;
+    const target = d.target;
+    void this.run(async (h) => (await this.backend.ready).movePlugins(h, d.names, target));
+  };
+
   /** Header click: sort by the column, a second click reverses it (in the backend). */
-  async sortBy(key: PluginSortKey) {
+  async sortBy(key: PluginSortKey | null) {
+    if (!key) return;
     this.sort.update((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: false }));
     const s = this.ws.session();
     if (!s || !this.ws.analysis()) return;

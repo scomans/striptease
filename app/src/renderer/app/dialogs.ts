@@ -1,0 +1,98 @@
+// Small reusable dialogs (CDK overlay): text prompt and choice from a list.
+import { Dialog, DialogRef, DIALOG_DATA } from '@angular/cdk/dialog';
+import { ChangeDetectionStrategy, Component, type ElementRef, Injectable, afterNextRender, inject, signal, viewChild } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+
+export interface PromptData {
+  title: string;
+  label?: string;
+  value?: string;
+  ok?: string;
+  /** Returns an error text for invalid input. */
+  validate?: (value: string) => string | null;
+}
+
+@Component({
+  selector: 'st-prompt-dialog',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <form class="st-dialog small" role="dialog" [attr.aria-label]="data.title" (submit)="$event.preventDefault(); ok()">
+      <h1>{{ data.title }}</h1>
+      @if (data.label) {
+        <label class="muted" for="st-prompt">{{ data.label }}</label>
+      }
+      <input #field id="st-prompt" class="st-input" [value]="value()" (input)="value.set($any($event.target).value)" />
+      @if (error()) {
+        <div class="st-banner">{{ error() }}</div>
+      }
+      <div class="buttons">
+        <button type="button" class="st-button ghost" (click)="ref.close()">Cancel</button>
+        <button type="submit" class="st-button primary" [disabled]="!value().trim()">{{ data.ok ?? 'OK' }}</button>
+      </div>
+    </form>
+  `,
+  styles: `
+    .small {
+      width: min(440px, 90vw);
+    }
+    h1 {
+      margin: 0;
+      font-size: var(--st-font-size-large);
+    }
+    .buttons {
+      display: flex;
+      justify-content: flex-end;
+      gap: var(--st-space-2);
+    }
+  `,
+})
+export class PromptDialog {
+  readonly ref = inject<DialogRef<string>>(DialogRef);
+  readonly data = inject<PromptData>(DIALOG_DATA);
+  readonly value = signal(this.data.value ?? '');
+  readonly error = signal('');
+  private readonly field = viewChild.required<ElementRef<HTMLInputElement>>('field');
+
+  constructor() {
+    afterNextRender(() => {
+      this.field().nativeElement.focus();
+      this.field().nativeElement.select();
+    });
+  }
+
+  ok() {
+    const v = this.value().trim();
+    if (!v) return;
+    const err = this.data.validate?.(v) ?? null;
+    if (err) this.error.set(err);
+    else this.ref.close(v);
+  }
+}
+
+@Injectable({ providedIn: 'root' })
+export class Dialogs {
+  private readonly dialog = inject(Dialog);
+
+  /** Asks for a line of text; `undefined` when cancelled. */
+  prompt(data: PromptData): Promise<string | undefined> {
+    const ref = this.dialog.open<string, PromptData>(PromptDialog, {
+      data,
+      hasBackdrop: true,
+      backdropClass: 'cdk-overlay-dark-backdrop',
+    });
+    return firstValueFrom(ref.closed);
+  }
+
+  /** Opens a component as a modal dialog and resolves with its result. */
+  open<R, D = unknown>(component: new (...args: never[]) => unknown, data?: D): Promise<R | undefined> {
+    const ref = this.dialog.open<R, D>(component as never, { data, hasBackdrop: true, backdropClass: 'cdk-overlay-dark-backdrop' });
+    return firstValueFrom(ref.closed);
+  }
+}
+
+/** Separator titles: MO2 forbids characters that are invalid in folder names. */
+export function validateModName(name: string): string | null {
+  if (/[<>:"/\\|?*]/.test(name)) return 'Not allowed: < > : " / \\ | ? *';
+  if (/[. ]$/.test(name)) return 'Must not end with a dot or space';
+  return null;
+}

@@ -1,27 +1,47 @@
-// Mod list of an opened profile with state filters, tags and notes (PLAN 4.6.10).
+// Mod list of an opened profile (PLAN Phase 4, 4.6.10, 4.10): editing, nested
+// separators, groups, pins, focus mode, jump to mod, hover card and filters.
 //
 // The backend holds the list; this page keeps a sparse cache of fetched rows and asks
 // for the chunks the VirtualList shows. Stale requests (fast scrolling, new filter)
-// are cancelled or ignored.
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
+// are cancelled or ignored. Every edit returns the new row count; the page then drops
+// its cache and reloads the visible chunks.
+import {
+  type AfterViewInit,
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  HostListener,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 
 import {
   type BackendApi,
-  type ModDetails,
+  type EditResult,
   ModFlag,
+  type ModHover,
   type ModRow,
   type ModSortKey,
   type OpenResult,
   flagCount,
 } from '../../shared/backend-api';
 import type { Client } from '../../shared/rpc';
+import { Dialogs, validateModName } from './dialogs';
+import { ModDetailsPanel } from './mod-details';
+import { JumpDialog, LayoutImportDialog, ModHoverCard, separatorTitle } from './mod-overlays';
 import { Backend, Themes } from './services';
 import { type Range, VirtualList } from './virtual-list';
 import { Workspace } from './workspace';
 
-/** Quick filters above the list (a mod matches if it has any selected flag). */
 /** Header columns; each sorts the list in the backend. */
-const MOD_COLUMNS: { key: ModSortKey; label: string; cls: string }[] = [
+const MOD_COLUMNS: { key: ModSortKey | null; label: string; cls: string }[] = [
+  { key: null, label: '', cls: 'c-check' },
   { key: 'priority', label: '#', cls: 'c-prio' },
   { key: 'name', label: 'Mod', cls: 'c-name' },
   { key: 'conflicts', label: 'Conflicts', cls: 'c-conf' },
@@ -31,6 +51,7 @@ const MOD_COLUMNS: { key: ModSortKey; label: string; cls: string }[] = [
   { key: 'nexus', label: 'Nexus ID', cls: 'c-id' },
 ];
 
+/** Quick filters above the list (a mod matches if it has any selected flag). */
 const CHIPS: { flag: number; label: string }[] = [
   { flag: ModFlag.SkseBroken, label: 'SKSE broken' },
   { flag: ModFlag.PluginProblem, label: 'Plugin problems' },
@@ -44,11 +65,44 @@ const CHIPS: { flag: number; label: string }[] = [
 ];
 
 const CHUNK = 100;
+const INDENT = 14;
+const CONFLICT_CLASS = ['', 'win', 'lose', 'both'];
+const CONFLICT_TITLE = ['', 'Mostly overwrites others', 'Mostly overwritten', 'Overwrites and is overwritten'];
+
+/** Where a drag would drop. `line` is the y of the insert line (or of the target row). */
+interface DropTarget {
+  target: number;
+  into?: number;
+  depth?: number;
+  line: number;
+  intoPos?: number;
+}
+
+interface DragState {
+  startX: number;
+  startY: number;
+  pos: number;
+  row: ModRow;
+  active: boolean;
+  indices: number[];
+  separators: boolean;
+  drop: DropTarget | null;
+  x: number;
+  y: number;
+}
+
+interface MenuState {
+  x: number;
+  y: number;
+  row: ModRow;
+  indices: number[];
+  sub?: 'profiles';
+}
 
 @Component({
   selector: 'st-mod-list-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VirtualList],
+  imports: [VirtualList, ModDetailsPanel, ModHoverCard],
   template: `
     <div class="st-toolbar">
       <label class="filter">
@@ -70,188 +124,269 @@ const CHUNK = 100;
       </div>
       <span class="muted">{{ visibleLabel() }}</span>
       <span class="st-spacer"></span>
-      <span class="legend muted">
-        <span class="st-icon win" style="--icon: var(--st-icon-win)"></span>overwrites
-        <span class="st-icon lose" style="--icon: var(--st-icon-lose)"></span>overwritten
-      </span>
+      <button class="st-button ghost" title="Collapse all separators" (click)="collapseAll(true)">Collapse all</button>
+      <button class="st-button ghost" title="Expand all separators" (click)="collapseAll(false)">Expand all</button>
+      <button class="st-button ghost" title="Jump to mod (Ctrl+G)" (click)="openJump()">Jump…</button>
     </div>
-    <div class="header cols" role="row">
-      @for (c of columns; track c.key) {
-        <button
-          type="button"
-          [class]="'sort ' + c.cls"
-          [attr.aria-sort]="sort().key === c.key ? (sort().desc ? 'descending' : 'ascending') : null"
-          [title]="c.key === 'priority' ? 'MO2 order (with separators)' : 'Sort by ' + c.label + ' (hides separators)'"
-          (click)="sortBy(c.key)"
-        >
-          {{ c.label }}<span class="arrow">{{ sort().key === c.key ? (sort().desc ? '▼' : '▲') : '' }}</span>
-        </button>
+    @if (pins().length) {
+      <div class="pins" role="toolbar" aria-label="Pinned mods">
+        <span class="muted small">Pinned</span>
+        @for (p of pins(); track p.index) {
+          <button
+            class="pin"
+            [class.disabled]="p.state === 'Disabled'"
+            [title]="'Jump to ' + p.name + ' (middle click unpins)'"
+            (click)="jumpTo(p.index)"
+            (auxclick)="$event.button === 1 && togglePin(p)"
+          >
+            {{ p.separator ? title(p.name) : p.name }}
+          </button>
+        }
+      </div>
+    }
+    @if (focusCount()) {
+      <div class="focus-bar">
+        Focus mode: {{ focusCount() }} selected mod(s) and the mods they conflict with.
+        <button class="st-button ghost" (click)="endFocus()">Show all (Ctrl+Shift+Space)</button>
+      </div>
+    }
+    <div class="header-clip">
+      <div class="header cols" role="row" [style.transform]="'translateX(' + -scrollLeft() + 'px)'">
+        @for (c of columns; track c.cls) {
+          @if (c.key; as key) {
+            <button
+              type="button"
+              [class]="'sort ' + c.cls"
+              [attr.aria-sort]="sort().key === key ? (sort().desc ? 'descending' : 'ascending') : null"
+              [title]="
+                key === 'priority' ? 'MO2 order (with separators; drag and drop works here)' : 'Sort by ' + c.label + ' (hides separators)'
+              "
+              (click)="sortBy(key)"
+            >
+              {{ c.label }}<span class="arrow">{{ sort().key === key ? (sort().desc ? '▼' : '▲') : '' }}</span>
+            </button>
+          } @else {
+            <span [class]="c.cls"></span>
+          }
+        }
+      </div>
+    </div>
+    <div class="list-wrap" (wheel)="wheel($event)">
+      <st-virtual-list class="list" [count]="count()" [rowHeight]="themes.rowHeight()" (rangeChange)="load($event)">
+        <ng-template let-i>
+          @let row = rows()[i];
+          @if (row) {
+            <div
+              class="cols"
+              [class.mod]="!row.separator"
+              [class.sep]="row.separator && !row.group"
+              [class.group]="row.group"
+              [class.disabled]="!row.separator && row.state === 'Disabled'"
+              [class.unmanaged]="row.state === 'Unmanaged'"
+              [class.selected]="isSelected(row.index)"
+              [class.focused]="row.focused"
+              [class.drop-into]="drag()?.drop?.into === row.index"
+              tabindex="-1"
+              (mousedown)="down($event, row, i)"
+              (contextmenu)="openMenu($event, row, i)"
+              (auxclick)="aux($event, row)"
+              (dblclick)="row.separator && toggleCollapse(row)"
+            >
+              <span class="c-check">
+                @if (row.separator) {
+                  <input
+                    type="checkbox"
+                    [checked]="row.blockMods > 0 && row.blockEnabled === row.blockMods"
+                    [indeterminate]="row.blockEnabled > 0 && row.blockEnabled < row.blockMods"
+                    [disabled]="readOnly() || !row.blockMods"
+                    [title]="'Enable or disable all ' + row.blockMods + ' mods of this ' + (row.group ? 'group' : 'separator')"
+                    (mousedown)="$event.stopPropagation()"
+                    (click)="$event.preventDefault(); toggleEnabled(row)"
+                  />
+                } @else if (row.state !== 'Unmanaged') {
+                  <input
+                    type="checkbox"
+                    [checked]="row.state === 'Enabled'"
+                    [disabled]="readOnly()"
+                    (mousedown)="$event.stopPropagation()"
+                    (click)="$event.preventDefault(); toggleEnabled(row)"
+                  />
+                }
+              </span>
+              <span class="c-prio muted">{{ row.separator ? '' : row.priority }}</span>
+              @if (row.separator) {
+                <span class="c-name sep-name" [style.padding-left.px]="row.level * indent">
+                  <button
+                    class="twisty"
+                    [attr.aria-expanded]="!row.collapsed"
+                    [title]="row.collapsed ? 'Expand' : 'Collapse'"
+                    (mousedown)="$event.stopPropagation()"
+                    (click)="toggleCollapse(row)"
+                  >
+                    {{ row.collapsed ? '▸' : '▾' }}
+                  </button>
+                  @if (row.pinned) {
+                    <span class="pin-mark" title="Pinned">●</span>
+                  }
+                  <span class="sep-title">{{ title(row.name) }}</span>
+                  @if (row.group) {
+                    <span class="badge">group</span>
+                  }
+                  <span class="agg muted">{{ row.blockEnabled }}/{{ row.blockMods }}</span>
+                  @if (row.collapsed && row.blockConflict) {
+                    <span [class]="'dot ' + conflictClass[row.blockConflict]" [title]="conflictTitles[row.blockConflict]"></span>
+                  }
+                  @if (row.collapsed && row.blockUpdates) {
+                    <span class="badge update" [title]="row.blockUpdates + ' update(s) in this block'">{{ row.blockUpdates }} ↑</span>
+                  }
+                </span>
+                <span class="c-conf"></span>
+                <span class="c-state"></span>
+                <span class="c-cat"></span>
+                <span class="c-ver"></span>
+                <span class="c-id"></span>
+              } @else {
+                <span
+                  class="c-name"
+                  [style.padding-left.px]="row.level * indent"
+                  (mouseenter)="hoverStart($event, row)"
+                  (mouseleave)="hoverEnd()"
+                >
+                  @if (row.pinned) {
+                    <span class="pin-mark" title="Pinned">●</span>
+                  }
+                  {{ row.name }}
+                </span>
+                <span class="c-conf" [title]="conflictTitle(row)">
+                  @if (row.winning) {
+                    <span class="st-icon win" style="--icon: var(--st-icon-win)"></span>
+                  }
+                  @if (row.losing) {
+                    <span class="st-icon lose" style="--icon: var(--st-icon-lose)"></span>
+                  }
+                </span>
+                <span class="c-state">
+                  @if (has(row.flags, F.SkseBroken)) {
+                    <span
+                      class="badge bad"
+                      title="An SKSE plugin of this mod does not load on the installed game. Select the mod for the reason."
+                      >SKSE</span
+                    >
+                  }
+                  @if (has(row.flags, F.PluginProblem)) {
+                    <span class="badge bad" title="Plugin with missing or late masters">plugin</span>
+                  }
+                  @if (has(row.flags, F.Dirty)) {
+                    <span class="badge warn" title="LOOT: dirty plugin">dirty</span>
+                  } @else if (has(row.flags, F.LootWarning)) {
+                    <span class="badge warn" title="LOOT warning or error">LOOT</span>
+                  }
+                  @if (row.hasNotes) {
+                    <span class="badge" title="Has notes">note</span>
+                  }
+                </span>
+                <span class="c-cat muted">
+                  @for (t of row.tags; track t) {
+                    <span class="tag">{{ t }}</span>
+                  }
+                  {{ row.category ?? '' }}</span
+                >
+                <span
+                  class="c-ver"
+                  [class.update]="row.updateAvailable"
+                  [title]="row.updateAvailable ? 'Newer version: ' + row.newestVersion : ''"
+                  >{{ row.version }}</span
+                >
+                <span class="c-id muted">{{ row.nexusId ?? '' }}</span>
+              }
+            </div>
+          } @else {
+            <div class="placeholder"></div>
+          }
+        </ng-template>
+      </st-virtual-list>
+      @if (drag()?.drop; as d) {
+        @if (d.into === undefined) {
+          <div class="drop-line" [style.top.px]="d.line" [style.left.px]="dropIndent(d)"></div>
+        }
       }
     </div>
-    <st-virtual-list class="list" [count]="count()" [rowHeight]="themes.rowHeight()" (rangeChange)="load($event)">
-      <ng-template let-i>
-        @let row = rows()[i];
-        @if (row) {
-          @if (row.separator) {
-            <div class="separator" tabindex="0" (click)="select(row)" (keydown.enter)="select(row)">{{ separatorName(row.name) }}</div>
-          } @else {
-            <div
-              class="cols mod"
-              [class.disabled]="row.state === 'Disabled'"
-              [class.unmanaged]="row.state === 'Unmanaged'"
-              [class.selected]="row.index === selected()?.index"
-              tabindex="0"
-              (click)="select(row)"
-              (keydown.enter)="select(row)"
-            >
-              <span class="c-prio muted">{{ row.priority }}</span>
-              <span class="c-name" [title]="row.name">{{ row.name }}</span>
-              <span class="c-conf" [title]="conflictTitle(row)">
-                @if (row.winning) {
-                  <span class="st-icon win" style="--icon: var(--st-icon-win)"></span>
-                }
-                @if (row.losing) {
-                  <span class="st-icon lose" style="--icon: var(--st-icon-lose)"></span>
-                }
-              </span>
-              <span class="c-state">
-                @if (has(row.flags, F.SkseBroken)) {
-                  <span
-                    class="badge bad"
-                    title="An SKSE plugin of this mod does not load on the installed game. Select the mod for the reason."
-                    >SKSE</span
-                  >
-                }
-                @if (has(row.flags, F.PluginProblem)) {
-                  <span class="badge bad" title="Plugin with missing or late masters">plugin</span>
-                }
-                @if (has(row.flags, F.Dirty)) {
-                  <span class="badge warn" title="LOOT: dirty plugin">dirty</span>
-                } @else if (has(row.flags, F.LootWarning)) {
-                  <span class="badge warn" title="LOOT warning or error">LOOT</span>
-                }
-                @if (row.hasNotes) {
-                  <span class="badge" title="Has notes">note</span>
-                }
-              </span>
-              <span class="c-cat muted">
-                @for (t of row.tags; track t) {
-                  <span class="tag">{{ t }}</span>
-                }
-                {{ row.category ?? '' }}</span
-              >
-              <span
-                class="c-ver"
-                [class.update]="row.updateAvailable"
-                [title]="row.updateAvailable ? 'Newer version: ' + row.newestVersion : ''"
-                >{{ row.version }}</span
-              >
-              <span class="c-id muted">{{ row.nexusId ?? '' }}</span>
-            </div>
+    @if (drag(); as d) {
+      @if (d.active) {
+        <div class="drag-label" [style.left.px]="d.x + 14" [style.top.px]="d.y + 10">
+          {{ d.indices.length === 1 ? (d.row.separator ? title(d.row.name) : d.row.name) : d.indices.length + ' entries' }}
+          @if (d.drop?.depth !== undefined) {
+            <span class="muted">· level {{ d.drop?.depth }}</span>
+          }
+        </div>
+      }
+    }
+    @if (selected(); as sel) {
+      <st-mod-details
+        class="details"
+        [handle]="session().handle"
+        [row]="sel"
+        [version]="ws.editSeq()"
+        (closed)="selected.set(null)"
+        (annotated)="afterAnnotationChange()"
+      />
+    }
+    @if (hover(); as h) {
+      <st-mod-hover-card [data]="h.data" [style.left.px]="h.x" [style.top.px]="h.y" />
+    }
+    @if (menu(); as m) {
+      <div class="menu-backdrop" (mousedown)="menu.set(null)" (contextmenu)="$event.preventDefault(); menu.set(null)"></div>
+      <div class="menu" role="menu" [style.left.px]="m.x" [style.top.px]="m.y">
+        @if (m.sub === 'profiles') {
+          <div class="menu-head muted">Take the order of…</div>
+          @for (p of otherProfiles(); track p) {
+            <button role="menuitem" (click)="orderFrom(p)">{{ p }}</button>
+          } @empty {
+            <div class="menu-head muted">No other profile</div>
           }
         } @else {
-          <div class="placeholder"></div>
+          @let n = m.indices.length;
+          @let many = n > 1 ? ' (' + n + ')' : '';
+          <button role="menuitem" [disabled]="readOnly()" (click)="act(setEnabled(m.indices, true))">Enable{{ many }}</button>
+          <button role="menuitem" [disabled]="readOnly()" (click)="act(setEnabled(m.indices, false))">Disable{{ many }}</button>
+          <hr />
+          <button role="menuitem" (click)="act(togglePin(m.row))">{{ m.row.pinned ? 'Unpin' : 'Pin' }} <kbd>middle click</kbd></button>
+          <button role="menuitem" (click)="act(focusOn(m.indices))">Focus on selection <kbd>Ctrl+Shift+Space</kbd></button>
+          <hr />
+          <button role="menuitem" [disabled]="readOnly()" (click)="act(newSeparator(m, false, false))">New separator above…</button>
+          <button role="menuitem" [disabled]="readOnly()" (click)="act(newSeparator(m, true, false))">
+            New separator around selection…
+          </button>
+          <button role="menuitem" [disabled]="readOnly()" (click)="act(newSeparator(m, true, true))">
+            New group from selection… <kbd>Ctrl+Shift+G</kbd>
+          </button>
+          @if (m.row.separator) {
+            <button role="menuitem" [disabled]="readOnly()" (click)="act(setGroup(m.row, !m.row.group))">
+              {{ m.row.group ? 'Turn into separator' : 'Turn into mod group' }}
+            </button>
+            <button role="menuitem" [disabled]="readOnly()" (click)="act(setDepth(m.row, m.row.level + 1))">Indent (nest)</button>
+            <button role="menuitem" [disabled]="readOnly() || m.row.level === 0" (click)="act(setDepth(m.row, m.row.level - 1))">
+              Outdent
+            </button>
+          }
+          <button role="menuitem" [disabled]="readOnly() || n !== 1" (click)="act(rename(m.row))">Rename… <kbd>F2</kbd></button>
+          <button role="menuitem" class="danger" [disabled]="readOnly()" (click)="act(remove(m.indices))">
+            Remove{{ many }}… <kbd>Del</kbd>
+          </button>
+          <hr />
+          <button role="menuitem" (click)="act(collapseAll(true))">Collapse all</button>
+          <button role="menuitem" (click)="act(collapseAll(false))">Expand all</button>
+          <button
+            role="menuitem"
+            [disabled]="readOnly()"
+            (click)="menu.set({ x: m.x, y: m.y, row: m.row, indices: m.indices, sub: 'profiles' })"
+          >
+            Order from profile ▸
+          </button>
+          <button role="menuitem" [disabled]="readOnly()" (click)="act(importLayout())">Import separator layout…</button>
+          <button role="menuitem" (click)="act(reloadFromDisk())">Reload from disk</button>
         }
-      </ng-template>
-    </st-virtual-list>
-    @if (selected(); as sel) {
-      <aside class="details">
-        <div class="details-head">
-          <h2>{{ sel.name }}</h2>
-          <span class="muted">{{ sel.files }} files · {{ sel.state }}</span>
-          <span class="st-spacer"></span>
-          <button class="st-button ghost" (click)="selected.set(null)">Close</button>
-        </div>
-        @if (details(); as d) {
-          <div class="grid3">
-            <div>
-              <h3>Notes</h3>
-              <textarea class="st-input notes" rows="4" [value]="d.notes" (change)="saveNotes(d, $any($event.target).value)"></textarea>
-              <h3>Tags</h3>
-              <input
-                class="st-input tags"
-                placeholder="comma separated"
-                [value]="d.tags.join(', ')"
-                (change)="saveTags(d, $any($event.target).value)"
-              />
-              @if (d.meta.hasMo2Notes) {
-                <p class="muted small">MO2 has notes for this mod as well (meta.ini).</p>
-              }
-              @if (d.meta.installationFile) {
-                <p class="muted small">Installed from {{ d.meta.installationFile }}</p>
-              }
-            </div>
-            <div>
-              @if (d.findings; as f) {
-                <h3>Findings</h3>
-                <ul>
-                  @for (dll of f.dlls; track dll.file) {
-                    <li [class.bad]="isBroken(dll.state)">
-                      SKSE {{ dll.name }}: {{ dll.state }}
-                      @if (dll.reason; as why) {
-                        <div class="why">{{ why }}</div>
-                      }
-                    </li>
-                  }
-                  @for (p of f.plugins; track p.index) {
-                    @for (m of p.missingMasters; track m) {
-                      <li class="bad">{{ p.name }}: master {{ m }} missing</li>
-                    }
-                    @for (m of p.lateMasters; track m) {
-                      <li class="bad">{{ p.name }}: master {{ m }} loads later</li>
-                    }
-                    @if (p.error) {
-                      <li class="bad">{{ p.name }}: {{ p.error }}</li>
-                    }
-                    @if (p.loot; as l) {
-                      @for (msg of l.messages; track $index) {
-                        <li [class.bad]="msg.severity === 'Error'" [class.warn]="msg.severity === 'Warn'">{{ p.name }}: {{ msg.text }}</li>
-                      }
-                      @if (l.dirty.length) {
-                        <li class="warn">{{ p.name }}: dirty, clean with {{ l.dirty[0]?.utility }}</li>
-                      }
-                    }
-                  } @empty {
-                    @if (!f.dlls.length) {
-                      <li class="muted">No plugins or SKSE plugins.</li>
-                    }
-                  }
-                </ul>
-                <h3>Requires ({{ f.requires.length }})</h3>
-                <p class="small">{{ f.requires.join(', ') || '—' }}</p>
-                <h3>Required by ({{ f.requiredBy.length }})</h3>
-                <p class="small">{{ f.requiredBy.join(', ') || '—' }}</p>
-              } @else {
-                <p class="muted">Findings appear after the analysis.</p>
-              }
-            </div>
-            <div>
-              <h3>Overwrites ({{ d.overwrites.length }})</h3>
-              <ul>
-                @for (p of d.overwrites; track p.name) {
-                  <li>
-                    <span class="st-icon win" style="--icon: var(--st-icon-win)"></span>{{ p.name }}
-                    <span class="muted">{{ p.files }}</span>
-                  </li>
-                } @empty {
-                  <li class="muted">nothing</li>
-                }
-              </ul>
-              <h3>Overwritten by ({{ d.overwrittenBy.length }})</h3>
-              <ul>
-                @for (p of d.overwrittenBy; track p.name) {
-                  <li>
-                    <span class="st-icon lose" style="--icon: var(--st-icon-lose)"></span>{{ p.name }}
-                    <span class="muted">{{ p.files }}</span>
-                  </li>
-                } @empty {
-                  <li class="muted">nothing</li>
-                }
-              </ul>
-            </div>
-          </div>
-        }
-      </aside>
+      </div>
     }
   `,
   styles: `
@@ -260,6 +395,7 @@ const CHUNK = 100;
       flex-direction: column;
       height: 100%;
       min-height: 0;
+      position: relative;
     }
     .filter {
       display: flex;
@@ -268,21 +404,28 @@ const CHUNK = 100;
       color: var(--st-color-fg-muted);
     }
     .filter .st-input {
-      width: 280px;
-    }
-    .legend {
-      display: flex;
-      align-items: center;
-      gap: var(--st-space-1);
-      font-size: var(--st-font-size-small);
+      width: 260px;
     }
     .cols {
       display: grid;
-      grid-template-columns: 56px minmax(200px, 1fr) 72px 150px 200px 120px 80px;
+      grid-template-columns: 24px 48px minmax(240px, 1fr) 64px 140px 180px 110px 72px;
       align-items: center;
       gap: var(--st-space-2);
-      padding: 0 var(--st-space-3);
+      padding: 0 var(--st-space-3) 0 var(--st-space-2);
       height: 100%;
+      min-width: 960px;
+      box-sizing: border-box;
+    }
+    .header-clip {
+      overflow: hidden;
+      flex: none;
+      border-bottom: 1px solid var(--st-color-border);
+      background: var(--st-color-surface);
+    }
+    .header {
+      height: 26px;
+      color: var(--st-color-fg-muted);
+      font-size: var(--st-font-size-small);
     }
     .header .sort {
       all: unset;
@@ -307,29 +450,94 @@ const CHUNK = 100;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .header {
-      height: 26px;
-      flex: none;
-      border-bottom: 1px solid var(--st-color-border);
-      color: var(--st-color-fg-muted);
-      font-size: var(--st-font-size-small);
-      background: var(--st-color-surface);
+    .list-wrap {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      flex-direction: column;
     }
     .list {
       flex: 1;
     }
-    .mod {
+    .cols {
       cursor: default;
+      user-select: none;
     }
     .mod.disabled {
       color: var(--st-color-fg-disabled);
     }
-    .mod.unmanaged {
+    .unmanaged {
       font-style: italic;
       color: var(--st-color-fg-muted);
     }
-    .mod.selected {
+    .sep,
+    .group {
+      background: var(--st-color-separator-bg);
+      color: var(--st-color-separator-fg);
+    }
+    .group {
+      background: color-mix(in srgb, var(--st-color-separator-bg) 55%, var(--st-color-accent) 12%);
+    }
+    .selected,
+    .sep.selected,
+    .group.selected {
       background: var(--st-color-selection);
+    }
+    .focused .c-name {
+      font-weight: 600;
+    }
+    .drop-into {
+      outline: 2px solid var(--st-color-accent);
+      outline-offset: -2px;
+    }
+    .sep-name {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .sep-title {
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .twisty {
+      all: unset;
+      width: 14px;
+      text-align: center;
+      cursor: pointer;
+      color: inherit;
+    }
+    .agg {
+      font-size: var(--st-font-size-small);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex: none;
+    }
+    .dot.win {
+      background: var(--st-color-conflict-win);
+    }
+    .dot.lose {
+      background: var(--st-color-conflict-lose);
+    }
+    .dot.both {
+      background: var(--st-color-conflict-both);
+    }
+    .pin-mark {
+      color: var(--st-color-accent);
+      font-size: 0.7em;
+      margin-right: 3px;
+    }
+    .c-check {
+      display: flex;
+      justify-content: center;
+    }
+    .c-check input {
+      margin: 0;
     }
     .c-prio,
     .c-id {
@@ -349,45 +557,12 @@ const CHUNK = 100;
     .update {
       color: var(--st-color-update);
     }
-    .separator {
-      height: 100%;
-      display: flex;
-      align-items: center;
-      padding: 0 var(--st-space-3);
-      background: var(--st-color-separator-bg);
-      color: var(--st-color-separator-fg);
-      font-weight: 600;
-      letter-spacing: 0.02em;
-    }
     .placeholder {
       height: 100%;
     }
     .details {
       flex: none;
-      max-height: 40%;
-      overflow: auto;
-      border-top: 1px solid var(--st-color-border);
-      background: var(--st-color-surface);
-      padding: var(--st-space-2) var(--st-space-3);
-    }
-    .details-head {
-      display: flex;
-      align-items: center;
-      gap: var(--st-space-2);
-    }
-    .grid3 {
-      display: grid;
-      grid-template-columns: 1fr 1.4fr 1fr;
-      gap: var(--st-space-3);
-    }
-    .notes,
-    .tags {
-      width: 100%;
-    }
-    .notes {
-      height: auto;
-      padding: var(--st-space-1) var(--st-space-2);
-      resize: vertical;
+      max-height: 42%;
     }
     .chips {
       display: flex;
@@ -424,6 +599,7 @@ const CHUNK = 100;
       background: var(--st-color-surface-2);
       color: var(--st-color-fg-muted);
       font-size: var(--st-font-size-small);
+      font-weight: normal;
     }
     .tag {
       margin-right: 3px;
@@ -437,47 +613,129 @@ const CHUNK = 100;
       background: color-mix(in srgb, var(--st-color-warning) 25%, transparent);
       color: var(--st-color-fg);
     }
-    .why {
-      color: var(--st-color-fg-muted);
+    .badge.update {
+      color: var(--st-color-update);
+    }
+    .pins,
+    .focus-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 3px var(--st-space-3);
+      border-bottom: 1px solid var(--st-color-border);
+      background: var(--st-color-surface);
+      flex: none;
+    }
+    .focus-bar {
+      background: color-mix(in srgb, var(--st-color-accent) 15%, var(--st-color-surface));
+    }
+    .pin {
+      height: 22px;
+      max-width: 240px;
+      padding: 0 var(--st-space-2);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      border: 1px solid var(--st-color-border);
+      border-radius: var(--st-radius);
+      background: var(--st-color-surface-2);
+      color: var(--st-color-fg);
+      font: inherit;
       font-size: var(--st-font-size-small);
+      cursor: pointer;
     }
-    .bad {
-      color: var(--st-color-danger);
-    }
-    .warn {
-      color: var(--st-color-warning);
+    .pin.disabled {
+      color: var(--st-color-fg-disabled);
     }
     .small {
       font-size: var(--st-font-size-small);
     }
-    p {
-      margin: 2px 0;
+    .drop-line {
+      position: absolute;
+      right: 0;
+      height: 2px;
+      margin-top: -1px;
+      background: var(--st-color-accent);
+      pointer-events: none;
     }
-    h3 {
-      margin: var(--st-space-2) 0 var(--st-space-1);
+    .drag-label {
+      position: fixed;
+      z-index: 1000;
+      padding: 2px var(--st-space-2);
+      border-radius: var(--st-radius);
+      background: var(--st-color-surface-2);
+      border: 1px solid var(--st-color-border);
       font-size: var(--st-font-size-small);
-      color: var(--st-color-fg-muted);
-      text-transform: uppercase;
+      pointer-events: none;
     }
-    ul {
-      list-style: none;
-      margin: 0;
-      padding: 0;
+    .menu-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 999;
     }
-    li {
+    .menu {
+      position: fixed;
+      z-index: 1000;
       display: flex;
-      align-items: center;
-      gap: var(--st-space-1);
-      padding: 1px 0;
+      flex-direction: column;
+      min-width: 260px;
+      padding: 4px;
+      border: 1px solid var(--st-color-border);
+      border-radius: var(--st-radius-large);
+      background: var(--st-color-surface);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+    }
+    .menu button {
+      all: unset;
+      display: flex;
+      justify-content: space-between;
+      gap: var(--st-space-3);
+      padding: 3px var(--st-space-2);
+      border-radius: var(--st-radius);
+      cursor: pointer;
+    }
+    .menu button:hover:not(:disabled),
+    .menu button:focus-visible {
+      background: var(--st-color-selection);
+    }
+    .menu button:disabled {
+      color: var(--st-color-fg-disabled);
+      cursor: default;
+    }
+    .menu button.danger:not(:disabled) {
+      color: var(--st-color-danger);
+    }
+    .menu hr {
+      width: 100%;
+      margin: 3px 0;
+      border: none;
+      border-top: 1px solid var(--st-color-border);
+    }
+    .menu-head {
+      padding: 3px var(--st-space-2);
+      font-size: var(--st-font-size-small);
+    }
+    kbd {
+      color: var(--st-color-fg-muted);
+      font: inherit;
+      font-size: var(--st-font-size-small);
     }
   `,
 })
-export class ModListPage {
+export class ModListPage implements AfterViewInit {
   readonly themes = inject(Themes);
   private readonly backend = inject(Backend);
-  private readonly ws = inject(Workspace);
+  private readonly dialogs = inject(Dialogs);
+  private readonly destroyRef = inject(DestroyRef);
+  readonly ws = inject(Workspace);
   readonly F = ModFlag;
   readonly chips = CHIPS;
+  readonly columns = MOD_COLUMNS;
+  readonly indent = INDENT;
+  readonly conflictClass = CONFLICT_CLASS;
+  readonly conflictTitles = CONFLICT_TITLE;
+  readonly title = separatorTitle;
 
   readonly session = input.required<OpenResult>();
   /** Fires once the first rows are in the DOM (used for measurements). */
@@ -489,24 +747,41 @@ export class ModListPage {
   readonly filter = signal('');
   readonly flags = signal(0);
   readonly sort = signal<{ key: ModSortKey; desc: boolean }>({ key: 'priority', desc: false });
-  readonly columns = MOD_COLUMNS;
+  /** Row shown in the details panel. */
   readonly selected = signal<ModRow | null>(null);
-  readonly details = signal<ModDetails | null>(null);
+  /** Selected full-list indices. */
+  readonly selection = signal<ReadonlySet<number>>(new Set());
+  private anchor = 0;
+  readonly pins = signal<ModRow[]>([]);
+  readonly focusCount = signal(0);
+  readonly drag = signal<DragState | null>(null);
+  readonly menu = signal<MenuState | null>(null);
+  readonly hover = signal<{ data: ModHover; x: number; y: number } | null>(null);
+  readonly scrollLeft = signal(0);
+  readonly readOnly = computed(() => this.ws.writeStatus()?.readOnly ?? false);
+  readonly otherProfiles = computed(() => this.session().profiles.filter((p) => p !== this.session().profile));
   readonly visibleLabel = computed(() => {
     const total = this.session().modCount;
-    return this.count() === total ? `${total} mods` : `${this.count()} of ${total} mods`;
+    return this.count() === total ? `${total} entries` : `${this.count()} of ${total} entries`;
   });
+  /** Drag and drop needs the MO2 order. */
+  private readonly canDrag = computed(() => !this.readOnly() && this.sort().key === 'priority' && !this.sort().desc);
 
   private generation = 0;
   private readonly inflight = new Map<number, AbortController>();
   private lastRange: Range = { start: 0, end: 0 };
   private firstRowsSent = false;
   private client?: Client<BackendApi>;
+  private hoverTimer?: ReturnType<typeof setTimeout>;
+  private hoverSeq = 0;
+  private autoScroll?: ReturnType<typeof setInterval>;
 
   constructor() {
     void this.backend.ready.then((c) => {
       this.client = c;
-      this.reset(this.session().modCount);
+      // Collapsed separators hide rows: ask the backend for the visible count.
+      void this.applyFilter(false);
+      void this.loadPins();
     });
     // Filter requests from the dashboard, and fresh flags after an analysis.
     effect(() => {
@@ -521,7 +796,25 @@ export class ModListPage {
     effect(() => {
       if (this.ws.analysis()) untracked(() => void this.applyFilter(false));
     });
+    this.destroyRef.onDestroy(() => {
+      clearTimeout(this.hoverTimer);
+      clearInterval(this.autoScroll);
+      window.removeEventListener('mousemove', this.onMove);
+      window.removeEventListener('mouseup', this.onUp);
+    });
   }
+
+  ngAfterViewInit() {
+    const el = this.list().scrollElement;
+    const onScroll = () => {
+      if (el.scrollLeft !== this.scrollLeft()) this.scrollLeft.set(el.scrollLeft);
+      this.hoverEnd();
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    this.destroyRef.onDestroy(() => el.removeEventListener('scroll', onScroll));
+  }
+
+  // ----- loading ---------------------------------------------------------------------
 
   has(flags: number, flag: number): boolean {
     return (flags & flag) !== 0;
@@ -536,8 +829,8 @@ export class ModListPage {
     void this.applyFilter();
   }
 
-  isBroken(state: string): boolean {
-    return state === 'Incompatible' || state === 'MissingAddressLibrary' || state === 'Error';
+  private async api(): Promise<Client<BackendApi>> {
+    return this.client ?? (await this.backend.ready);
   }
 
   private reset(count: number) {
@@ -553,7 +846,7 @@ export class ModListPage {
   /** Header click: sort by the column, a second click reverses it (in the backend). */
   async sortBy(key: ModSortKey) {
     this.sort.update((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: false }));
-    const client = this.client ?? (await this.backend.ready);
+    const client = await this.api();
     const gen = ++this.generation;
     const { desc } = this.sort();
     const n = await client.setModSort(this.session().handle, key, desc);
@@ -570,7 +863,7 @@ export class ModListPage {
 
   /** Applies text and flags in the backend; `toTop` scrolls back to the first row. */
   private async applyFilter(toTop = true) {
-    const client = this.client ?? (await this.backend.ready);
+    const client = await this.api();
     const gen = ++this.generation;
     const n = await client.setModFilter(this.session().handle, this.filter(), this.flags());
     if (gen !== this.generation) return;
@@ -610,6 +903,10 @@ export class ModListPage {
               rows.forEach((r, k) => (next[chunk * CHUNK + k] = r));
               return next;
             });
+            // Keep the details row current (its counts change with edits).
+            const sel = this.selected();
+            const fresh = sel && rows.find((r) => r.name === sel.name);
+            if (fresh) this.selected.set(fresh);
           } catch (e) {
             if ((e as Error).name !== 'AbortError') throw e;
           } finally {
@@ -633,8 +930,8 @@ export class ModListPage {
     throw new Error('rows at the end were not loaded');
   }
 
-  separatorName(name: string): string {
-    return name.replace(/_separator$/, '');
+  private async loadPins() {
+    this.pins.set(await (await this.api()).pinnedRows(this.session().handle));
   }
 
   conflictTitle(row: ModRow): string {
@@ -644,36 +941,427 @@ export class ModListPage {
     return parts.join('\n');
   }
 
-  async select(row: ModRow) {
-    this.selected.set(row);
-    this.details.set(null);
-    const client = this.client ?? (await this.backend.ready);
-    const d = await client.modDetails(this.session().handle, row.index);
-    if (this.selected()?.index === row.index) this.details.set(d);
-  }
-
-  async saveNotes(d: ModDetails, notes: string) {
-    const client = this.client ?? (await this.backend.ready);
-    await client.setModNotes(this.session().handle, d.index, notes);
-    await this.afterAnnotationChange(d.index);
-  }
-
-  async saveTags(d: ModDetails, text: string) {
-    const client = this.client ?? (await this.backend.ready);
-    const tags = text
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-    await client.setModTags(this.session().handle, d.index, tags);
-    await this.afterAnnotationChange(d.index);
-  }
-
-  /** The backend re-applied the filter; reload rows, details and counts. */
-  private async afterAnnotationChange(index: number) {
-    const client = this.client ?? (await this.backend.ready);
-    const n = await client.setModFilter(this.session().handle, this.filter(), this.flags());
+  /** After notes or tags changed: the backend re-applies the filter. */
+  async afterAnnotationChange() {
+    const n = await (await this.api()).setModFilter(this.session().handle, this.filter(), this.flags());
     this.reset(n);
     void this.ws.refreshCounts();
-    if (this.selected()?.index === index) this.details.set(await client.modDetails(this.session().handle, index));
+  }
+
+  // ----- editing ---------------------------------------------------------------------
+
+  /**
+   * Runs an edit, then reloads rows, pins and counts. Edits that change the order
+   * (`reorders`) invalidate the selection, because it holds full-list indices; `select`
+   * gives the new indices if they are known.
+   */
+  private async edited(
+    f: (c: Client<BackendApi>, h: number) => Promise<EditResult | number | undefined | void>,
+    reorders = false,
+    select?: number[],
+  ) {
+    const client = await this.api();
+    const h = this.session().handle;
+    const r = await this.ws.edit(() => f(client, h));
+    if (r === undefined && this.ws.editError()) return;
+    if (reorders) this.selection.set(new Set(select ?? []));
+    if (typeof r === 'object' && r) {
+      this.ws.afterEdit(r);
+      this.reset(r.count);
+    } else if (typeof r === 'number') {
+      this.reset(r);
+    }
+    void this.loadPins();
+  }
+
+  /** Context menu actions: close the menu, then run. */
+  act(p: Promise<unknown> | void) {
+    this.menu.set(null);
+    void p;
+  }
+
+  /** Selects mods by name again after their indices changed (names are unique). */
+  private async reselect(names: string[]) {
+    if (!names.length || names.length > 200) return;
+    const client = await this.api();
+    const h = this.session().handle;
+    const found = await Promise.all(names.map(async (n) => (await client.jumpCandidates(h, n, 300)).find((r) => r.name === n)?.index));
+    this.selection.set(new Set(found.filter((i): i is number => i !== undefined)));
+  }
+
+  setEnabled(indices: number[], enabled: boolean) {
+    return this.edited((c, h) => c.setModsEnabled(h, indices, enabled));
+  }
+
+  toggleEnabled(row: ModRow) {
+    if (this.readOnly()) return;
+    const indices = this.selection().has(row.index) && this.selection().size > 1 ? [...this.selection()] : [row.index];
+    const enable = row.separator ? row.blockEnabled < row.blockMods : row.state !== 'Enabled';
+    return this.setEnabled(indices, enable);
+  }
+
+  toggleCollapse(row: ModRow) {
+    return this.edited(async (c, h) => c.setCollapsed(h, [row.index], !row.collapsed));
+  }
+
+  collapseAll(collapsed: boolean) {
+    return this.edited(async (c, h) => c.setAllCollapsed(h, collapsed));
+  }
+
+  async togglePin(row: ModRow) {
+    const client = await this.api();
+    this.pins.set(await client.setPinned(this.session().handle, [row.index], !row.pinned));
+    const n = await client.setModFilter(this.session().handle, this.filter(), this.flags());
+    this.reset(n);
+  }
+
+  async focusOn(indices: number[]) {
+    const n = await (await this.api()).setFocus(this.session().handle, indices);
+    this.focusCount.set(indices.length);
+    this.lastRange = { start: 0, end: 0 };
+    this.list().scrollToIndex(0);
+    this.reset(n);
+  }
+
+  endFocus() {
+    return this.focusOn([]);
+  }
+
+  async newSeparator(m: MenuState, withMembers: boolean, group: boolean) {
+    const name = await this.dialogs.prompt({
+      title: group ? 'New mod group' : 'New separator',
+      label: group ? 'A group behaves like one mod: its members move and toggle together.' : 'Title of the separator',
+      ok: 'Create',
+      validate: validateModName,
+    });
+    if (!name) return;
+    const members = withMembers ? [...m.indices].sort((a, b) => a - b) : [];
+    const before = members[0] ?? m.row.index;
+    await this.edited((c, h) => c.createSeparator(h, name, before, members, group), true);
+  }
+
+  setGroup(row: ModRow, group: boolean) {
+    return this.edited((c, h) => c.setGroup(h, row.index, group));
+  }
+
+  setDepth(row: ModRow, depth: number) {
+    return this.edited((c, h) => c.setSeparatorDepth(h, row.index, Math.max(0, depth)));
+  }
+
+  async rename(row: ModRow) {
+    const name = await this.dialogs.prompt({
+      title: row.separator ? 'Rename separator' : 'Rename mod',
+      label: row.separator ? undefined : 'Renames the mod folder and updates every profile.',
+      value: row.separator ? separatorTitle(row.name) : row.name,
+      ok: 'Rename',
+      validate: validateModName,
+    });
+    if (!name || name === (row.separator ? separatorTitle(row.name) : row.name)) return;
+    await this.edited((c, h) => c.renameMod(h, row.index, name), true);
+  }
+
+  async remove(indices: number[]) {
+    const rows = indices.map((i) => this.rowByIndex(i)).filter((r): r is ModRow => !!r);
+    const what =
+      rows.length === 1 && rows[0] ? `"${rows[0].separator ? separatorTitle(rows[0].name) : rows[0].name}"` : `${indices.length} entries`;
+    if (
+      !confirm(`Remove ${what}?\n\nThe folders move to the instance's trash (.striptease/trash/mods) and the entries leave every profile.`)
+    )
+      return;
+    this.selection.set(new Set());
+    if (this.selected() && indices.includes(this.selected()!.index)) this.selected.set(null);
+    await this.edited((c, h) => c.removeMods(h, indices), true);
+  }
+
+  async orderFrom(profile: string) {
+    this.menu.set(null);
+    if (!confirm(`Take the mod order of "${profile}"?\n\nWhich mods are enabled stays as it is. A backup of modlist.txt is kept.`)) return;
+    await this.edited((c, h) => c.orderFromProfile(h, profile), true);
+  }
+
+  async importLayout() {
+    const items = await (await this.api()).layoutImportPreview(this.session().handle);
+    const ok = await this.dialogs.open<boolean>(LayoutImportDialog, { items });
+    if (ok) await this.edited((c, h) => c.layoutImportApply(h), true);
+  }
+
+  reloadFromDisk() {
+    return this.edited((c, h) => c.refreshSession(h), true);
+  }
+
+  // ----- jump to mod -----------------------------------------------------------------
+
+  async openJump() {
+    const index = await this.dialogs.open<number>(JumpDialog, { handle: this.session().handle });
+    if (index !== undefined) await this.jumpTo(index);
+  }
+
+  /** Scrolls to a mod (expanding its separators; a filter that hides it is cleared). */
+  async jumpTo(index: number) {
+    const client = await this.api();
+    const h = this.session().handle;
+    let pos = await client.revealMod(h, index);
+    if (pos === null) {
+      if (this.focusCount()) {
+        await client.setFocus(h, []);
+        this.focusCount.set(0);
+      }
+      this.filter.set('');
+      this.flags.set(0);
+      await client.setModFilter(h, '', 0);
+      pos = await client.revealMod(h, index);
+    }
+    const n = await client.setModFilter(h, this.filter(), this.flags());
+    const target = pos ?? 0;
+    const visible = Math.max(10, Math.floor(this.list().scrollElement.clientHeight / this.themes.rowHeight()));
+    this.lastRange = { start: Math.max(0, target - 5), end: Math.min(n, target + visible) };
+    this.reset(n);
+    this.list().scrollToIndex(Math.max(0, target - Math.floor(visible / 3)));
+    this.selection.set(new Set([index]));
+    this.anchor = target;
+  }
+
+  // ----- selection, drag and drop ----------------------------------------------------
+
+  isSelected(index: number): boolean {
+    return this.selection().has(index);
+  }
+
+  private rowByIndex(index: number): ModRow | undefined {
+    return this.rows().find((r) => r?.index === index) ?? this.pins().find((r) => r.index === index);
+  }
+
+  /** Full-list indices of the visible rows `a..=b` (fetched if not cached). */
+  private async indicesBetween(a: number, b: number): Promise<number[]> {
+    const [lo, hi] = a < b ? [a, b] : [b, a];
+    const cached = this.rows().slice(lo, hi + 1);
+    if (cached.every((r) => r)) return cached.map((r) => r!.index);
+    const rows = await (await this.api()).modRows(this.session().handle, lo, hi - lo + 1);
+    return rows.map((r) => r.index);
+  }
+
+  down(e: MouseEvent, row: ModRow, pos: number) {
+    if (e.button === 1) {
+      e.preventDefault(); // no autoscroll; auxclick pins
+      return;
+    }
+    if (e.button !== 0) return;
+    this.hoverEnd();
+    const sel = this.selection();
+    if (e.shiftKey) {
+      e.preventDefault();
+      void this.indicesBetween(this.anchor, pos).then((ix) => this.selection.set(new Set(e.ctrlKey ? [...sel, ...ix] : ix)));
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      const next = new Set(sel);
+      if (next.has(row.index)) next.delete(row.index);
+      else next.add(row.index);
+      this.selection.set(next);
+      this.anchor = pos;
+      return;
+    }
+    // Plain click: a row of a multi-selection keeps the selection for dragging.
+    const keep = sel.has(row.index) && sel.size > 1;
+    if (!keep) this.selection.set(new Set([row.index]));
+    this.anchor = pos;
+    const indices = keep ? [...sel].sort((a, b) => a - b) : [row.index];
+    this.drag.set({
+      startX: e.clientX,
+      startY: e.clientY,
+      pos,
+      row,
+      active: false,
+      indices,
+      separators: indices.some((i) => (i === row.index ? row.separator : this.rowByIndex(i)?.separator)),
+      drop: null,
+      x: e.clientX,
+      y: e.clientY,
+    });
+    window.addEventListener('mousemove', this.onMove);
+    window.addEventListener('mouseup', this.onUp);
+  }
+
+  private readonly onMove = (e: MouseEvent) => {
+    const d = this.drag();
+    if (!d) return;
+    if (!d.active) {
+      if (Math.abs(e.clientX - d.startX) + Math.abs(e.clientY - d.startY) < 5 || !this.canDrag()) return;
+      d.active = true;
+      this.startAutoScroll();
+    }
+    this.drag.set({ ...d, x: e.clientX, y: e.clientY, drop: this.dropAt(e.clientX, e.clientY, e.altKey, d) });
+  };
+
+  private readonly onUp = (e: MouseEvent) => {
+    window.removeEventListener('mousemove', this.onMove);
+    window.removeEventListener('mouseup', this.onUp);
+    clearInterval(this.autoScroll);
+    const d = this.drag();
+    this.drag.set(null);
+    if (!d) return;
+    if (!d.active) {
+      // A click: the clicked row alone, and its details for mods.
+      this.selection.set(new Set([d.row.index]));
+      if (!d.row.separator) this.selected.set(d.row);
+      return;
+    }
+    const drop = this.dropAt(e.clientX, e.clientY, e.altKey, d);
+    if (!drop) return;
+    const names = d.indices.map((i) => (i === d.row.index ? d.row.name : this.rowByIndex(i)?.name)).filter((n): n is string => !!n);
+    void this.edited((c, h) => c.moveMods(h, d.indices, drop.target, drop.into, drop.depth), true).then(() => this.reselect(names));
+  };
+
+  /** Scrolls while the pointer is near the top or bottom edge during a drag. */
+  private startAutoScroll() {
+    clearInterval(this.autoScroll);
+    this.autoScroll = setInterval(() => {
+      const d = this.drag();
+      if (!d?.active) return;
+      const el = this.list().scrollElement;
+      const r = el.getBoundingClientRect();
+      const edge = 32;
+      let dy = 0;
+      if (d.y < r.top + edge) dy = -Math.ceil((r.top + edge - d.y) / 2);
+      else if (d.y > r.bottom - edge) dy = Math.ceil((d.y - (r.bottom - edge)) / 2);
+      if (dy) {
+        el.scrollTop += dy;
+        this.drag.set({ ...d, drop: this.dropAt(d.x, d.y, false, d) });
+      }
+    }, 30);
+  }
+
+  /**
+   * Drop position under the pointer. Upper half of a row: before it; lower half: after
+   * it; middle half of a separator row: into its block. With Alt, a dragged separator
+   * changes its level by the sideways pointer movement.
+   */
+  private dropAt(x: number, y: number, alt: boolean, d: DragState): DropTarget | null {
+    const el = this.list().scrollElement;
+    const r = el.getBoundingClientRect();
+    if (y < r.top - 8 || y > r.bottom + 8) return null;
+    const h = this.themes.rowHeight();
+    const offset = Math.max(0, y - r.top + el.scrollTop);
+    const n = this.count();
+    const pos = Math.min(n, Math.floor(offset / h));
+    const frac = (offset - pos * h) / h;
+    const toView = (p: number) => p * h - el.scrollTop;
+    // Alt: one level per indent step the pointer moved sideways since the drag started.
+    const depth = alt && d.separators ? Math.max(0, Math.min(8, d.row.level + Math.round((x - d.startX) / INDENT))) : undefined;
+    const row = this.rows()[pos];
+    if (pos >= n || !row) {
+      const total = this.session().modCount;
+      return { target: total, line: toView(n), depth };
+    }
+    if (row.separator && frac > 0.25 && frac < 0.75 && !d.indices.includes(row.index)) {
+      return { target: row.index, into: row.index, line: toView(pos), intoPos: pos, depth };
+    }
+    if (frac < 0.5) return { target: row.index, line: toView(pos), depth };
+    // After this row: before the next visible one (behind a collapsed block), or right
+    // behind it in a filtered list.
+    const next = this.rows()[pos + 1];
+    const unfiltered = !this.filter() && !this.flags() && !this.focusCount();
+    const target = next && unfiltered ? next.index : pos + 1 >= n ? this.session().modCount : row.index + 1;
+    return { target, line: toView(pos + 1), depth };
+  }
+
+  dropIndent(d: DropTarget): number {
+    const row = this.rows()[Math.round((d.line + this.list().scrollElement.scrollTop) / this.themes.rowHeight())];
+    const level = d.depth ?? row?.level ?? 0;
+    return 80 + level * INDENT - this.scrollLeft();
+  }
+
+  aux(e: MouseEvent, row: ModRow) {
+    if (e.button === 1) {
+      e.preventDefault();
+      void this.togglePin(row);
+    }
+  }
+
+  // ----- context menu ----------------------------------------------------------------
+
+  openMenu(e: MouseEvent, row: ModRow, pos: number) {
+    e.preventDefault();
+    this.hoverEnd();
+    let sel = this.selection();
+    if (!sel.has(row.index)) {
+      sel = new Set([row.index]);
+      this.selection.set(sel);
+      this.anchor = pos;
+    }
+    const x = Math.min(e.clientX, window.innerWidth - 290);
+    const y = Math.min(e.clientY, window.innerHeight - 520);
+    this.menu.set({ x, y: Math.max(4, y), row, indices: [...sel].sort((a, b) => a - b) });
+  }
+
+  // ----- hover card ------------------------------------------------------------------
+
+  hoverStart(e: MouseEvent, row: ModRow) {
+    if (this.drag() || this.menu()) return;
+    clearTimeout(this.hoverTimer);
+    const seq = ++this.hoverSeq;
+    const x = Math.min(e.clientX + 16, window.innerWidth - 360);
+    const y = Math.min(e.clientY + 14, window.innerHeight - 240);
+    this.hoverTimer = setTimeout(async () => {
+      try {
+        const data = await (await this.api()).modHover(this.session().handle, row.index);
+        if (seq === this.hoverSeq && !this.drag()) this.hover.set({ data, x, y });
+      } catch {
+        // mod vanished
+      }
+    }, 600);
+  }
+
+  hoverEnd() {
+    this.hoverSeq++;
+    clearTimeout(this.hoverTimer);
+    if (this.hover()) this.hover.set(null);
+  }
+
+  // ----- keyboard and wheel ----------------------------------------------------------
+
+  /** Shift + wheel scrolls horizontally (PLAN 4.10). */
+  wheel(e: WheelEvent) {
+    if (!e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    this.list().scrollElement.scrollLeft += e.deltaY;
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  key(e: KeyboardEvent) {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) {
+      if (!(e.ctrlKey && e.key.toLowerCase() === 'g')) return;
+    }
+    if (document.querySelector('.cdk-overlay-container .st-dialog')) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const sel = [...this.selection()].sort((a, b) => a - b);
+    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'g') {
+      e.preventDefault();
+      const row = sel[0] !== undefined ? this.rowByIndex(sel[0]) : undefined;
+      if (row && sel.length && !this.readOnly()) void this.newSeparator({ x: 0, y: 0, row, indices: sel }, true, true);
+    } else if (ctrl && e.key.toLowerCase() === 'g') {
+      e.preventDefault();
+      void this.openJump();
+    } else if (ctrl && e.shiftKey && e.code === 'Space') {
+      e.preventDefault();
+      void (this.focusCount() ? this.endFocus() : sel.length ? this.focusOn(sel) : undefined);
+    } else if (e.key === 'Escape') {
+      if (this.menu()) this.menu.set(null);
+      else this.selection.set(new Set());
+    } else if (!sel.length || this.readOnly()) {
+      return;
+    } else if (e.code === 'Space' && !ctrl) {
+      e.preventDefault();
+      const first = this.rowByIndex(sel[0]!);
+      if (first) void this.setEnabled(sel, first.separator ? first.blockEnabled < first.blockMods : first.state !== 'Enabled');
+    } else if (e.key === 'Delete') {
+      e.preventDefault();
+      void this.remove(sel);
+    } else if (e.key === 'F2' && sel.length === 1) {
+      e.preventDefault();
+      const row = this.rowByIndex(sel[0]!);
+      if (row) void this.rename(row);
+    }
   }
 }

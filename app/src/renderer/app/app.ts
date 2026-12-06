@@ -4,10 +4,14 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, v
 
 import type { StartMode } from '../../shared/app-api';
 import { type BenchResult, BenchPage } from './bench-page';
+import { Dialogs } from './dialogs';
+import { ExecutablesPage } from './executables-page';
 import { InstancesPage } from './instances-page';
 import { ModListPage } from './mod-list-page';
 import { OverviewPage } from './overview-page';
+import { OverwritePage } from './overwrite-page';
 import { PluginsPage } from './plugins-page';
+import { ProfilesDialog, type ProfilesData } from './profiles-dialog';
 import { Backend, Themes, Trpc } from './services';
 import { SksePage } from './skse-page';
 import { TerminalPanel } from './terminal-panel';
@@ -18,12 +22,14 @@ const PAGES: { id: Page; label: string }[] = [
   { id: 'mods', label: 'Mods' },
   { id: 'plugins', label: 'Plugins' },
   { id: 'skse', label: 'SKSE' },
+  { id: 'executables', label: 'Run' },
+  { id: 'overwrite', label: 'Overwrite' },
 ];
 
 @Component({
   selector: 'st-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [InstancesPage, ModListPage, BenchPage, OverviewPage, PluginsPage, SksePage, TerminalPanel],
+  imports: [InstancesPage, ModListPage, BenchPage, OverviewPage, PluginsPage, SksePage, ExecutablesPage, OverwritePage, TerminalPanel],
   template: `
     <header class="appbar">
       @if (session(); as s) {
@@ -39,6 +45,7 @@ const PAGES: { id: Page; label: string }[] = [
             <option [value]="p" [selected]="p === s.profile">{{ p }}</option>
           }
         </select>
+        <button class="st-button ghost" title="Create, copy, rename or remove profiles" (click)="manageProfiles()">Profiles…</button>
         <nav class="tabs">
           @for (p of pages; track p.id) {
             <button class="tab" [class.active]="ws.page() === p.id" (click)="ws.page.set(p.id)">{{ p.label }}</button>
@@ -72,6 +79,14 @@ const PAGES: { id: Page; label: string }[] = [
         {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
       </div>
     }
+    @if (session() && ws.writeStatus()?.readOnly) {
+      <div class="st-banner readonly">Read-only: {{ ws.writeStatus()?.reason }} Editing works again as soon as it is closed.</div>
+    }
+    @if (ws.editError()) {
+      <div class="st-banner error">
+        {{ ws.editError() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="ws.editError.set('')">Dismiss</button>
+      </div>
+    }
     <main>
       @if (mode() === 'bench') {
         <st-bench-page (done)="benchDone($event)" />
@@ -89,6 +104,12 @@ const PAGES: { id: Page; label: string }[] = [
             }
             @case ('skse') {
               <st-skse-page />
+            }
+            @case ('executables') {
+              <st-executables-page />
+            }
+            @case ('overwrite') {
+              <st-overwrite-page />
             }
           }
         </div>
@@ -139,8 +160,12 @@ const PAGES: { id: Page; label: string }[] = [
     .stats {
       font-size: var(--st-font-size-small);
     }
-    .error {
+    .error,
+    .readonly {
       margin: var(--st-space-2);
+    }
+    .readonly {
+      background: color-mix(in srgb, var(--st-color-warning) 22%, transparent);
     }
     main {
       flex: 1;
@@ -189,6 +214,7 @@ export class App {
   readonly themes = inject(Themes);
   private readonly trpc = inject(Trpc).client;
   private readonly backend = inject(Backend);
+  private readonly dialogs = inject(Dialogs);
 
   readonly ws = inject(Workspace);
   readonly pages = PAGES;
@@ -240,6 +266,7 @@ export class App {
       const s = await backend.openSession(dir, profile);
       this.ws.reset();
       this.session.set(s);
+      this.ws.watchWriteStatus();
       if (previous) backend.closeSession(previous.handle);
       // Measurements open the mod list directly and skip the analysis.
       if (this.mode() === 'selftest') this.ws.page.set('mods');
@@ -255,6 +282,21 @@ export class App {
   async switchProfile(profile: string) {
     const s = this.session();
     if (s && profile !== s.profile) await this.open(s.instanceDir, profile);
+  }
+
+  async manageProfiles() {
+    const s = this.session();
+    if (!s) return;
+    const data: ProfilesData = { dir: s.instanceDir, current: s.profile, readOnly: this.ws.writeStatus()?.readOnly ?? false };
+    const open = await this.dialogs.open<string, ProfilesData>(ProfilesDialog, data);
+    if (open) {
+      await this.open(s.instanceDir, open);
+      return;
+    }
+    // Refresh the profile list of the header.
+    const info = await (await this.backend.ready).instanceInfo(s.instanceDir);
+    const cur = this.session();
+    if (cur?.handle === s.handle) this.session.set({ ...cur, profiles: info.profiles });
   }
 
   toggleTerminal() {

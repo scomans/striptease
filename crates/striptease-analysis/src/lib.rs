@@ -252,10 +252,14 @@ static LOOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Sorts the active plugins with LOOT. Returns the new order of the active plugins
 /// (names); inactive plugins are not part of it.
+///
+/// `order` (all plugins, current load order) replaces the analysis' order where the
+/// profile changed since the analysis; LOOT breaks ties by the current order.
 pub fn loot_sort(
     p: &LoadedProfile,
     a: &ProfileAnalysis,
     opts: &AnalysisOptions,
+    order: Option<&[(String, bool)]>,
 ) -> Result<Vec<String>, String> {
     let masterlist = opts
         .masterlist
@@ -266,17 +270,19 @@ pub fn loot_sort(
         .iter()
         .filter_map(|i| Some((i.name.to_lowercase(), i.path.clone()?)))
         .collect();
-    let active: Vec<(String, PathBuf)> = a
-        .plugins
-        .plugins
+    let current: Vec<(String, bool)> = match order {
+        Some(o) => o.to_vec(),
+        None => a
+            .plugins
+            .plugins
+            .iter()
+            .map(|info| (info.name.clone(), info.active))
+            .collect(),
+    };
+    let active: Vec<(String, PathBuf)> = current
         .iter()
-        .filter(|info| info.active)
-        .filter_map(|info| {
-            Some((
-                info.name.clone(),
-                paths.get(&info.name.to_lowercase())?.clone(),
-            ))
-        })
+        .filter(|(_, active)| *active)
+        .filter_map(|(name, _)| Some((name.clone(), paths.get(&name.to_lowercase())?.clone())))
         .collect();
     let data_paths: Vec<PathBuf> = (0..p.tree.origins.len() as u32)
         .rev()

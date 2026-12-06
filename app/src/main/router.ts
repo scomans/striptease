@@ -36,6 +36,20 @@ export function createRouter(deps: RouterDeps) {
       return r.canceled ? null : (r.filePaths[0] ?? null);
     }),
 
+    pickFile: t.procedure
+      .input(
+        z.object({
+          title: z.string().optional(),
+          filters: z.array(z.object({ name: z.string(), extensions: z.array(z.string()) })).optional(),
+        }),
+      )
+      .mutation(async ({ input }) => {
+        const win = BrowserWindow.getFocusedWindow();
+        const opts: OpenDialogOptions = { title: input.title, filters: input.filters, properties: ['openFile'] };
+        const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+        return r.canceled ? null : (r.filePaths[0] ?? null);
+      }),
+
     /** Opens a documentation link in the system browser (fixed list of hosts). */
     openExternal: t.procedure.input(z.string().url()).mutation(async ({ input }) => {
       const host = new URL(input).hostname;

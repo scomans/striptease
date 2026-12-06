@@ -17,13 +17,47 @@ export declare function changeHistory(handle: number, limit: number): unknown
 
 export declare function closeSession(handle: number): void
 
+export interface ConflictFile {
+  path: string
+  /** Mod that provides the file in the game. */
+  winner: string
+  /** All providers, highest priority first. */
+  providers: Array<string>
+  /** The mod wins this file. */
+  wins: boolean
+}
+
+export interface ConflictFilePage {
+  total: number
+  winning: number
+  losing: number
+  files: Array<ConflictFile>
+}
+
 export interface ConflictPeer {
   name: string
   files: number
 }
 
+export declare function copyProfile(dir: string, from: string, to: string): void
+
 /** Creates a new portable instance in `dir` for the game at `game_path`. */
 export declare function createInstance(dir: string, gamePath: string, edition?: string | undefined | null): InstanceInfo
+
+/** Creates a profile from the mod list of `template` (all mods disabled). */
+export declare function createProfile(dir: string, name: string, template: string | undefined | null, localSettings: boolean, localSaves: boolean): void
+
+/**
+ * Creates a separator (or mod group) before `before`. With `members`, those mods move
+ * right behind it and become its block (`last` = the final member).
+ */
+export declare function createSeparator(handle: number, name: string, before: number, members: Array<number>, group: boolean): Promise<EditResult>
+
+/**
+ * Suggested executables for the game: SKSE/SKSEVR loader first (the default), then the
+ * game and its launcher, if they exist.
+ */
+export declare function defaultExecutables(dir: string): unknown
 
 export interface DetectedGame {
   /** `SkyrimSE` or `SkyrimVR`. */
@@ -43,6 +77,14 @@ export interface DetectedGame {
 /** Finds installed Skyrim SE/VR copies (Steam, GOG, Epic, Heroic, Lutris, Bottles). */
 export declare function detectGames(): Promise<DetectedGame[]>
 
+export interface EditResult {
+  /** Visible rows after the edit. */
+  count: number
+  /** Rows in the whole list. */
+  modCount: number
+  activeCount: number
+}
+
 export interface InstanceInfo {
   dir: string
   gameName: string
@@ -53,6 +95,39 @@ export interface InstanceInfo {
 
 /** Reads the basic settings of an instance (fast; used to validate list entries). */
 export declare function instanceInfoSync(dir: string): InstanceInfo
+
+/**
+ * Mods for "jump to mod" (Ctrl+G): a number matches the priority, text matches names
+ * (prefix matches first). Separators are included.
+ */
+export declare function jumpCandidates(handle: number, query: string, limit: number): Array<ModRow>
+
+/** Writes the proposals of [`layout_import_preview`] into the separators' `meta.ini`. */
+export declare function layoutImportApply(handle: number): Promise<EditResult>
+
+/**
+ * Separator layouts other plugins left in this profile, as a preview: what would be
+ * written into the MO2 Improved format.
+ */
+export declare function layoutImportPreview(handle: number): unknown
+
+/** The executables of an instance with per-profile output mods (JSON). */
+export declare function listExecutables(dir: string, profile: string): unknown
+
+export declare function listProfiles(dir: string): Array<ProfileInfo>
+
+/**
+ * Sorts the active plugins with LOOT. Inactive plugins stay behind their predecessor.
+ * With `apply` the result is written; otherwise only reported. Returns
+ * `{ moved, order }` (order = all plugins).
+ */
+export declare function lootSortPlugins(handle: number, masterlist: string | undefined | null, prelude: string | undefined | null, apply: boolean): Promise<unknown>
+
+/**
+ * Conflicting files of a mod (by full-list index): `kind` = `all`, `winning` or
+ * `losing`; `filter` matches the path. Sorted by path.
+ */
+export declare function modConflictFiles(handle: number, index: number, kind: string, filter: string, offset: number, limit: number): ConflictFilePage
 
 /** Which mods a mod (by full-list index) overwrites and is overwritten by. */
 export declare function modConflicts(handle: number, index: number): ModConflicts
@@ -68,8 +143,18 @@ export declare function modDetails(handle: number, index: number): unknown
 /** Number of mods per flag bit (index = bit position). */
 export declare function modFlagCounts(handle: number): Array<number>
 
+/**
+ * Data for the hover card of a mod: size, textures by resolution (from the DDS
+ * headers), plugins with ESM/ESL flags, BSAs and conflicts. Cached per mod until its
+ * folder changes.
+ */
+export declare function modHover(handle: number, index: number): Promise<unknown>
+
 /** Full-list index of a mod by name (exact, then case-insensitive). */
 export declare function modIndex(handle: number, name: string): number | null
+
+/** Names of mods that can receive overwrite files (for the picker). */
+export declare function modNames(handle: number): Array<string>
 
 export interface ModPage {
   /** Number of matching mods. */
@@ -99,6 +184,27 @@ export interface ModRow {
   winning: number
   /** Files this mod provides but loses. */
   losing: number
+  /** Indentation level (nested separators, PLAN 4.10). */
+  level: number
+  /** The separator or group is collapsed. */
+  collapsed: boolean
+  /** The separator is a mod group (behaves like one mod). */
+  group: boolean
+  /** Separators: number of mods in the block (nested ones included). */
+  blockMods: number
+  /** Separators: enabled mods in the block. */
+  blockEnabled: number
+  /** Separators: mods in the block with an update available. */
+  blockUpdates: number
+  /**
+   * Separators: the most frequent conflict state of the block's mods
+   * (0 none, 1 overwrites, 2 overwritten, 3 both).
+   */
+  blockConflict: number
+  /** Pinned to the bar above the list. */
+  pinned: boolean
+  /** Part of the current focus set (selected mods in focus mode). */
+  focused: boolean
 }
 
 /** Rows `start..start+count` of the filtered mod list. */
@@ -109,6 +215,19 @@ export declare const enum ModState {
   Disabled = 'Disabled',
   Unmanaged = 'Unmanaged',
 }
+
+/**
+ * Moves mods to `target` (insert position in the full list before the move). With
+ * `into`, the mods go to the end of that separator's block instead. `depth` sets the
+ * level of a moved separator (Alt-drag).
+ */
+export declare function moveMods(handle: number, indices: Array<number>, target: number, into?: number | undefined | null, depth?: number | undefined | null): Promise<EditResult>
+
+/**
+ * Moves plugins (by name) to `target` (load-order index before the move). Masters stay
+ * before non-masters and implicit plugins at the top, as the game requires.
+ */
+export declare function movePlugins(handle: number, names: Array<string>, target: number): void
 
 export interface OpenResult {
   handle: number
@@ -139,6 +258,44 @@ export interface OpenStats {
   conflictedFiles: number
   cacheUsed: boolean
 }
+
+/**
+ * Takes the order of another profile without changing which mods are enabled. Mods the
+ * other profile does not have stay behind their current predecessor.
+ */
+export declare function orderFromProfile(handle: number, from: string): Promise<EditResult>
+
+/** Moves overwrite contents to `.striptease/trash/overwrite-<time>/`. */
+export declare function overwriteDiscard(handle: number, paths: Array<string>): Promise<EditResult>
+
+/** Contents of a folder in the overwrite folder (`""` = top level). */
+export declare function overwriteEntries(handle: number, path: string): Array<OverwriteEntry>
+
+export interface OverwriteEntry {
+  name: string
+  /** Path relative to the overwrite folder (`/`-separated). */
+  path: string
+  isDir: boolean
+  /** Size in bytes (files) or of all files inside (folders). */
+  size: number
+  /** Number of files (1 for files). */
+  files: number
+}
+
+/**
+ * Moves files or folders (relative paths; empty list = everything) from the overwrite
+ * folder into an existing mod.
+ */
+export declare function overwriteToMod(handle: number, paths: Array<string>, modName: string): Promise<EditResult>
+
+/**
+ * Creates a new mod from overwrite contents (empty list = everything) and enables it at
+ * the highest priority. Other profiles get it disabled.
+ */
+export declare function overwriteToNewMod(handle: number, paths: Array<string>, name: string): Promise<EditResult>
+
+/** Rows of the pinned mods (in pin order; missing mods are skipped). */
+export declare function pinnedRows(handle: number): Array<ModRow>
 
 /** One plugin with its record conflicts and LOOT entry (JSON, see `PluginDetails`). */
 export declare function pluginDetails(handle: number, index: number): unknown
@@ -180,6 +337,16 @@ export interface PluginRow {
 /** Rows `start..start+count` of the filtered plugin list. */
 export declare function pluginRows(handle: number, start: number, count: number): Array<PluginRow>
 
+/** Plugin limits and variant-specific warnings (JSON). */
+export declare function pluginStatus(handle: number): unknown
+
+export interface ProfileInfo {
+  name: string
+  localSettings: boolean
+  localSaves: boolean
+  selected: boolean
+}
+
 export interface PtyEvent {
   /** `data` or `exit`. */
   kind: string
@@ -220,8 +387,42 @@ export declare function queryMods(handle: number, text: string, flags: number, o
 /** Like [`set_plugin_filter`] + [`plugin_rows`] without changing the session's filter. */
 export declare function queryPlugins(handle: number, text: string, mode: string, offset: number, limit: number): PluginPage
 
+/** Reloads the profile from disk (after external changes), keeping the handle. */
+export declare function refreshSession(handle: number): Promise<EditResult>
+
+/**
+ * Removes mods or separators: their folders move to `.striptease/trash/mods/` and the
+ * entries leave every profile. Members of a removed separator stay (they move up a
+ * level).
+ */
+export declare function removeMods(handle: number, indices: Array<number>): Promise<EditResult>
+
+/** Moves a profile to `.striptease/trash/profiles/`. Returns the new location. */
+export declare function removeProfile(dir: string, name: string): string
+
 /** Removes the given markers from the overwrite folder; returns how many were removed. */
 export declare function removeSessionWhiteouts(handle: number, paths: Array<string>): number
+
+/**
+ * Renames a mod or separator (folder and every profile's `modlist.txt`). For
+ * separators `new_name` is the title without `_separator`.
+ */
+export declare function renameMod(handle: number, index: number, newName: string): Promise<EditResult>
+
+export declare function renameProfile(dir: string, from: string, to: string): void
+
+/**
+ * Position of a mod in the visible list. Expands collapsed separators around it; if a
+ * filter hides it, returns `None`.
+ */
+export declare function revealMod(handle: number, index: number): number | null
+
+/**
+ * Saves the executables (`[customExecutables]`) and the profile's output mods
+ * (`[custom_overwrites]`). `list` items: title, binary, arguments, workingDirectory,
+ * steamAppId, hide, toolbar, outputMod.
+ */
+export declare function saveExecutables(dir: string, profile: string, list: unknown[]): void
 
 /**
  * Full-text search over mods (name, notes, tags), plugins and files (JSON, see
@@ -231,6 +432,9 @@ export declare function searchAll(handle: number, query: string, limit: number):
 
 /** Files whose path contains `query` (case-insensitive). */
 export declare function searchFiles(handle: number, query: string, limit: number): Array<TreeEntry>
+
+/** Makes `name` the selected profile in `ModOrganizer.ini`. */
+export declare function selectProfile(dir: string, name: string): void
 
 /** LOOT result (JSON, see `LootReport`), or the reason it is missing. */
 export declare function sessionLootReport(handle: number): unknown
@@ -244,6 +448,24 @@ export declare function sessionSkseReport(handle: number, target?: string | unde
 /** Overlay deletion markers in the overwrite folder (scanned fresh). */
 export declare function sessionWhiteouts(handle: number): unknown
 
+/** Collapses or expands every separator. */
+export declare function setAllCollapsed(handle: number, collapsed: boolean): number
+
+/**
+ * Collapses or expands separators/groups (full-list indices). Returns the number of
+ * visible rows.
+ */
+export declare function setCollapsed(handle: number, indices: Array<number>, collapsed: boolean): number
+
+/**
+ * Focus mode: shows only the given mods and every mod in a file conflict with them.
+ * An empty list ends focus mode. Returns the number of visible rows.
+ */
+export declare function setFocus(handle: number, indices: Array<number>): number
+
+/** Turns a separator into a mod group or back. */
+export declare function setGroup(handle: number, index: number, group: boolean): Promise<EditResult>
+
 /**
  * Filters the mod list: `text` matches names, tags, notes and plugin names; `flags`
  * (see `ModFlag`) keeps only mods with at least one of the flags. Returns the number of
@@ -255,6 +477,12 @@ export declare function setModFilter(handle: number, text: string, flags?: numbe
 export declare function setModNotes(handle: number, index: number, notes: string): void
 
 /**
+ * Enables or disables mods (full-list indices). A group or separator in the selection
+ * applies to all mods of its block.
+ */
+export declare function setModsEnabled(handle: number, indices: Array<number>, enabled: boolean): Promise<EditResult>
+
+/**
  * Sorts the filtered mod list by a column: `priority` (default), `name`, `conflicts`,
  * `state`, `category`, `version`, `nexus`; `desc` reverses it. Any order other than
  * priority hides separators. Returns the number of visible rows.
@@ -264,6 +492,9 @@ export declare function setModSort(handle: number, key: string, desc?: boolean |
 /** Replaces the tags of a mod (trimmed, deduplicated, empty ones dropped). */
 export declare function setModTags(handle: number, index: number, tags: Array<string>): void
 
+/** Pins or unpins mods (by full-list index); returns the pinned rows. */
+export declare function setPinned(handle: number, indices: Array<number>, pinned: boolean): Array<ModRow>
+
 /**
  * Filters the plugin list. `mode`: `all`, `active`, `problems` (missing/late masters,
  * read errors), `loot` (LOOT warnings/errors or dirty), `conflicts` (loses records),
@@ -272,11 +503,22 @@ export declare function setModTags(handle: number, index: number, tags: Array<st
 export declare function setPluginFilter(handle: number, text: string, mode?: string | undefined | null): number
 
 /**
+ * Activates or deactivates plugins (by name). Implicitly active plugins cannot be
+ * changed. Returns how many changed. Re-run the analysis afterwards.
+ */
+export declare function setPluginsActive(handle: number, names: Array<string>, active: boolean): number
+
+/**
  * Sorts the filtered plugin list by a column: `index` (load order, default), `name`,
  * `type`, `records`, `conflicts`, `state`, `mod`; `desc` reverses it. Returns the number
  * of visible rows.
  */
 export declare function setPluginSort(handle: number, key: string, desc?: boolean | undefined | null): number
+
+export declare function setProfileSettings(dir: string, name: string, localSettings: boolean, localSaves: boolean): void
+
+/** Sets the nesting level of a separator. */
+export declare function setSeparatorDepth(handle: number, index: number, depth: number): Promise<EditResult>
 
 /**
  * Whether overlay deployment can work here (Linux user namespaces, AppArmor) and, if
@@ -308,3 +550,11 @@ export declare function treeStats(dir: string, profile?: string | undefined | nu
 
 /** Returns the addon version; used as a smoke test by the IPC layer. */
 export declare function version(): string
+
+/** Whether the session's instance can be edited right now (for the read-only banner). */
+export declare function writeStatus(handle: number): WriteStatus
+
+export interface WriteStatus {
+  readOnly: boolean
+  reason?: string
+}

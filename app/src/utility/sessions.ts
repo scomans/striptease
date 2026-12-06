@@ -33,6 +33,36 @@ export function closeSession(handle: number): void {
   native.closeSession(handle);
 }
 
+/**
+ * After an edit through `handle`: MCP sessions of the same instance hold an old
+ * snapshot, close them (they are reopened on demand). Returns `value` for chaining.
+ */
+export function edited<T>(handle: number, value: T): T {
+  const e = sessions.get(handle);
+  if (e) {
+    const k = key(e.result.instanceDir);
+    for (const [h, o] of sessions) {
+      if (h !== handle && o.owner === 'mcp' && key(o.result.instanceDir) === k) closeSession(h);
+    }
+  }
+  return value;
+}
+
+/** The same for edits by instance folder (profiles, executables). */
+export function editedInstance(dir: string): void {
+  const k = key(dir);
+  for (const [h, o] of sessions) {
+    if (o.owner === 'mcp' && key(o.result.instanceDir) === k) closeSession(h);
+  }
+}
+
+/** LOOT sort of the session's plugins with the downloaded masterlist. */
+export async function lootSort(handle: number, apply: boolean): Promise<unknown> {
+  const e = sessions.get(handle);
+  const files = masterlistFiles(e ? isVr(e.result) : false);
+  return native.lootSortPlugins(handle, files.masterlist, files.prelude, apply);
+}
+
 /** Runs the analysis (cached in the session unless `force`). */
 export async function analyze(handle: number, force = false): Promise<AnalysisSummary> {
   const e = sessions.get(handle);
