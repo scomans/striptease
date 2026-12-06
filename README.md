@@ -47,6 +47,15 @@ Measurements: `STRIPTEASE_INSTANCE=<instance> pnpm selftest`, `pnpm bench`. Set
 Development builds on Linux link the system SQLite (`libsqlite3`); `pnpm build:native`
 compiles it in.
 
+## Credits
+
+- **PapaQuillish**: [MO2 Improved – Overall AIO QOL Plugin](https://www.nexusmods.com/skyrimspecialedition/mods/201313)
+  inspired many of the planned quality-of-life features (nested separators, mod groups,
+  focus mode, hover cards, download tags, SKSE log viewer and more). Only ideas are reused,
+  no code or assets.
+- **Mod Organizer 2** team and contributors: instance format, usvfs, overall design.
+- **MO2-LINT**: model for the Steam compatibility tool.
+
 ## License
 
 [GPL-3.0-or-later](LICENSE)
