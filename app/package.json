@@ -14,7 +14,8 @@
     "format:check": "prettier --check .",
     "start": "pnpm build && electron . --ozone-platform=x11",
     "selftest": "pnpm build && electron . --ozone-platform=x11 --selftest",
-    "bench": "pnpm build && electron . --ozone-platform=x11 --bench"
+    "bench": "pnpm build && electron . --ozone-platform=x11 --bench",
+    "test:mcp": "node scripts/mcp-e2e.mjs"
   },
   "devDependencies": {
     "@angular/build": "^22.3.0",

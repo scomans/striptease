@@ -1,0 +1,293 @@
+// End-to-end test of the change-set flow over MCP (Phase 3), with the official SDK client:
+// propose a change set, ask to apply it, approve it as the UI would, check the files, undo.
+// Also: reject with a note, auto-apply under the autonomy setting, ask_user, validation
+// errors and the MO2 Improved snapshot import.
+//
+// Only runs against a test copy of an instance (a folder with a STRIPTEASE_TEST_COPY
+// marker) and with STRIPTEASE_CONFIG_DIR set, so neither the real instance nor the real
+// app configuration is touched.
+//
+//   STRIPTEASE_CONFIG_DIR=/tmp/cfg STRIPTEASE_TEST_INSTANCE=/tmp/inst pnpm test:mcp
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+
+import type { BackupInfo, ChangeSet } from '../shared/backend-api';
+import * as changes from './changes';
+import { startMcpServer } from './mcp';
+import { native } from './native';
+import { openUiSession } from './sessions';
+
+const dir = process.env.STRIPTEASE_TEST_INSTANCE ?? '';
+if (!dir || !existsSync(join(dir, 'STRIPTEASE_TEST_COPY'))) {
+  console.error('STRIPTEASE_TEST_INSTANCE must point to a test copy (with a STRIPTEASE_TEST_COPY file)');
+  process.exit(2);
+}
+if (!process.env.STRIPTEASE_CONFIG_DIR) {
+  console.error('set STRIPTEASE_CONFIG_DIR to a test folder');
+  process.exit(2);
+}
+
+const report: Record<string, unknown> = { instance: dir };
+const checks: { name: string; ok: boolean; detail?: unknown }[] = [];
+function check(name: string, ok: boolean, detail?: unknown) {
+  checks.push({ name, ok, ...(detail === undefined ? {} : { detail }) });
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || detail === undefined ? '' : ' ' + JSON.stringify(detail)}`);
+}
+
+type Entry = { name: string; state: string };
+function modlist(profileDir: string): Entry[] {
+  return readFileSync(join(profileDir, 'modlist.txt'), 'utf8')
+    .split(/\r?\n/)
+    .filter((l) => /^[+\-*]/.test(l))
+    .map((l) => ({ state: l[0]!, name: l.slice(1) }));
+}
+function activePlugins(profileDir: string): string[] {
+  return readFileSync(join(profileDir, 'plugins.txt'), 'utf8')
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith('*'))
+    .map((l) => l.slice(1));
+}
+const indexOf = (l: Entry[], name: string) => l.findIndex((e) => e.name === name);
+
+async function main() {
+  const ui = await openUiSession(dir);
+  const profileDir = join(dir, 'profiles', ui.profile);
+  report['profile'] = ui.profile;
+
+  const info = await startMcpServer(0);
+  const client = new Client({ name: 'striptease-e2e', version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(info.url), {
+      requestInit: { headers: { authorization: `Bearer ${info.token}`, 'x-striptease-instance': dir } },
+    }),
+  );
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean };
+    const text = r.content.map((c) => c.text).join('\n');
+    let json: unknown = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      // error texts are plain
+    }
+    return { isError: !!r.isError, text, json: json as Record<string, unknown> };
+  };
+  /** Waits until the AI's apply request shows up in the UI state, then decides like the UI. */
+  const decideWhenRequested = async (id: number, decide: () => Promise<unknown>) => {
+    for (let i = 0; i < 200; i++) {
+      const st = await changes.state(dir);
+      if (st.requested.includes(id)) {
+        await decide();
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return false;
+  };
+
+  const tools = (await client.listTools()).tools.map((t) => t.name);
+  const wanted = [
+    'propose_change_set',
+    'propose_mod_order',
+    'propose_loot_rules',
+    'apply_change_set',
+    'get_change_set',
+    'list_change_sets',
+    'loot_rules',
+    'ask_user',
+    'list_backups',
+  ];
+  check(
+    'tools listed',
+    wanted.every((t) => tools.includes(t)),
+    wanted.filter((t) => !tools.includes(t)),
+  );
+
+  // ----- pick two neighbouring enabled mods and two active plugins ------------------------
+  const before = modlist(profileDir);
+  let a = -1;
+  for (let i = before.length - 2; i >= 0; i--) {
+    const x = before[i]!;
+    const y = before[i + 1]!;
+    if (x.state === '+' && y.state === '+' && !x.name.endsWith('_separator') && !y.name.endsWith('_separator')) {
+      a = i;
+      break;
+    }
+  }
+  if (a < 0) throw new Error('no two neighbouring enabled mods');
+  // modlist.txt lists the highest priority first: A (above) wins over B.
+  const modA = before[a]!.name;
+  const modB = before[a + 1]!.name;
+  const plugins = activePlugins(profileDir).filter((p) => p.toLowerCase().endsWith('.esp'));
+  const p1 = plugins.at(-2)!;
+  const p2 = plugins.at(-1)!;
+  report['picked'] = { modA, modB, p1, p2 };
+
+  // ----- 1. propose, ask to apply, approve, check, undo -----------------------------------
+  let t0 = performance.now();
+  const proposed = await call('propose_change_set', {
+    title: 'E2E: let B win over A and keep p2 after p1',
+    reason: 'End-to-end test of the change-set flow.',
+    operations: [
+      { op: 'moveMods', mods: [modA], losesTo: modB, reason: `${modB} should overwrite ${modA}` },
+      { op: 'addLootRule', plugin: p2, loadAfter: [p1], reason: `${p2} patches records of ${p1}` },
+    ],
+  });
+  report['proposeMs'] = Math.round(performance.now() - t0);
+  const id = Number(proposed.json?.['id']);
+  check('proposed as pending', !proposed.isError && proposed.json?.['status'] === 'pending', proposed.text);
+  const preview = proposed.json?.['preview'] as { modsMoved: string[]; lootRulesAdded: string[]; size: number } | undefined;
+  check('preview shows the move and the rule', !!preview?.modsMoved.includes(modA) && !!preview?.lootRulesAdded.includes(p2), preview);
+  check('nothing written before approval', JSON.stringify(modlist(profileDir)) === JSON.stringify(before));
+
+  t0 = performance.now();
+  const [applied, seen] = await Promise.all([
+    call('apply_change_set', { id, waitSeconds: 30 }),
+    decideWhenRequested(id, () => changes.apply(dir, id, 'user')),
+  ]);
+  report['approveAndApplyMs'] = Math.round(performance.now() - t0);
+  check('UI saw the apply request', seen);
+  check('apply_change_set returns applied', applied.json?.['status'] === 'applied', applied.text);
+  const after = modlist(profileDir);
+  check('B now wins over A', indexOf(after, modB) < indexOf(after, modA) && indexOf(after, modA) === indexOf(after, modB) + 1, {
+    a: indexOf(after, modA),
+    b: indexOf(after, modB),
+  });
+  check('only these two swapped', after.length === before.length && after.filter((e, i) => before[i]!.name !== e.name).length === 2);
+  const rulesFile = join(dir, '.striptease', 'loot-rules.json');
+  const userlist = join(dir, '.striptease', 'loot-userlist.yaml');
+  check('LOOT rule stored', existsSync(rulesFile) && readFileSync(rulesFile, 'utf8').includes(p2));
+  check('userlist carries the reason', existsSync(userlist) && readFileSync(userlist, 'utf8').includes(`patches records of ${p1}`));
+  const cs = await changes.get(dir, id);
+  check('snapshot recorded', !!cs.snapshotId);
+  const backups = await call('list_backups', {});
+  const list = backups.json as unknown as (BackupInfo & { createdAt: string })[];
+  check('list_backups shows the automatic snapshot', Array.isArray(list) && list.some((b) => b.changeSet === id && b.kind === 'auto'));
+
+  t0 = performance.now();
+  const undone = await changes.undo(dir, id, 'user');
+  report['undoMs'] = Math.round(performance.now() - t0);
+  check('undo status', undone.status === 'undone', undone.status);
+  check('mod list back as before', JSON.stringify(modlist(profileDir)) === JSON.stringify(before));
+  check('LOOT rule removed again', !existsSync(rulesFile) && !existsSync(userlist));
+
+  // ----- 2. reject with a note --------------------------------------------------------------
+  const p2nd = await call('propose_mod_order', {
+    title: 'E2E: to be rejected',
+    reason: 'Test',
+    moves: [{ mods: [modA], losesTo: modB, reason: 'test' }],
+  });
+  const id2 = Number(p2nd.json?.['id']);
+  check('propose_mod_order', !p2nd.isError && p2nd.json?.['status'] === 'pending', p2nd.text);
+  const [rejected] = await Promise.all([
+    call('apply_change_set', { id: id2, waitSeconds: 30 }),
+    decideWhenRequested(id2, () => changes.reject(dir, id2, 'user', 'keep the current order')),
+  ]);
+  check(
+    'rejection reaches the AI with the note',
+    rejected.json?.['status'] === 'rejected' && rejected.text.includes('keep the current order'),
+    rejected.text,
+  );
+  check('nothing changed after reject', JSON.stringify(modlist(profileDir)) === JSON.stringify(before));
+
+  // ----- 3. autonomy: small sets apply at once ----------------------------------------------
+  changes.setAutonomy(dir, { level: 'small', maxSize: 5 });
+  const auto = await call('propose_change_set', {
+    title: 'E2E: small set',
+    reason: 'Autonomy test',
+    operations: [{ op: 'moveMods', mods: [modA], losesTo: modB }],
+  });
+  check('small set applied at once', auto.json?.['status'] === 'applied', auto.text);
+  const big = await call('propose_change_set', {
+    title: 'E2E: disables something',
+    reason: 'Autonomy test',
+    operations: [{ op: 'enableMods', mods: [modB], enabled: false }],
+  });
+  check('disabling still waits for approval', big.json?.['status'] === 'pending', big.text);
+  if (big.json?.['id']) await changes.reject(dir, Number(big.json['id']), 'user', 'test');
+  await changes.undo(dir, Number(auto.json?.['id']), 'user');
+  changes.setAutonomy(dir, { level: 'propose', maxSize: 5 });
+  check(
+    'autonomy stored outside the instance',
+    existsSync(join(process.env.STRIPTEASE_CONFIG_DIR!, 'ai.json')) && !existsSync(join(dir, 'ai.json')),
+  );
+  check('mod list back after auto + undo', JSON.stringify(modlist(profileDir)) === JSON.stringify(before));
+
+  // ----- 4. validation -------------------------------------------------------------------------
+  const bad = await call('propose_change_set', {
+    title: 'E2E: invalid',
+    reason: 'Test',
+    operations: [{ op: 'moveMods', mods: ['No Such Mod 123'], winsOver: modB }],
+  });
+  check('unknown mod is an error', bad.isError, bad.text);
+  const cycle = await call('propose_loot_rules', {
+    title: 'E2E: cycle',
+    reason: 'Test',
+    rules: [
+      { plugin: p1, loadAfter: [p2], reason: 'a' },
+      { plugin: p2, loadAfter: [p1], reason: 'b' },
+    ],
+    sort: false,
+  });
+  check('rule cycle is an error', cycle.isError, cycle.text);
+
+  // ----- 5. ask_user -------------------------------------------------------------------------
+  const [asked] = await Promise.all([
+    call('ask_user', { question: 'Prefer the darker texture?', choices: ['Yes', 'No'], waitSeconds: 30 }),
+    (async () => {
+      for (let i = 0; i < 200; i++) {
+        const q = (await changes.state(dir)).questions.find((x) => x.status === 'open');
+        if (q) return changes.answer(q.id, 'Yes');
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    })(),
+  ]);
+  check('ask_user gets the answer', asked.json?.['status'] === 'answered' && asked.json?.['answer'] === 'Yes', asked.text);
+
+  // ----- 6. MO2 Improved snapshots are offered once and imported ------------------------------
+  const snapDir = join(profileDir, 'mo2_improved_snapshots');
+  mkdirSync(snapDir, { recursive: true });
+  writeFileSync(
+    join(snapDir, 'e2e.json'),
+    JSON.stringify({
+      name: 'E2E snapshot',
+      note: 'from the test',
+      created: '2026-01-02T03:04:05',
+      source: 'manual',
+      mods: [...before].reverse().map((e) => [e.name, e.state === '+']),
+      plugins: activePlugins(profileDir).map((p) => [p, true]),
+    }),
+  );
+  const offered = native.mo2ImprovedSnapshotsOffer(ui.handle);
+  check('MO2 Improved snapshot offered', offered === 1, offered);
+  native.importMo2ImprovedSnapshots(ui.handle, true);
+  const all = native.backupsList(ui.handle) as BackupInfo[];
+  check(
+    'imported as a backup',
+    all.some((b) => b.kind === 'imported' && b.name === 'E2E snapshot'),
+  );
+  check('offered only once', native.mo2ImprovedSnapshotsOffer(ui.handle) === 0);
+  rmSync(snapDir, { recursive: true, force: true });
+
+  const history = (await changes.list(dir, false, 20)) as ChangeSet[];
+  report['history'] = history.map((c) => ({ id: c.id, status: c.status, title: c.title }));
+  report['checks'] = checks;
+  report['ok'] = checks.every((c) => c.ok);
+  await client.close();
+  console.log(
+    JSON.stringify({
+      ok: report['ok'],
+      timings: { proposeMs: report['proposeMs'], approveAndApplyMs: report['approveAndApplyMs'], undoMs: report['undoMs'] },
+    }),
+  );
+  writeFileSync(join(process.env.STRIPTEASE_CONFIG_DIR!, 'mcp-e2e-report.json'), JSON.stringify(report, null, 2));
+  process.exit(report['ok'] ? 0 : 1);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
