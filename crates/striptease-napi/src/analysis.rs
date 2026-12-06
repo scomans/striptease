@@ -213,9 +213,8 @@ pub fn analyze_session(
                     language: language.unwrap_or_else(|| "en".into()),
                 };
                 let a = Arc::new(striptease_analysis::analyze(&s.profile, &opts));
-                let visible = (0..a.plugins.plugins.len() as u32).collect();
-                *s.plugin_visible.write().map_err(err)? = visible;
                 *s.analysis.write().map_err(err)? = Some(a.clone());
+                apply_plugin_filter(&s, &a)?;
                 compute_flags(&s)?;
                 a
             }
@@ -246,7 +245,9 @@ pub fn mod_flag_counts(handle: u32) -> napi::Result<Vec<u32>> {
 /// and plugin names (case-insensitive); with `flags` set only mods having at least one
 /// of the flags remain (separators are hidden then). Returns the number of visible rows.
 pub(crate) fn apply_mod_filter(s: &Session, text: &str, flags: u32) -> napi::Result<u32> {
-    let visible = filter_mods(s, text, flags)?;
+    let mut visible = filter_mods(s, text, flags)?;
+    let (key, desc) = s.mod_sort.read().map_err(err)?.clone();
+    sort_mods(s, &mut visible, &key, desc)?;
     let n = visible.len() as u32;
     *s.visible.write().map_err(err)? = visible;
     *s.filter.write().map_err(err)? = (text.to_string(), flags);
@@ -291,6 +292,82 @@ pub(crate) fn filter_mods(s: &Session, text: &str, flags: u32) -> napi::Result<V
         .map(|i| i as u32)
         .collect();
     Ok(visible)
+}
+
+/// How bad a mod's state flags are (higher = worse), for sorting by state.
+fn mod_severity(f: u32) -> u32 {
+    [
+        (flag::SKSE_BROKEN, 16),
+        (flag::PLUGIN_PROBLEM, 8),
+        (flag::DIRTY, 4),
+        (flag::LOOT_WARNING, 2),
+        (flag::HAS_NOTES, 1),
+    ]
+    .iter()
+    .filter(|(bit, _)| f & bit != 0)
+    .map(|(_, w)| w)
+    .sum()
+}
+
+/// Sorts full-list mod indices in place (see [`crate::set_mod_sort`]). Ties keep the
+/// priority order; "worst first" columns (state, conflicts) put problems first ascending.
+fn sort_mods(s: &Session, visible: &mut Vec<u32>, key: &str, desc: bool) -> napi::Result<()> {
+    let mods = &s.profile.mods;
+    if key.is_empty() || key == "priority" {
+        if desc {
+            visible.reverse();
+        }
+        return Ok(());
+    }
+    visible.retain(|&i| !mods[i as usize].is_separator);
+    let flags = s.flags.read().map_err(err)?;
+    let notes = s.annotations.read().map_err(err)?;
+    let lower = |t: &str| t.to_lowercase();
+    // Precomputed keys: string keys sort with empty values last.
+    enum K {
+        Num(i64),
+        Text(bool, String),
+    }
+    let mut keyed: Vec<(K, u32)> = visible
+        .iter()
+        .map(|&i| {
+            let m = &mods[i as usize];
+            let k = match key {
+                "name" => K::Text(false, lower(&m.name)),
+                "conflicts" => K::Num(-(i64::from(m.losing) * 1_000_000 + i64::from(m.winning))),
+                "state" => K::Num(-i64::from(mod_severity(
+                    flags.get(i as usize).copied().unwrap_or(0),
+                ))),
+                "category" => {
+                    let tags = notes
+                        .get(&m.name)
+                        .map(|a| a.tags.join(" "))
+                        .unwrap_or_default();
+                    let cat = m
+                        .meta
+                        .primary_category
+                        .and_then(|c| s.categories.get(&c).cloned())
+                        .unwrap_or_default();
+                    let t = lower(format!("{tags} {cat}").trim());
+                    K::Text(t.is_empty(), t)
+                }
+                "version" => K::Text(m.meta.version.is_empty(), lower(&m.meta.version)),
+                "nexus" => K::Num(m.meta.mod_id.unwrap_or(i64::MAX)),
+                _ => K::Num(0),
+            };
+            (k, i)
+        })
+        .collect();
+    keyed.sort_by(|(a, ia), (b, ib)| {
+        let primary = match (a, b) {
+            (K::Num(x), K::Num(y)) => x.cmp(y),
+            (K::Text(ea, x), K::Text(eb, y)) => ea.cmp(eb).then_with(|| x.cmp(y)),
+            _ => std::cmp::Ordering::Equal,
+        };
+        (if desc { primary.reverse() } else { primary }).then(ia.cmp(ib))
+    });
+    *visible = keyed.into_iter().map(|(_, i)| i).collect();
+    Ok(())
 }
 
 // ----- notes and tags ------------------------------------------------------------------
@@ -619,10 +696,93 @@ fn filter_plugins(a: &ProfileAnalysis, text: &str, mode: &str) -> Vec<u32> {
 pub fn set_plugin_filter(handle: u32, text: String, mode: Option<String>) -> napi::Result<u32> {
     let s = session(handle)?;
     let a = analysis(&s)?;
-    let visible = filter_plugins(&a, &text, mode.as_deref().unwrap_or(""));
+    *s.plugin_filter.write().map_err(err)? = (text, mode.unwrap_or_default());
+    apply_plugin_filter(&s, &a)
+}
+
+/// Sorts the filtered plugin list by a column: `index` (load order, default), `name`,
+/// `type`, `records`, `conflicts`, `state`, `mod`; `desc` reverses it. Returns the number
+/// of visible rows.
+#[napi(catch_unwind)]
+pub fn set_plugin_sort(handle: u32, key: String, desc: Option<bool>) -> napi::Result<u32> {
+    let s = session(handle)?;
+    let a = analysis(&s)?;
+    *s.plugin_sort.write().map_err(err)? = (key, desc.unwrap_or(false));
+    apply_plugin_filter(&s, &a)
+}
+
+/// Re-applies the session's plugin filter and sort.
+fn apply_plugin_filter(s: &Session, a: &ProfileAnalysis) -> napi::Result<u32> {
+    let (text, mode) = s.plugin_filter.read().map_err(err)?.clone();
+    let (key, desc) = s.plugin_sort.read().map_err(err)?.clone();
+    let mut visible = filter_plugins(a, &text, &mode);
+    sort_plugins(a, &mut visible, &key, desc);
     let n = visible.len() as u32;
     *s.plugin_visible.write().map_err(err)? = visible;
     Ok(n)
+}
+
+/// Sorts load-order indices in place; ties keep the load order.
+fn sort_plugins(a: &ProfileAnalysis, visible: &mut [u32], key: &str, desc: bool) {
+    if key.is_empty() || key == "index" {
+        if desc {
+            visible.reverse();
+        }
+        return;
+    }
+    let plugins = &a.plugins.plugins;
+    let loot = loot_by_name(a);
+    let severity = |p: &striptease_analysis::striptease_plugins::PluginInfo| -> i64 {
+        let lp = loot.get(&p.name.to_lowercase()).filter(|_| p.active);
+        let mut v = 0;
+        if p.has_problem() {
+            v += 16;
+        }
+        match lp.and_then(|l| l.worst()) {
+            Some(Severity::Error) => v += 8,
+            Some(Severity::Warn) => v += 4,
+            _ => {}
+        }
+        if lp.is_some_and(|l| !l.dirty.is_empty()) {
+            v += 2;
+        }
+        if !p.is_light && p.esl_eligible {
+            v += 1;
+        }
+        v
+    };
+    let mut keyed: Vec<(i64, String, u32)> = visible
+        .iter()
+        .map(|&i| {
+            let p = &plugins[i as usize];
+            let (n, t) = match key {
+                "name" => (0, p.name.to_lowercase()),
+                "type" => (
+                    -(i64::from(p.is_master) * 2 + i64::from(p.is_light)),
+                    String::new(),
+                ),
+                "records" => (i64::from(p.records), String::new()),
+                "conflicts" => (
+                    -(i64::from(p.loses) * 1_000_000 + i64::from(p.wins)),
+                    String::new(),
+                ),
+                "state" => (-severity(p), String::new()),
+                "mod" => (
+                    i64::from(p.origin.is_none()),
+                    p.origin.as_deref().unwrap_or("").to_lowercase(),
+                ),
+                _ => (0, String::new()),
+            };
+            (n, t, i)
+        })
+        .collect();
+    keyed.sort_by(|(na, ta, ia), (nb, tb, ib)| {
+        let primary = na.cmp(nb).then_with(|| ta.cmp(tb));
+        (if desc { primary.reverse() } else { primary }).then(ia.cmp(ib))
+    });
+    for (slot, (_, _, i)) in visible.iter_mut().zip(keyed) {
+        *slot = i;
+    }
 }
 
 #[napi(object)]

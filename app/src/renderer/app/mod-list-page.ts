@@ -5,13 +5,32 @@
 // are cancelled or ignored.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 
-import { type BackendApi, type ModDetails, ModFlag, type ModRow, type OpenResult, flagCount } from '../../shared/backend-api';
+import {
+  type BackendApi,
+  type ModDetails,
+  ModFlag,
+  type ModRow,
+  type ModSortKey,
+  type OpenResult,
+  flagCount,
+} from '../../shared/backend-api';
 import type { Client } from '../../shared/rpc';
 import { Backend, Themes } from './services';
 import { type Range, VirtualList } from './virtual-list';
 import { Workspace } from './workspace';
 
 /** Quick filters above the list (a mod matches if it has any selected flag). */
+/** Header columns; each sorts the list in the backend. */
+const MOD_COLUMNS: { key: ModSortKey; label: string; cls: string }[] = [
+  { key: 'priority', label: '#', cls: 'c-prio' },
+  { key: 'name', label: 'Mod', cls: 'c-name' },
+  { key: 'conflicts', label: 'Conflicts', cls: 'c-conf' },
+  { key: 'state', label: 'State', cls: 'c-state' },
+  { key: 'category', label: 'Category / tags', cls: 'c-cat' },
+  { key: 'version', label: 'Version', cls: 'c-ver' },
+  { key: 'nexus', label: 'Nexus ID', cls: 'c-id' },
+];
+
 const CHIPS: { flag: number; label: string }[] = [
   { flag: ModFlag.SkseBroken, label: 'SKSE broken' },
   { flag: ModFlag.PluginProblem, label: 'Plugin problems' },
@@ -57,8 +76,17 @@ const CHUNK = 100;
       </span>
     </div>
     <div class="header cols" role="row">
-      <span class="c-prio">#</span><span class="c-name">Mod</span><span class="c-conf">Conflicts</span><span class="c-state">State</span
-      ><span class="c-cat">Category / tags</span><span class="c-ver">Version</span><span class="c-id">Nexus ID</span>
+      @for (c of columns; track c.key) {
+        <button
+          type="button"
+          [class]="'sort ' + c.cls"
+          [attr.aria-sort]="sort().key === c.key ? (sort().desc ? 'descending' : 'ascending') : null"
+          [title]="c.key === 'priority' ? 'MO2 order (with separators)' : 'Sort by ' + c.label + ' (hides separators)'"
+          (click)="sortBy(c.key)"
+        >
+          {{ c.label }}<span class="arrow">{{ sort().key === c.key ? (sort().desc ? '▼' : '▲') : '' }}</span>
+        </button>
+      }
     </div>
     <st-virtual-list class="list" [count]="count()" [rowHeight]="themes.rowHeight()" (rangeChange)="load($event)">
       <ng-template let-i>
@@ -256,6 +284,24 @@ const CHUNK = 100;
       padding: 0 var(--st-space-3);
       height: 100%;
     }
+    .header .sort {
+      all: unset;
+      cursor: pointer;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      user-select: none;
+    }
+    .header .sort:hover,
+    .header .sort:focus-visible {
+      color: var(--st-color-fg);
+    }
+    .arrow {
+      display: inline-block;
+      width: 1.2em;
+      font-size: 0.8em;
+      padding-left: 2px;
+    }
     .cols > span {
       overflow: hidden;
       text-overflow: ellipsis;
@@ -442,6 +488,8 @@ export class ModListPage {
   readonly rows = signal<(ModRow | undefined)[]>([]);
   readonly filter = signal('');
   readonly flags = signal(0);
+  readonly sort = signal<{ key: ModSortKey; desc: boolean }>({ key: 'priority', desc: false });
+  readonly columns = MOD_COLUMNS;
   readonly selected = signal<ModRow | null>(null);
   readonly details = signal<ModDetails | null>(null);
   readonly visibleLabel = computed(() => {
@@ -500,6 +548,19 @@ export class ModListPage {
     this.count.set(count);
     this.list().resetRange();
     void this.load(this.lastRange.end > 0 ? this.lastRange : { start: 0, end: Math.min(count, 60) });
+  }
+
+  /** Header click: sort by the column, a second click reverses it (in the backend). */
+  async sortBy(key: ModSortKey) {
+    this.sort.update((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: false }));
+    const client = this.client ?? (await this.backend.ready);
+    const gen = ++this.generation;
+    const { desc } = this.sort();
+    const n = await client.setModSort(this.session().handle, key, desc);
+    if (gen !== this.generation) return;
+    this.lastRange = { start: 0, end: 0 };
+    this.list().scrollToIndex(0);
+    this.reset(n);
   }
 
   setFilter(text: string) {

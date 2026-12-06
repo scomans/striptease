@@ -18,6 +18,11 @@ export type {
   TreeEntry,
 } from './native';
 
+/** Mod list columns the backend can sort by (`priority` = MO2 order, keeps separators). */
+export type ModSortKey = 'priority' | 'name' | 'conflicts' | 'state' | 'category' | 'version' | 'nexus';
+/** Plugin list columns the backend can sort by (`index` = load order). */
+export type PluginSortKey = 'index' | 'name' | 'type' | 'records' | 'conflicts' | 'state' | 'mod';
+
 /** Per-mod state flags (bit values match `analysis::flag` in crates/striptease-napi). */
 export const ModFlag = {
   SkseBroken: 1 << 0,
@@ -312,6 +317,7 @@ export type BackendApi = {
   closeSession(handle: number): void;
   modRows(handle: number, start: number, count: number): N.ModRow[];
   setModFilter(handle: number, text: string, flags?: number): number;
+  setModSort(handle: number, key: ModSortKey, desc: boolean): number;
   modConflicts(handle: number, index: number): N.ModConflicts;
   treeChildren(handle: number, path: string): N.TreeEntry[];
   searchFiles(handle: number, query: string, limit: number): N.TreeEntry[];
@@ -330,6 +336,7 @@ export type BackendApi = {
   allTags(handle: number): N.TagCount[];
   pluginRows(handle: number, start: number, count: number): N.PluginRow[];
   setPluginFilter(handle: number, text: string, mode?: PluginFilterMode): number;
+  setPluginSort(handle: number, key: PluginSortKey, desc: boolean): number;
   pluginDetails(handle: number, index: number): PluginDetails;
   skseReport(handle: number, target?: string): SkseReport;
   lootReport(handle: number): LootResult;

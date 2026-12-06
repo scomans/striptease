@@ -254,6 +254,13 @@ export declare function setModFilter(handle: number, text: string, flags?: numbe
 /** Stores the notes of a mod in the knowledge base (`.striptease/`, never in MO2 files). */
 export declare function setModNotes(handle: number, index: number, notes: string): void
 
+/**
+ * Sorts the filtered mod list by a column: `priority` (default), `name`, `conflicts`,
+ * `state`, `category`, `version`, `nexus`; `desc` reverses it. Any order other than
+ * priority hides separators. Returns the number of visible rows.
+ */
+export declare function setModSort(handle: number, key: string, desc?: boolean | undefined | null): number
+
 /** Replaces the tags of a mod (trimmed, deduplicated, empty ones dropped). */
 export declare function setModTags(handle: number, index: number, tags: Array<string>): void
 
@@ -263,6 +270,13 @@ export declare function setModTags(handle: number, index: number, tags: Array<st
  * `eslEligible`. Returns the number of visible rows.
  */
 export declare function setPluginFilter(handle: number, text: string, mode?: string | undefined | null): number
+
+/**
+ * Sorts the filtered plugin list by a column: `index` (load order, default), `name`,
+ * `type`, `records`, `conflicts`, `state`, `mod`; `desc` reverses it. Returns the number
+ * of visible rows.
+ */
+export declare function setPluginSort(handle: number, key: string, desc?: boolean | undefined | null): number
 
 /**
  * Whether overlay deployment can work here (Linux user namespaces, AppArmor) and, if

@@ -2,7 +2,7 @@
 // LOOT results. Filtering happens in the backend; the list fetches visible slices.
 import { ChangeDetectionStrategy, Component, effect, inject, signal, untracked, viewChild } from '@angular/core';
 
-import type { PluginDetails, PluginFilterMode, PluginRow } from '../../shared/backend-api';
+import type { PluginDetails, PluginFilterMode, PluginRow, PluginSortKey } from '../../shared/backend-api';
 import { RowCache } from './row-cache';
 import { Backend, Themes } from './services';
 import { VirtualList } from './virtual-list';
@@ -15,6 +15,17 @@ const MODES: { mode: PluginFilterMode; label: string }[] = [
   { mode: 'loot', label: 'LOOT warnings' },
   { mode: 'conflicts', label: 'Losing records' },
   { mode: 'eslEligible', label: 'Could be ESL' },
+];
+
+/** Header columns; each sorts the list in the backend. */
+const PLUGIN_COLUMNS: { key: PluginSortKey; label: string; cls: string }[] = [
+  { key: 'index', label: '#', cls: 'c-idx' },
+  { key: 'name', label: 'Plugin', cls: 'c-name' },
+  { key: 'type', label: 'Type', cls: 'c-flags' },
+  { key: 'records', label: 'Records', cls: 'c-rec' },
+  { key: 'conflicts', label: 'Conflicts', cls: 'c-conf' },
+  { key: 'state', label: 'State', cls: 'c-state' },
+  { key: 'mod', label: 'Mod', cls: 'c-mod' },
 ];
 
 @Component({
@@ -36,8 +47,17 @@ const MODES: { mode: PluginFilterMode; label: string }[] = [
       <span class="muted">{{ cache.count() }} plugins</span>
     </div>
     <div class="header cols">
-      <span class="c-idx">#</span><span class="c-name">Plugin</span><span class="c-flags">Type</span><span class="c-rec">Records</span
-      ><span class="c-conf">Conflicts</span><span class="c-state">State</span><span class="c-mod">Mod</span>
+      @for (c of columns; track c.key) {
+        <button
+          type="button"
+          [class]="'sort ' + c.cls"
+          [attr.aria-sort]="sort().key === c.key ? (sort().desc ? 'descending' : 'ascending') : null"
+          [title]="c.key === 'index' ? 'Load order' : 'Sort by ' + c.label"
+          (click)="sortBy(c.key)"
+        >
+          {{ c.label }}<span class="arrow">{{ sort().key === c.key ? (sort().desc ? '▼' : '▲') : '' }}</span>
+        </button>
+      }
     </div>
     @if (ws.analysis()) {
       <st-virtual-list class="list" [count]="cache.count()" [rowHeight]="themes.rowHeight()" (rangeChange)="cache.load($event)">
@@ -203,6 +223,24 @@ const MODES: { mode: PluginFilterMode; label: string }[] = [
       padding: 0 var(--st-space-3);
       height: 100%;
     }
+    .header .sort {
+      all: unset;
+      cursor: pointer;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      user-select: none;
+    }
+    .header .sort:hover,
+    .header .sort:focus-visible {
+      color: var(--st-color-fg);
+    }
+    .arrow {
+      display: inline-block;
+      width: 1.2em;
+      font-size: 0.8em;
+      padding-left: 2px;
+    }
     .cols > span {
       overflow: hidden;
       text-overflow: ellipsis;
@@ -321,6 +359,8 @@ export class PluginsPage {
   readonly text = signal('');
   readonly mode = signal<PluginFilterMode>('active');
   readonly selected = signal<PluginDetails | null>(null);
+  readonly sort = signal<{ key: PluginSortKey; desc: boolean }>({ key: 'index', desc: false });
+  readonly columns = PLUGIN_COLUMNS;
   readonly cache = new RowCache<PluginRow>(async (start, count, signal) => {
     const s = this.ws.session();
     if (!s) return [];
@@ -338,6 +378,20 @@ export class PluginsPage {
     if (!s) return;
     const gen = this.cache.begin();
     const n = await (await this.backend.ready).setPluginFilter(s.handle, this.text(), this.mode());
+    if (!this.cache.current(gen)) return;
+    this.cache.reset(n);
+    this.list()?.scrollToIndex(0);
+    this.list()?.resetRange();
+    void this.cache.load({ start: 0, end: Math.min(n, 60) });
+  }
+
+  /** Header click: sort by the column, a second click reverses it (in the backend). */
+  async sortBy(key: PluginSortKey) {
+    this.sort.update((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: false }));
+    const s = this.ws.session();
+    if (!s || !this.ws.analysis()) return;
+    const gen = this.cache.begin();
+    const n = await (await this.backend.ready).setPluginSort(s.handle, key, this.sort().desc);
     if (!this.cache.current(gen)) return;
     this.cache.reset(n);
     this.list()?.scrollToIndex(0);

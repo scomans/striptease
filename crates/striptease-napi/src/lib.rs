@@ -107,8 +107,14 @@ struct Session {
     annotations: RwLock<analysis::Annotations>,
     /// Result of `analyze_session`.
     analysis: RwLock<Option<Arc<striptease_analysis::ProfileAnalysis>>>,
-    /// Load-order indices that pass the plugin filter.
+    /// Mod list sort: column key (empty = priority) and direction.
+    mod_sort: RwLock<(String, bool)>,
+    /// Load-order indices that pass the plugin filter, in display order.
     plugin_visible: RwLock<Vec<u32>>,
+    /// Current plugin filter: text and mode.
+    plugin_filter: RwLock<(String, String)>,
+    /// Plugin list sort: column key (empty = load order) and direction.
+    plugin_sort: RwLock<(String, bool)>,
     /// Held while an analysis runs, so concurrent requests wait for it instead of
     /// running it twice.
     analyze_lock: Mutex<()>,
@@ -241,7 +247,10 @@ pub fn open_session(
             flags: RwLock::new(Vec::new()),
             annotations: RwLock::new(annotations),
             analysis: RwLock::new(None),
+            mod_sort: RwLock::new((String::new(), false)),
             plugin_visible: RwLock::new(Vec::new()),
+            plugin_filter: RwLock::new((String::new(), String::new())),
+            plugin_sort: RwLock::new((String::new(), false)),
             analyze_lock: Mutex::new(()),
         };
         analysis::compute_flags(&session)?;
@@ -360,6 +369,17 @@ pub fn mod_index(handle: u32, name: String) -> napi::Result<Option<u32>> {
 pub fn set_mod_filter(handle: u32, text: String, flags: Option<u32>) -> napi::Result<u32> {
     let s = session(handle)?;
     analysis::apply_mod_filter(&s, &text, flags.unwrap_or(0))
+}
+
+/// Sorts the filtered mod list by a column: `priority` (default), `name`, `conflicts`,
+/// `state`, `category`, `version`, `nexus`; `desc` reverses it. Any order other than
+/// priority hides separators. Returns the number of visible rows.
+#[napi(catch_unwind)]
+pub fn set_mod_sort(handle: u32, key: String, desc: Option<bool>) -> napi::Result<u32> {
+    let s = session(handle)?;
+    *s.mod_sort.write().map_err(err)? = (key, desc.unwrap_or(false));
+    let (text, flags) = s.filter.read().map_err(err)?.clone();
+    analysis::apply_mod_filter(&s, &text, flags)
 }
 
 #[napi(object)]
