@@ -37,8 +37,6 @@ pub struct AnalysisOptions {
 pub struct ModFindings {
     /// Worst SKSE state of the mod's winning DLLs (`None` = no SKSE plugins).
     pub skse: Option<SkseState>,
-    /// SKSE plugins of this mod break on the next game update.
-    pub skse_breaks_on_update: bool,
     /// Plugins this mod provides (winning files), by load-order index.
     pub plugins: Vec<u32>,
     pub plugin_problem: bool,
@@ -421,9 +419,6 @@ fn mod_findings(
         }
         let f = &mut out[i];
         f.skse = Some(f.skse.map_or(d.state, |s| s.min(d.state)));
-        if !d.state.is_broken() && d.target_state.is_some_and(SkseState::is_broken) {
-            f.skse_breaks_on_update = true;
-        }
     }
     let loot_by_name: HashMap<String, &striptease_loot::LootPlugin> = loot
         .map(|l| {

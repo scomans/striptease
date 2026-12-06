@@ -1,5 +1,5 @@
 // Dashboard of the opened profile (PLAN 4.6.10): mod states with counts (click → filtered
-// mod list), SKSE status incl. the next game update, plugins, LOOT, overwrite markers,
+// mod list), SKSE status, plugins, LOOT, overwrite markers,
 // system checks and the AI CLI entry points.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
@@ -16,12 +16,6 @@ interface StateTile {
 
 const TILES: StateTile[] = [
   { flag: ModFlag.SkseBroken, label: 'SKSE plugin broken', hint: 'Does not load on the installed game', tone: 'danger' },
-  {
-    flag: ModFlag.SkseBreaksOnUpdate,
-    label: 'Breaks on next update',
-    hint: 'Works now, lists fixed game versions',
-    tone: 'warning',
-  },
   { flag: ModFlag.PluginProblem, label: 'Plugin problems', hint: 'Missing or late masters, unreadable', tone: 'danger' },
   { flag: ModFlag.Dirty, label: 'Dirty plugins', hint: 'LOOT recommends cleaning', tone: 'warning' },
   { flag: ModFlag.LootWarning, label: 'LOOT warnings', hint: 'Warnings or errors from the masterlist', tone: 'warning' },
@@ -70,8 +64,6 @@ const TILES: StateTile[] = [
               </dd>
               <dt>Broken now</dt>
               <dd [class.bad]="a.skse.brokenMods > 0">{{ a.skse.brokenMods }} mods</dd>
-              <dt>After next update</dt>
-              <dd [class.warn]="a.skse.breakingOnUpdate > 0">{{ a.skse.breakingOnUpdate }} more mods break</dd>
             </dl>
             @if (a.skse.notes.length) {
               <ul class="notes">

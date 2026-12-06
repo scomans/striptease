@@ -73,7 +73,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       title: 'Instance overview',
       description:
         'Overview of an instance: profile, mod counts, game and SKSE version, Address Library, ' +
-        'number of mods per state (broken SKSE plugins, breaks on next update, plugin problems, dirty plugins, ' +
+        'number of mods per state (broken SKSE plugins, plugin problems, dirty plugins, ' +
         'LOOT warnings, updates available, …), plugin statistics, LOOT summary and overwrite markers.',
       inputSchema: { instanceDir, profile },
     },

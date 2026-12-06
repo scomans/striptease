@@ -21,7 +21,6 @@ export type {
 /** Per-mod state flags (bit values match `analysis::flag` in crates/striptease-napi). */
 export const ModFlag = {
   SkseBroken: 1 << 0,
-  SkseBreaksOnUpdate: 1 << 1,
   PluginProblem: 1 << 2,
   Dirty: 1 << 3,
   LootWarning: 1 << 4,
@@ -145,7 +144,6 @@ export interface AnalysisSummary {
     addressLibraryPresent: boolean;
     counts: Partial<Record<SkseState, number>>;
     brokenMods: number;
-    breakingOnUpdate: number;
     notes: string[];
   };
   loot:
@@ -212,7 +210,6 @@ export interface ModDetails {
   overwrittenBy: { name: string; files: number }[];
   findings: {
     skse: SkseState | null;
-    skseBreaksOnUpdate: boolean;
     plugins: {
       index: number;
       name: string;

@@ -14,7 +14,6 @@ import { Workspace } from './workspace';
 /** Quick filters above the list (a mod matches if it has any selected flag). */
 const CHIPS: { flag: number; label: string }[] = [
   { flag: ModFlag.SkseBroken, label: 'SKSE broken' },
-  { flag: ModFlag.SkseBreaksOnUpdate, label: 'Breaks on update' },
   { flag: ModFlag.PluginProblem, label: 'Plugin problems' },
   { flag: ModFlag.Dirty, label: 'Dirty' },
   { flag: ModFlag.LootWarning, label: 'LOOT' },
@@ -94,8 +93,6 @@ const CHUNK = 100;
                     title="An SKSE plugin of this mod does not load on the installed game. Select the mod for the reason."
                     >SKSE</span
                   >
-                } @else if (has(row.flags, F.SkseBreaksOnUpdate)) {
-                  <span class="badge warn" title="An SKSE plugin breaks on the next game update">update</span>
                 }
                 @if (has(row.flags, F.PluginProblem)) {
                   <span class="badge bad" title="Plugin with missing or late masters">plugin</span>
@@ -161,13 +158,9 @@ const CHUNK = 100;
                 <h3>Findings</h3>
                 <ul>
                   @for (dll of f.dlls; track dll.file) {
-                    <li
-                      [class.bad]="isBroken(dll.state)"
-                      [class.warn]="dll.targetState && isBroken(dll.targetState) && !isBroken(dll.state)"
-                    >
-                      SKSE {{ dll.name }}: {{ dll.state
-                      }}{{ dll.targetState && dll.targetState !== dll.state ? ' → ' + dll.targetState + ' after update' : '' }}
-                      @if (dll.reason ?? (dll.targetState && isBroken(dll.targetState) ? dll.targetReason : null); as why) {
+                    <li [class.bad]="isBroken(dll.state)">
+                      SKSE {{ dll.name }}: {{ dll.state }}
+                      @if (dll.reason; as why) {
                         <div class="why">{{ why }}</div>
                       }
                     </li>

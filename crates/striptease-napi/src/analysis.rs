@@ -22,7 +22,7 @@ use crate::{Job, Json, Session, err, session};
 /// see `ModFlag` in `backend-api.ts`).
 pub mod flag {
     pub const SKSE_BROKEN: u32 = 1 << 0;
-    pub const SKSE_BREAKS_ON_UPDATE: u32 = 1 << 1;
+    // 1 << 1 was "breaks on the next update"; the what-if lives on the SKSE page only.
     pub const PLUGIN_PROBLEM: u32 = 1 << 2;
     pub const DIRTY: u32 = 1 << 3;
     pub const LOOT_WARNING: u32 = 1 << 4;
@@ -85,9 +85,6 @@ pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
                     if state.is_broken() {
                         f |= flag::SKSE_BROKEN;
                     }
-                }
-                if x.skse_breaks_on_update {
-                    f |= flag::SKSE_BREAKS_ON_UPDATE;
                 }
                 if !x.plugins.is_empty() {
                     f |= flag::HAS_PLUGINS;
@@ -181,7 +178,6 @@ fn summary(s: &Session, a: &ProfileAnalysis) -> napi::Result<Value> {
             "addressLibraryPresent": r.address_library_present,
             "counts": r.counts,
             "brokenMods": r.broken_mods.len(),
-            "breakingOnUpdate": r.breaking_mods.len(),
             "notes": r.notes,
         },
         "loot": loot,
@@ -472,7 +468,6 @@ pub fn mod_details(handle: u32, index: u32) -> napi::Result<Json> {
         }
         findings = json!({
             "skse": x.skse,
-            "skseBreaksOnUpdate": x.skse_breaks_on_update,
             "plugins": plugins,
             "dlls": dlls,
             "requires": requires,
