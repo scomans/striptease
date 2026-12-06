@@ -6,7 +6,9 @@
 // for the chunks the VirtualList shows. Stale requests (fast scrolling, new filter)
 // are cancelled or ignored. Every edit returns the new row count; the page then drops
 // its cache and reloads the visible chunks.
+import { NgComponentOutlet } from '@angular/common';
 import {
+  type Type,
   type AfterViewInit,
   ChangeDetectionStrategy,
   Component,
@@ -35,11 +37,11 @@ import {
 } from '../../shared/backend-api';
 import type { Client } from '../../shared/rpc';
 import { Dialogs, IgnoredConflictsDialog, validateModName } from './dialogs';
-import { type DownloadDrag, DownloadsPanel } from './downloads-panel';
+import type { DownloadDrag, DownloadsActions } from './downloads-panel';
 import { FomodReviewDialog, Installer, type Placement, ReconstructResultDialog } from './install-ui';
 import { ModDetailsPanel } from './mod-details';
 import { JumpDialog, LayoutImportDialog, ModHoverCard, MoveDialog, type MoveTarget, separatorTitle } from './mod-overlays';
-import { Backend, Themes } from './services';
+import { Backend, Themes, Trpc } from './services';
 import { type Range, VirtualList } from './virtual-list';
 import { Workspace } from './workspace';
 
@@ -129,7 +131,7 @@ interface MenuState {
 @Component({
   selector: 'st-mod-list-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VirtualList, ModDetailsPanel, ModHoverCard, DownloadsPanel],
+  imports: [VirtualList, ModDetailsPanel, ModHoverCard, NgComponentOutlet],
   template: `
     <div class="st-toolbar">
       <button class="st-button ghost icon" title="Collapse all separators" aria-label="Collapse all" (click)="collapseAll(true)">
@@ -409,16 +411,8 @@ interface MenuState {
           </div>
         </div>
       </div>
-      @if (downloadsOpen()) {
-        <st-downloads-panel
-          class="downloads"
-          [handle]="session().handle"
-          [version]="installer.downloadsSeq()"
-          [readOnly]="readOnly()"
-          (closed)="toggleDownloads()"
-          (install)="installFiles($event, null)"
-          (dragStart)="startFileDrag($event)"
-        />
+      @if (downloadsOpen() && downloadsPanel(); as c) {
+        <ng-container *ngComponentOutlet="c; inputs: downloadsInputs()" />
       }
     </div>
     @if (fileDrag(); as fd) {
@@ -514,6 +508,14 @@ interface MenuState {
           <button role="menuitem" [disabled]="readOnly() || n !== 1" (click)="act(rename(m.row))">Rename… <kbd>F2</kbd></button>
           @if (!m.row.separator && m.row.state !== 'Unmanaged') {
             <button role="menuitem" [disabled]="readOnly() || n !== 1" (click)="act(reinstall(m.row))">Reinstall…</button>
+            @if (m.row.nexusId) {
+              <button role="menuitem" title="Download the installed Nexus files again (Nexus Premium)" (click)="act(redownload(m.indices))">
+                Download again{{ many }}
+              </button>
+              @if (n === 1) {
+                <button role="menuitem" (click)="act(openNexus(m.row.nexusId))">Open on Nexus</button>
+              }
+            }
             <button
               role="menuitem"
               [disabled]="readOnly()"
@@ -986,6 +988,7 @@ export class ModListPage implements AfterViewInit {
   readonly themes = inject(Themes);
   private readonly backend = inject(Backend);
   private readonly dialogs = inject(Dialogs);
+  private readonly trpcClient = inject(Trpc).client;
   private readonly destroyRef = inject(DestroyRef);
   readonly ws = inject(Workspace);
   readonly installer = inject(Installer);
@@ -1025,6 +1028,23 @@ export class ModListPage implements AfterViewInit {
   readonly osDrop_ = signal<DropTarget | null>(null);
   readonly dropTarget = computed(() => this.drag()?.drop ?? this.fileDrag()?.drop ?? this.osDrop_());
   readonly downloadsOpen = signal(localStorage.getItem(DOWNLOADS_KEY) === '1');
+  /** The downloads panel is loaded when first opened (keeps the start bundle small). */
+  readonly downloadsPanel = signal<Type<unknown> | null>(null);
+  private readonly downloadsActions: DownloadsActions = {
+    closed: () => this.toggleDownloads(),
+    install: (files) => void this.installFiles(files, null),
+    dragStart: (d) => this.startFileDrag(d),
+  };
+  readonly downloadsInputs = computed(() => ({
+    handle: this.session().handle,
+    version: this.installer.downloadsSeq(),
+    readOnly: this.readOnly(),
+    actions: this.downloadsActions,
+  }));
+  private readonly loadDownloadsPanel = effect(() => {
+    if (this.downloadsOpen() && !untracked(this.downloadsPanel))
+      void import('./downloads-panel').then((m) => this.downloadsPanel.set(m.DownloadsPanel));
+  });
   readonly menu = signal<MenuState | null>(null);
   readonly hover = signal<{ data: ModHover; x: number; y: number } | null>(null);
   readonly scrollLeft = signal(0);
@@ -1654,6 +1674,23 @@ export class ModListPage implements AfterViewInit {
     this.reset(r.edit.count);
     void this.loadPins();
     if (r.index !== null && r.index !== undefined) await this.jumpTo(r.index);
+  }
+
+  /** Queues the mods' installed Nexus files again (Premium; free: waits for the website). */
+  async redownload(indices: number[]) {
+    const api = await this.api();
+    const r = await this.ws.edit(() => api.redownload(this.session().handle, indices));
+    if (!r) return;
+    const notes: string[] = [];
+    if (r.queued.length) notes.push(`${r.queued.length} file(s) queued in the downloads panel.`);
+    if (!r.premium && r.queued.length) notes.push('Free account: click "Mod Manager Download" on each file page (Queue tab).');
+    for (const k of r.skipped) notes.push(`${k.mod}: ${k.reason}`);
+    if (notes.length) this.ws.editError.set(notes.join(' '));
+    if (r.queued.length && !this.downloadsOpen()) this.toggleDownloads();
+  }
+
+  async openNexus(modId: number) {
+    await this.trpcClient.openExternal.mutate(`https://www.nexusmods.com/skyrimspecialedition/mods/${modId}`);
   }
 
   async reinstall(row: Pick<ModRow, 'index' | 'name'>) {

@@ -1,12 +1,29 @@
-// Downloads panel next to the mod list (PLAN Phase 5): the downloads folder with archive
-// kinds (FOMOD, BAIN, simple; detected from the listing, cached by size and date),
-// multi-selection, drag onto the mod list to install at that position, double-click to
-// install at the end.
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+// Downloads panel next to the mod list (PLAN Phase 5, 4.10, Phase 6): the downloads
+// folder with archive kinds (FOMOD, BAIN, simple; detected from the listing, cached by
+// size and date), download tags (colors, filters, pins, protection, separator links),
+// status filters, sorting, a compact view, batch install / hide / delete (to the system
+// trash; protected and FOMOD archives stay), and the Nexus download queue. Drag onto the
+// mod list to install at that position, double-click to install (tag link or the end).
+import { NgComponentOutlet } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  type Type,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+} from '@angular/core';
 
-import type { DownloadRow } from '../../shared/backend-api';
+import type { DownloadRow, DownloadTag } from '../../shared/backend-api';
+import type { DeleteData, TagManagerData } from './download-dialogs';
+import { Dialogs } from './dialogs';
 import { formatSize } from './install-ui';
-import { Backend, Themes } from './services';
+import { Nexus } from './nexus-service';
+import { Backend, Themes, Trpc } from './services';
 import { VirtualList } from './virtual-list';
 
 export interface DownloadDrag {
@@ -14,7 +31,42 @@ export interface DownloadDrag {
   event: MouseEvent;
 }
 
+export interface DownloadsActions {
+  closed(): void;
+  /** Install at the tag link or the end. */
+  install(files: string[]): void;
+  dragStart(d: DownloadDrag): void;
+}
+
 const WIDTH_KEY = 'striptease.downloads.width';
+const VIEW_KEY = 'striptease.downloads.view';
+
+type StatusFilter = 'all' | 'new' | 'installed' | 'fomod' | 'hidden';
+type SortKey = 'date' | 'name' | 'size';
+
+interface ViewState {
+  status: StatusFilter;
+  sort: SortKey;
+  compact: boolean;
+  tag: string;
+}
+
+function loadView(): ViewState {
+  const d: ViewState = { status: 'all', sort: 'date', compact: false, tag: '' };
+  try {
+    return { ...d, ...(JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}') as Partial<ViewState>) };
+  } catch {
+    return d;
+  }
+}
+
+/** File name without extension and Nexus' `-modid-version-timestamp` suffix. */
+export function cleanName(file: string): string {
+  const base = file.replace(/\.(7z|zip|rar|fomod|omod)$/i, '');
+  const cleaned = base.replace(/-\d+(-[\dA-Za-z]+)*-\d{9,11}$/, '').replace(/[_]+/g, ' ');
+  return cleaned.trim() || base;
+}
+
 const DEFAULT_WIDTH = 360;
 const MIN_WIDTH = 260;
 
@@ -29,65 +81,152 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
 @Component({
   selector: 'st-downloads-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VirtualList],
+  imports: [VirtualList, NgComponentOutlet],
   host: { '[style.width.px]': 'width()' },
   template: `
     <div class="grip" title="Drag to resize, double-click to reset" (pointerdown)="startResize($event)" (dblclick)="resetWidth()"></div>
     <div class="head">
       <strong>Downloads</strong>
-      <span class="muted small">{{ shown().length }}{{ shown().length !== rows().length ? ' of ' + rows().length : '' }}</span>
+      <div class="tabs" role="tablist">
+        <button role="tab" [class.on]="tab() === 'files'" (click)="tab.set('files')">
+          Files <span class="muted small">{{ shown().length }}{{ shown().length !== rows().length ? '/' + rows().length : '' }}</span>
+        </button>
+        <button role="tab" [class.on]="tab() === 'queue'" (click)="tab.set('queue')">
+          Queue
+          @if (nexus.active()) {
+            <span class="count">{{ nexus.active() }}</span>
+          } @else if (nexus.queue().length) {
+            <span class="muted small">{{ nexus.queue().length }}</span>
+          }
+        </button>
+      </div>
       @if (detecting()) {
-        <span class="muted small" title="Reading archive listings (no extraction)">· checking {{ detecting() }}…</span>
+        <span class="muted small" title="Reading archive listings (no extraction)">checking {{ detecting() }}…</span>
       }
       <span class="st-spacer"></span>
+      <button class="st-button ghost" title="Download tags" (click)="manageTags()">🏷</button>
+      <button class="st-button ghost" title="Clean up installed downloads (to the trash)" [disabled]="readOnly()" (click)="cleanup()">
+        🧹
+      </button>
       <button class="st-button ghost" title="Reload" (click)="reload()">↻</button>
-      <button class="st-button ghost" title="Close" (click)="closed.emit()">✕</button>
+      <button class="st-button ghost" title="Close" (click)="actions().closed()">✕</button>
     </div>
-    <div class="tools">
-      <input class="st-input" placeholder="Filter downloads" [value]="filter()" (input)="filter.set($any($event.target).value)" />
-      <label class="small" title="Hide downloads that a mod of this profile was installed from">
-        <input type="checkbox" [checked]="hideInstalled()" (change)="hideInstalled.set($any($event.target).checked)" /> hide installed
-      </label>
-    </div>
-    <st-virtual-list class="list" [count]="shown().length" [rowHeight]="themes.rowHeight()">
-      <ng-template let-i>
-        @let d = shown()[i];
-        @if (d) {
-          <div
-            class="row"
-            [class.selected]="selection().has(d.file)"
-            [class.installed]="!!d.installedAs"
-            [title]="tooltip(d)"
-            (mousedown)="down($event, d, i)"
-            (dblclick)="install.emit([d.file])"
-          >
-            <span class="kind">
-              @if (badge(d.kind); as b) {
-                <span [class]="'badge ' + d.kind" [title]="b.title">{{ b.text }}</span>
+    @if (tab() === 'queue') {
+      @if (queueView(); as c) {
+        <ng-container *ngComponentOutlet="c" />
+      }
+    } @else {
+      <div class="tools">
+        <input class="st-input" placeholder="Filter downloads" [value]="filter()" (input)="filter.set($any($event.target).value)" />
+        <select class="st-input" title="Status" [value]="view().status" (change)="setView({ status: $any($event.target).value })">
+          <option value="all">All</option>
+          <option value="new">Not installed</option>
+          <option value="installed">Installed</option>
+          <option value="fomod">FOMOD</option>
+          <option value="hidden">Hidden</option>
+        </select>
+        <select class="st-input" title="Sort" [value]="view().sort" (change)="setView({ sort: $any($event.target).value })">
+          <option value="date">Newest</option>
+          <option value="name">Name</option>
+          <option value="size">Size</option>
+        </select>
+        <button class="st-button ghost" [class.on]="view().compact" title="Compact view" (click)="setView({ compact: !view().compact })">
+          ☰
+        </button>
+      </div>
+      @if (filterTags().length) {
+        <div class="chips">
+          @for (t of filterTags(); track t.id) {
+            <button class="chip" [class.on]="view().tag === t.id" (click)="setView({ tag: view().tag === t.id ? '' : t.id })">
+              <span class="dot" [style.background]="t.color || 'var(--st-color-fg-muted)'"></span>{{ t.name }}
+            </button>
+          }
+        </div>
+      }
+      @if (importOffer()) {
+        <div class="notice">MO2 Improved has download tags here. <button class="st-button" (click)="manageTags()">Review…</button></div>
+      }
+      <st-virtual-list class="list" [class.compact]="view().compact" [count]="shown().length" [rowHeight]="rowHeight()">
+        <ng-template let-i>
+          @let d = shown()[i];
+          @if (d) {
+            <div
+              class="row"
+              [class.selected]="selection().has(d.file)"
+              [class.installed]="!!d.installedAs || d.installed"
+              [class.hidden]="d.removed"
+              [title]="tooltip(d)"
+              (mousedown)="down($event, d, i)"
+              (contextmenu)="openMenu($event, d)"
+              (dblclick)="actions().install([d.file])"
+            >
+              <span class="kind">
+                @if (badge(d.kind); as b) {
+                  <span [class]="'badge ' + d.kind" [title]="b.title">{{ view().compact ? b.text.slice(0, 1) : b.text }}</span>
+                }
+              </span>
+              @for (t of rowTags(d); track t.id) {
+                <span class="dot" [style.background]="t.color || 'var(--st-color-fg-muted)'" [title]="t.name"></span>
               }
-            </span>
-            <span class="name">{{ label(d) }}</span>
-            @if (d.installedAs) {
-              <span class="mark" [title]="'Installed as ' + d.installedAs">✓</span>
-            }
-            <span class="size muted">{{ size(d.size) }}</span>
-          </div>
+              @if (d.pinned) {
+                <span class="pin" title="Pinned by a tag">📌</span>
+              }
+              <span class="name">{{ label(d) }}</span>
+              @if (!view().compact && d.version) {
+                <span class="muted small ver">{{ d.version }}</span>
+              }
+              @if (d.protected) {
+                <span title="Protected by a tag">🔒</span>
+              }
+              @if (d.installedAs || d.installed) {
+                <span class="mark" [title]="d.installedAs ? 'Installed as ' + d.installedAs : 'Installed (MO2)'">✓</span>
+              }
+              <span class="size muted">{{ size(d.size) }}</span>
+            </div>
+          }
+        </ng-template>
+      </st-virtual-list>
+      <div class="foot muted small">
+        @if (selection().size) {
+          <span>{{ selection().size }} selected</span>
+          <button class="st-button" [disabled]="readOnly()" (click)="actions().install(selectedFiles())">Install</button>
+          <button class="st-button ghost" (click)="hide(selectedFiles(), !allHidden())">{{ allHidden() ? 'Show' : 'Hide' }}</button>
+          <button class="st-button ghost danger" (click)="remove(selectedFiles())">Delete…</button>
+        } @else {
+          Drag onto the mod list to install there; double-click installs (tag link or the end). Right-click for more.
         }
-      </ng-template>
-    </st-virtual-list>
-    <div class="foot muted small">
-      @if (selection().size > 1) {
-        {{ selection().size }} selected ·
-      }
-      Drag onto the mod list to install there; double-click installs at the end.
-      @if (selection().size) {
-        <button class="st-button" [disabled]="readOnly()" (click)="install.emit(selectedFiles())">Install</button>
-      }
-    </div>
+      </div>
+    }
+    @if (menu(); as m) {
+      <div class="menu-backdrop" (mousedown)="menu.set(null)" (contextmenu)="$event.preventDefault(); menu.set(null)"></div>
+      <div class="menu" role="menu" [style.left.px]="m.x" [style.top.px]="m.y">
+        @let n = m.files.length;
+        @let many = n > 1 ? ' (' + n + ')' : '';
+        <button role="menuitem" [disabled]="readOnly()" (click)="act(m, (m) => actions().install(m.files))">Install{{ many }}</button>
+        @if (m.row.modId && n === 1) {
+          <button role="menuitem" (click)="act(m, (m) => openPage(modPage(m.row)))">Open on Nexus</button>
+        }
+        <hr />
+        <div class="menu-head muted">Tags</div>
+        @for (t of tags(); track t.id) {
+          <button role="menuitem" (click)="act(m, (m) => toggleTag(m.files, t, !m.row.tags.includes(t.id)))">
+            <span><span class="dot" [style.background]="t.color || 'var(--st-color-fg-muted)'"></span> {{ t.name }}</span>
+            <span>{{ m.row.tags.includes(t.id) ? '✓' : '' }}</span>
+          </button>
+        }
+        <button role="menuitem" (click)="act(m, (m) => manageTags())">Manage tags…</button>
+        <hr />
+        <button role="menuitem" (click)="act(m, (m) => hide(m.files, !m.row.removed))">
+          {{ m.row.removed ? 'Show again' : 'Hide' }}{{ many }}
+        </button>
+        <button role="menuitem" class="danger" (click)="act(m, (m) => remove(m.files))">Delete to trash{{ many }}…</button>
+      </div>
+    }
   `,
   styles: `
     :host {
       position: relative;
+      flex: none;
       display: flex;
       flex-direction: column;
       min-height: 0;
@@ -179,46 +318,203 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
     .small {
       font-size: var(--st-font-size-small);
     }
+    .tabs {
+      display: flex;
+      gap: 2px;
+    }
+    .tabs button,
+    .chip {
+      all: unset;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 8px;
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: var(--st-font-size-small);
+    }
+    .tabs button.on,
+    .chip.on,
+    .st-button.on {
+      background: var(--st-color-selection);
+    }
+    .count {
+      padding: 0 5px;
+      border-radius: 8px;
+      background: var(--st-color-accent);
+      color: var(--st-color-bg);
+      font-size: 10px;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 0 var(--st-space-2) var(--st-space-1);
+    }
+    .chip {
+      border: 1px solid var(--st-color-border);
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex: none;
+    }
+    .pin {
+      font-size: 10px;
+    }
+    .ver {
+      flex: none;
+      max-width: 80px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .row.hidden .name {
+      font-style: italic;
+      opacity: 0.6;
+    }
+    .compact .kind {
+      width: 16px;
+    }
+    .compact .row {
+      gap: 4px;
+      font-size: var(--st-font-size-small);
+    }
+    .notice {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+      margin: 0 var(--st-space-2) var(--st-space-1);
+      padding: 2px var(--st-space-2);
+      border-radius: var(--st-radius);
+      background: var(--st-color-surface-2);
+      font-size: var(--st-font-size-small);
+    }
+    .notice.error,
+    .err,
+    .danger {
+      color: var(--st-color-danger);
+    }
+    .menu-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+    }
+    .menu {
+      position: fixed;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      min-width: 220px;
+      max-height: 70vh;
+      overflow: auto;
+      padding: 4px;
+      border: 1px solid var(--st-color-border);
+      border-radius: var(--st-radius-large);
+      background: var(--st-color-surface);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+    }
+    .menu button {
+      all: unset;
+      display: flex;
+      justify-content: space-between;
+      gap: var(--st-space-3);
+      padding: 3px var(--st-space-2);
+      border-radius: var(--st-radius);
+      cursor: pointer;
+    }
+    .menu button:hover:not(:disabled) {
+      background: var(--st-color-selection);
+    }
+    .menu button:disabled {
+      color: var(--st-color-fg-disabled);
+      cursor: default;
+    }
+    .menu hr {
+      width: 100%;
+      margin: 3px 0;
+      border: none;
+      border-top: 1px solid var(--st-color-border);
+    }
+    .menu-head {
+      padding: 3px var(--st-space-2);
+      font-size: var(--st-font-size-small);
+    }
   `,
 })
 export class DownloadsPanel {
   readonly themes = inject(Themes);
+  readonly nexus = inject(Nexus);
   private readonly backend = inject(Backend);
+  private readonly dialogs = inject(Dialogs);
+  private readonly trpc = inject(Trpc).client;
   private readonly destroyRef = inject(DestroyRef);
 
   readonly handle = input.required<number>();
   /** Reload trigger (installs mark downloads as installed). */
   readonly version = input(0);
   readonly readOnly = input(false);
-  readonly closed = output<void>();
-  readonly install = output<string[]>();
-  readonly dragStart = output<DownloadDrag>();
+  /** Callbacks of the mod list (the panel is created dynamically, so no outputs). */
+  readonly actions = input.required<DownloadsActions>();
 
   /** Width set by dragging the left edge; remembered across sessions. */
   readonly width = signal(loadWidth());
   readonly rows = signal<DownloadRow[]>([]);
   readonly filter = signal('');
-  readonly hideInstalled = signal(false);
+  readonly view = signal<ViewState>(loadView());
+  readonly tab = signal<'files' | 'queue'>('files');
+  /** The queue view is loaded on first use (keeps the start bundle small). */
+  readonly queueView = signal<Type<unknown> | null>(null);
+  readonly tags = signal<DownloadTag[]>([]);
+  readonly importOffer = signal(false);
+  readonly menu = signal<{ x: number; y: number; row: DownloadRow; files: string[] } | null>(null);
   readonly selection = signal<ReadonlySet<string>>(new Set());
   readonly detecting = signal(0);
   private anchor = 0;
   private loadSeq = 0;
   private destroyed = false;
 
+  readonly rowHeight = computed(() => (this.view().compact ? Math.max(18, this.themes.rowHeight() - 4) : this.themes.rowHeight()));
+  readonly filterTags = computed(() => this.tags().filter((t) => t.filter));
+  private readonly tagById = computed(() => new Map(this.tags().map((t) => [t.id, t])));
+
   readonly shown = computed(() => {
     const f = this.filter().trim().toLowerCase();
-    const hide = this.hideInstalled();
-    return this.rows().filter(
-      (d) =>
-        (!hide || !d.installedAs) &&
-        (!f || d.file.toLowerCase().includes(f) || d.modName.toLowerCase().includes(f) || d.name.toLowerCase().includes(f)),
-    );
+    const { status, sort, tag } = this.view();
+    const rows = this.rows().filter((d) => {
+      if (status === 'hidden' ? !d.removed : d.removed) return false;
+      const installed = !!d.installedAs || d.installed;
+      if (status === 'new' && installed) return false;
+      if (status === 'installed' && !installed) return false;
+      if (status === 'fomod' && d.kind !== 'fomod') return false;
+      if (tag && !d.tags.includes(tag)) return false;
+      return !f || d.file.toLowerCase().includes(f) || d.modName.toLowerCase().includes(f) || d.name.toLowerCase().includes(f);
+    });
+    const by: Record<SortKey, (a: DownloadRow, b: DownloadRow) => number> = {
+      date: (a, b) => b.mtime - a.mtime,
+      name: (a, b) => this.label(a).localeCompare(this.label(b)),
+      size: (a, b) => b.size - a.size,
+    };
+    return rows.sort((a, b) => Number(b.pinned) - Number(a.pinned) || by[sort](a, b));
+  });
+
+  readonly allHidden = computed(() => {
+    const sel = this.selection();
+    const rows = this.rows().filter((d) => sel.has(d.file));
+    return rows.length > 0 && rows.every((d) => d.removed);
   });
 
   constructor() {
+    this.nexus.start();
+    effect(() => {
+      if (this.tab() === 'queue' && !untracked(this.queueView))
+        void import('./download-queue').then((m) => this.queueView.set(m.DownloadQueue));
+    });
     effect(() => {
       this.handle();
       this.version();
+      this.nexus.finishedSeq();
       untracked(() => void this.reload());
     });
     this.destroyRef.onDestroy(() => (this.destroyed = true));
@@ -227,10 +523,97 @@ export class DownloadsPanel {
   async reload() {
     const seq = ++this.loadSeq;
     const api = await this.backend.ready;
-    const rows = await api.downloadsList(this.handle());
+    const [rows, tags] = await Promise.all([api.downloadsList(this.handle()), api.downloadTags(this.handle())]);
     if (seq !== this.loadSeq) return;
     this.rows.set(rows);
+    this.tags.set(tags.tags);
+    this.importOffer.set(tags.importOffer);
     void this.detectKinds(seq);
+  }
+
+  setView(change: Partial<ViewState>) {
+    this.view.update((v) => ({ ...v, ...change }));
+    localStorage.setItem(VIEW_KEY, JSON.stringify(this.view()));
+  }
+
+  rowTags(d: DownloadRow): DownloadTag[] {
+    const m = this.tagById();
+    return d.tags.map((id) => m.get(id)).filter((t): t is DownloadTag => !!t && t.label);
+  }
+
+  modPage(d: DownloadRow): string {
+    return `https://www.nexusmods.com/skyrimspecialedition/mods/${d.modId}`;
+  }
+
+  openPage(url: string) {
+    if (url) void this.trpc.openExternal.mutate(url);
+  }
+
+  openMenu(e: MouseEvent, d: DownloadRow) {
+    e.preventDefault();
+    const sel = this.selection();
+    const files = sel.has(d.file) ? this.selectedFiles() : [d.file];
+    if (!sel.has(d.file)) this.selection.set(new Set([d.file]));
+    this.menu.set({ x: Math.min(e.clientX, window.innerWidth - 240), y: Math.min(e.clientY, window.innerHeight - 320), row: d, files });
+  }
+
+  /** Runs a menu entry with the menu's state (closes the menu first). */
+  act<T>(m: T, f: (m: T) => unknown) {
+    this.menu.set(null);
+    void f(m);
+  }
+
+  async toggleTag(files: string[], t: DownloadTag, on: boolean) {
+    await (await this.backend.ready).downloadTagsSet(this.handle(), files, t.id, on);
+    await this.reload();
+  }
+
+  async manageTags() {
+    const { TagManagerDialog } = await import('./download-dialogs');
+    await this.dialogs.open<boolean, TagManagerData>(TagManagerDialog, { handle: this.handle(), readOnly: this.readOnly() });
+    await this.reload();
+  }
+
+  async hide(files: string[], hidden: boolean) {
+    await (await this.backend.ready).downloadsHide(this.handle(), files, hidden);
+    await this.reload();
+  }
+
+  /** Deletes to the trash after asking; protected and FOMOD archives are kept. */
+  async remove(files: string[]) {
+    const byFile = new Map(this.rows().map((d) => [d.file, d]));
+    const kept = files.filter((f) => byFile.get(f)?.protected).map((file) => ({ file, reason: 'protected' }));
+    const fomod = files.filter((f) => !byFile.get(f)?.protected && byFile.get(f)?.kind === 'fomod');
+    const plain = files.filter((f) => !byFile.get(f)?.protected && byFile.get(f)?.kind !== 'fomod');
+    const { DeleteDownloadsDialog } = await import('./download-dialogs');
+    const r = await this.dialogs.open<{ includeFomod: boolean }, DeleteData>(DeleteDownloadsDialog, {
+      title: 'Delete downloads',
+      files: plain,
+      bytes: plain.reduce((n, f) => n + (byFile.get(f)?.size ?? 0), 0),
+      kept,
+      fomodCount: fomod.length,
+    });
+    if (!r) return;
+    await (await this.backend.ready).downloadsDelete(this.handle(), r.includeFomod ? [...plain, ...fomod] : plain, r.includeFomod);
+    this.selection.set(new Set());
+    await this.reload();
+  }
+
+  /** Deletes installed downloads (not protected, not FOMOD) after a preview. */
+  async cleanup() {
+    const api = await this.backend.ready;
+    const p = await api.downloadsCleanupPreview(this.handle());
+    const { DeleteDownloadsDialog } = await import('./download-dialogs');
+    const r = await this.dialogs.open<{ includeFomod: boolean }, DeleteData>(DeleteDownloadsDialog, {
+      title: 'Clean up installed downloads',
+      files: p.files,
+      bytes: p.bytes,
+      kept: p.kept,
+      fomodCount: 0,
+    });
+    if (!r || !p.files.length) return;
+    await api.downloadsDelete(this.handle(), p.files, false);
+    await this.reload();
   }
 
   /** Lists unknown archives in batches, newest first, so the badges fill in quickly. */
@@ -257,7 +640,7 @@ export class DownloadsPanel {
 
   label(d: DownloadRow): string {
     if (d.modName && d.name && d.name !== d.modName && !d.isMain) return `${d.modName} – ${d.name}`;
-    return d.modName || d.name || d.file;
+    return d.modName || d.name || cleanName(d.file);
   }
 
   size(n: number): string {
@@ -270,6 +653,9 @@ export class DownloadsPanel {
     parts.push(new Date(d.mtime * 1000).toLocaleString());
     if (d.installedAs) parts.push(`Installed as ${d.installedAs}`);
     else if (d.installed) parts.push('Installed (MO2)');
+    const tags = d.tags.map((id) => this.tagById().get(id)?.name).filter(Boolean);
+    if (tags.length) parts.push(`Tags: ${tags.join(', ')}`);
+    if (d.protected) parts.push('Protected from deleting');
     return parts.join('\n');
   }
 
@@ -303,7 +689,7 @@ export class DownloadsPanel {
     const keep = sel.has(d.file) && sel.size > 1;
     if (!keep) this.selection.set(new Set([d.file]));
     this.anchor = pos;
-    if (!this.readOnly()) this.dragStart.emit({ files: keep ? this.selectedFiles() : [d.file], event: e });
+    if (!this.readOnly()) this.actions().dragStart({ files: keep ? this.selectedFiles() : [d.file], event: e });
   }
 
   startResize(down: PointerEvent) {

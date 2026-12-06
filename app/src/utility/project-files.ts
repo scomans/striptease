@@ -45,6 +45,10 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   proposing something similar.
 - Do not start the game or tools; the user does that. Reinstalling mods (FOMOD options)
   is done by the user in the app.
+- Mod updates from Nexus: \`nexus_updates\` (after \`check_updates\` when the last check
+  is old) gives candidates, changelog, warning signs and risk. Propose updates as
+  \`updateMod\` operations in a change set; they always wait for the user's approval.
+  Never ask for, read or handle the user's Nexus API key; downloads go through the app.
 - Large instances have thousands of mods: use filters and paging (\`list_mods\`,
   \`list_plugins\`) instead of listing everything.
 - Answer in the user's language.
@@ -136,6 +140,29 @@ mods (for example a patch for a newly installed mod).
    Reinstalling is done by the user in the app (Mods page, review banner).
 `;
 
+const UPDATE_MODS = `---
+description: Plan mod updates from Nexus - assess risks, propose safe updates
+argument-hint: "[mod name, or empty for all]"
+---
+Plan updates for this instance. Scope: $ARGUMENTS (if empty: every mod with an update).
+
+1. \`nexus_updates\` lists mods with newer versions on Nexus (with \`mod\` for one mod).
+   If the last check is older than a day, run \`check_updates\` first.
+2. For each mod judge the update with the deterministic data: candidate file (prefer
+   \`via: chain\` or high confidence; ask when several fit), the changelog, the hints
+   (new savegame needed, new requirements, SKSE / game version), the risk and FOMOD.
+   An update with \`skse.updateMayFix\` may fix a broken SKSE plugin: say so and give it
+   priority. Check new requirements against the installed mods (\`search\`, \`list_mods\`).
+3. Group them: "safe" (low risk, no warnings), "check first" (say what to check), and
+   "wait" (needs a new game, missing requirements, breaks SKSE plugins).
+4. Propose the safe ones (and those the user wants) as one change set of \`updateMod\`
+   operations with a reason and your risk per mod, then \`apply_change_set\`. The app
+   downloads the files and installs them; the old versions stay in the trash folder and
+   the change set can be undone. FOMOD mods reuse their stored choices; when new options
+   appear, the app asks the user.
+5. Report what was updated, what was left and why. Never touch the API key.
+`;
+
 const EXPLAIN_MOD = `---
 description: Explain a mod - what it does and how it fits in
 argument-hint: "<mod name>"
@@ -203,6 +230,7 @@ export function writeProjectFiles(instanceDir: string, bridge: string | null): P
     [join('.claude', 'commands', 'sort-mods.md'), SORT_MODS],
     [join('.claude', 'commands', 'review-install-options.md'), REVIEW_INSTALL_OPTIONS],
     [join('.claude', 'commands', 'explain-mod.md'), EXPLAIN_MOD],
+    [join('.claude', 'commands', 'update-mods.md'), UPDATE_MODS],
   ];
   for (const [rel, content] of files) {
     const file = join(instanceDir, rel);

@@ -6,7 +6,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import type { AiState, AnalysisSummary, CliStatus, EditResult, OpenResult, WriteStatus } from '../../shared/backend-api';
 import { Backend } from './services';
 
-export type Page = 'overview' | 'mods' | 'plugins' | 'skse' | 'executables' | 'overwrite' | 'changes';
+export type Page = 'overview' | 'mods' | 'plugins' | 'skse' | 'updates' | 'executables' | 'overwrite' | 'changes';
 
 /** A command for the terminal panel; `seq` makes repeated requests distinct. */
 export interface TerminalRequest {

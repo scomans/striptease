@@ -29,6 +29,8 @@ import {
   ModFlag,
   type ModFlagName,
   type ModDetails,
+  type ModUpdate,
+  type NexusFile,
   type PluginDetails,
   type ReviewEntry,
   type SearchResult,
@@ -394,6 +396,15 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       }),
       z.object({ op: z.literal('removeLootRule'), plugin: z.string(), reason: reasonField }),
       z.object({ op: z.literal('lootSort'), reason: reasonField }),
+      z.object({
+        op: z.literal('updateMod'),
+        mod: z.string().describe('Installed mod (folder name) to update in place'),
+        modId: z.number().int().positive().describe('Nexus mod id'),
+        fileId: z.number().int().positive().describe('Nexus file id to install (a candidate from nexus_updates)'),
+        version: z.string().optional().describe('Version of that file'),
+        risk: z.enum(['low', 'medium', 'high']).optional().describe('Your assessment (shown to the user)'),
+        reason: reasonField,
+      }),
     ])
     .describe('One operation');
 
@@ -411,6 +422,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       profile: cs.profile,
       decidedBy: cs.decidedBy ?? undefined,
       error: cs.error ?? undefined,
+      updatesApplied: cs.result?.updates?.map((u) => ({ mod: u.mod, needsChoices: u.needsChoices, skipped: u.skipped })),
       preview: p
         ? {
             size: p.size,
@@ -424,6 +436,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
             pluginsDeactivated: head(p.plugins.disabled),
             lootRulesAdded: p.rules.added.map((r) => r.plugin),
             lootRulesRemoved: p.rules.removed,
+            updates: p.updates?.map((u) => ({ mod: u.mod, from: u.from, to: u.to, downloaded: !!u.downloaded })),
             warnings: p.warnings,
             error: p.error,
           }
@@ -733,6 +746,120 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       },
     ],
   }));
+  // ----- Nexus updates (PLAN 4.6.9, Phase 6) ---------------------------------------------------
+
+  server.registerTool(
+    'check_updates',
+    {
+      title: 'Check Nexus for mod updates',
+      description:
+        "Asks Nexus which mods of the instance have new versions (uses the user's API key; one request lists all " +
+        'mods changed in the last month, then only those are queried; a reserve of the rate limit is kept for the ' +
+        'user). Results are cached; call nexus_updates afterwards. Only needed when the last check is old.',
+      inputSchema: { instanceDir, profile, force: z.boolean().default(false).describe('Query every Nexus mod again') },
+    },
+    tool(async ({ instanceDir, profile, force }) => {
+      const s = await open(instanceDir, profile);
+      return text(await native.nexusCheckUpdates(s.handle, force));
+    }),
+  );
+
+  server.registerTool(
+    'nexus_updates',
+    {
+      title: 'Mods with updates, assessed',
+      description:
+        'Lists mods with a newer version on Nexus (from the last check) with a deterministic assessment: candidate ' +
+        'files (how they were matched, confidence), changelog since the installed version, warning signs (new ' +
+        'savegame needed, new requirements, SKSE/game version), a risk level, FOMOD installer, and whether the mod ' +
+        'has broken SKSE DLLs that the update may fix. Use it to plan updates, then propose them with ' +
+        'propose_change_set operations {op:"updateMod", mod, modId, fileId, version, risk, reason}. Updates always ' +
+        "wait for the user's approval; FOMOD mods reuse their stored installer choices, or ask the user.",
+      inputSchema: {
+        instanceDir,
+        profile,
+        all: z.boolean().default(false).describe('All Nexus mods, not only those with updates'),
+        mod: z.string().optional().describe('Only this mod (name)'),
+        includeIgnored: z.boolean().default(false).describe('Also updates the user chose to ignore'),
+      },
+    },
+    tool(async ({ instanceDir, profile, all, mod, includeIgnored }) => {
+      const s = await open(instanceDir, profile);
+      const r = (await native.nexusUpdates(s.handle, all || !!mod)) as { mods: ModUpdate[] };
+      const mods = r.mods
+        .filter((m) => (!mod || m.name === mod) && (includeIgnored || !m.ignored))
+        .map((m) => ({
+          name: m.name,
+          enabled: m.enabled,
+          modId: m.modId,
+          version: m.version,
+          newestVersion: m.newestVersion,
+          ignored: m.ignored || undefined,
+          risk: m.risk,
+          fomod: m.fomod || undefined,
+          skse: m.skse.dlls ? m.skse : undefined,
+          hints: m.hints,
+          installedFileRemoved: m.installedFileRemoved || undefined,
+          candidates: m.candidates.slice(0, 3).map((c) => ({
+            fileId: c.file.fileId,
+            name: c.file.name,
+            version: c.file.version || c.file.modVersion,
+            category: c.file.categoryName,
+            via: c.via,
+            confidence: Math.round(c.confidence * 100) / 100,
+            downloaded: m.downloaded.some((d) => d.fileId === c.file.fileId) || undefined,
+          })),
+          changelog: m.changelog.slice(-5),
+          filesKnown: m.filesKnown,
+          checkedAt: m.checkedAt ? new Date(m.checkedAt * 1000).toISOString() : null,
+          url: m.url,
+        }));
+      return text({ count: mods.length, mods, hint: mods.length ? undefined : 'No updates known. check_updates refreshes.' });
+    }),
+  );
+
+  server.registerTool(
+    'nexus_mod_info',
+    {
+      title: 'Nexus page data of a mod',
+      description:
+        'Cached Nexus data of an installed mod: summary, author, files with versions and categories, changelogs. ' +
+        'refresh=true fetches it again (three API requests).',
+      inputSchema: { instanceDir, profile, name: z.string(), refresh: z.boolean().default(false) },
+    },
+    tool(async ({ instanceDir, profile, name, refresh }) => {
+      const { s, index } = await modIndex(instanceDir, profile, name);
+      const r = (await native.nexusMod(s.handle, index, refresh)) as {
+        modId: number;
+        url: string;
+        cache: { info?: Record<string, unknown>; files?: { files?: NexusFile[] }; changelog?: Record<string, string[]> } | null;
+      };
+      const info = r.cache?.info;
+      return text({
+        modId: r.modId,
+        url: r.url,
+        cached: !!r.cache,
+        info: info && {
+          name: info.name,
+          summary: info.summary,
+          author: info.author,
+          version: info.version,
+          updated: info.updatedTimestamp,
+          status: info.status,
+          available: info.available,
+        },
+        files: r.cache?.files?.files?.map((f) => ({
+          fileId: f.fileId,
+          name: f.name,
+          version: f.version || f.modVersion,
+          category: f.categoryName,
+          uploaded: new Date(f.uploadedTimestamp * 1000).toISOString().slice(0, 10),
+        })),
+        changelog: r.cache?.changelog,
+      });
+    }),
+  );
+
   return server;
 }
 

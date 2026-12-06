@@ -995,9 +995,10 @@ pub fn download_wait(id: u32, timeout_ms: u32) -> AsyncTask<Job<Json>> {
     })
 }
 
-/// Handles an `nxm://` link: queues the file for `downloads_dir` with the link's key.
+/// Handles an `nxm://` link: queues the file for the session's downloads folder with
+/// the link's key.
 #[napi(catch_unwind, ts_return_type = "any")]
-pub fn nxm_handle(url: String, downloads_dir: String) -> napi::Result<Json> {
+pub fn nxm_handle(handle: u32, url: String) -> napi::Result<Json> {
     let link = NxmLink::parse(&url).map_err(err)?;
     if game_domain(&link.game) != Some("skyrimspecialedition") {
         return Err(err(format!(
@@ -1011,10 +1012,8 @@ pub fn nxm_handle(url: String, downloads_dir: String) -> napi::Result<Json> {
             "the link expired; click \"Mod Manager Download\" on the Nexus page again",
         ));
     }
-    let dir = PathBuf::from(&downloads_dir);
-    if !dir.is_absolute() {
-        return Err(err("the downloads folder must be an absolute path"));
-    }
+    let s = session(handle)?;
+    let dir = s.profile.instance.downloads_dir.clone();
     let id = queue_file(&dir, &link.game, link.mod_id, link.file_id, auth, "nxm")?;
     Ok(Json(json!({
         "id": id,
@@ -1139,9 +1138,20 @@ pub fn download_tags(handle: u32) -> napi::Result<Json> {
             json!({ "tag": t.id, "separator": sep, "name": sep.map(|i| s.profile.mods[i].name.trim_end_matches("_separator").to_string()) })
         })
         .collect();
-    Ok(Json(
-        json!({ "tags": store.tags, "importOffer": offer, "links": links }),
-    ))
+    let separators: Vec<Value> = s
+        .profile
+        .mods
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.is_separator)
+        .map(|(i, m)| json!({ "index": i, "name": m.name.trim_end_matches("_separator") }))
+        .collect();
+    Ok(Json(json!({
+        "tags": store.tags,
+        "importOffer": offer,
+        "links": links,
+        "separators": separators,
+    })))
 }
 
 fn save_tags(s: &Session, store: &TagStore) -> napi::Result<()> {
@@ -1152,9 +1162,13 @@ fn save_tags(s: &Session, store: &TagStore) -> napi::Result<()> {
 #[napi(catch_unwind)]
 pub fn download_tag_save(
     handle: u32,
-    #[napi(ts_arg_type = "unknown")] tag: Value,
+    #[napi(ts_arg_type = "unknown")] mut tag: Value,
 ) -> napi::Result<String> {
     let s = session(handle)?;
+    // New tags come without an id.
+    if let Some(o) = tag.as_object_mut() {
+        o.entry("id").or_insert_with(|| json!(""));
+    }
     let mut t: Tag = serde_json::from_value(tag).map_err(err)?;
     if t.name.trim().is_empty() {
         return Err(err("a tag needs a name"));

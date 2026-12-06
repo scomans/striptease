@@ -1157,6 +1157,18 @@ export class Installer {
     }
   }
 
+  /** Installs a downloaded update over a mod by hand (installer choices needed). */
+  async installUpdate(file: string, modName: string): Promise<InstallResult | undefined> {
+    try {
+      this.busy.set(`Updating ${modName}…`);
+      const r = await this.installOne(file, {}, modName);
+      if (r) void this.refreshReview();
+      return r;
+    } finally {
+      this.busy.set('');
+    }
+  }
+
   /** Activates the plugins of an installed mod (if it is enabled) and places them. */
   private async activatePlugins(mod: string, names: string[], place: boolean): Promise<void> {
     const h = this.handle();
@@ -1189,6 +1201,13 @@ export class Installer {
     const names = await api.modNames(h);
     const choice = await this.dialogs.open<InstallChoice, InstallDialogData>(InstallDialog, { info, names, reinstall });
     if (!choice) return undefined;
+    // Download tags linked to a separator place new mods there (and may enable them).
+    let tagEnable = false;
+    if (!reinstall && choice.mode === 'new' && place.target === undefined && place.into === undefined && !/[\\/]/.test(file)) {
+      const t = await api.downloadInstallTarget(h, file);
+      place = { target: t.target, into: t.into };
+      tagEnable = t.enable;
+    }
     let wizard: number | undefined;
     let choices: GroupChoice[] | undefined;
     let saveOnly = false;
@@ -1216,7 +1235,7 @@ export class Installer {
         saveOnly,
         target: place.target,
         into: place.into,
-        enable: choice.enable,
+        enable: choice.enable || tagEnable,
       }),
     );
     if (wizard !== undefined && !r) api.fomodClose(wizard);

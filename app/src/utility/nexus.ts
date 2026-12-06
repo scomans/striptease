@@ -1,0 +1,106 @@
+// Nexus Mods in the utility process (PLAN Phase 6): setting up the native client, NXM
+// links from the browser, and fetching update archives before a change set installs them.
+//
+// The API key lives in the OS keyring and never passes through JavaScript except once,
+// from the settings dialog to `nexusSetKey`.
+import type { ChangeSet, QueueItem } from '../shared/backend-api';
+import { native } from './native';
+import { configDir } from './paths';
+import { currentUiSession, onUiSession } from './sessions';
+
+/** The command line that opens this app with a link (set by the main process). */
+export function nxmCommand(): string[] {
+  try {
+    const v = JSON.parse(process.env.STRIPTEASE_NXM_COMMAND ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function initNexus(): void {
+  try {
+    native.nexusInit({
+      configDir: configDir(),
+      customConfig: process.env.STRIPTEASE_CUSTOM_CONFIG === '1',
+      // Tests point this at a local mock server (plain HTTP only to loopback addresses).
+      baseUrl: process.env.STRIPTEASE_NEXUS_API_BASE || undefined,
+      memoryKeystore: process.env.STRIPTEASE_NEXUS_MEMORY_KEY === '1',
+    });
+  } catch (e) {
+    console.error('setting up Nexus failed:', e);
+  }
+}
+
+// ----- NXM links ---------------------------------------------------------------------------
+
+export interface NxmEvent {
+  url: string;
+  at: number;
+  id?: number;
+  error?: string;
+}
+
+const pending: string[] = [];
+const events: NxmEvent[] = [];
+
+function handle(url: string, session: number): void {
+  const ev: NxmEvent = { url, at: Date.now() };
+  try {
+    ev.id = (native.nxmHandle(session, url) as { id: number }).id;
+  } catch (e) {
+    ev.error = e instanceof Error ? e.message : String(e);
+  }
+  events.push(ev);
+  if (events.length > 20) events.shift();
+}
+
+/** A link from the browser (forwarded by the main process). Waits for an open instance. */
+export function nxmLink(url: string): void {
+  const s = currentUiSession();
+  if (s === undefined) pending.push(url);
+  else handle(url, s);
+}
+
+onUiSession((h) => {
+  for (const url of pending.splice(0)) handle(url, h);
+});
+
+/** Recent link results (the UI shows errors such as expired links). */
+export function nxmEvents(since: number): NxmEvent[] {
+  return events.filter((e) => e.at > since);
+}
+
+// ----- updates in change sets --------------------------------------------------------------
+
+/** How long one update download may take before applying gives up. */
+const UPDATE_WAIT_MS = 30 * 60_000;
+
+/**
+ * Downloads the archives a change set's `updateMod` operations need (they install from
+ * the downloads folder). Throws with the reason when a file cannot be fetched: free
+ * accounts need a click on "Mod Manager Download" for each file.
+ */
+export async function fetchUpdates(handle: number, cs: ChangeSet): Promise<void> {
+  const missing = (cs.preview?.updates ?? []).filter((u) => !u.downloaded);
+  if (!missing.length) return;
+  const ids = missing.map((u) => native.downloadAdd(handle, u.modId, u.fileId, 'update'));
+  const problems: string[] = [];
+  await Promise.all(
+    ids.map(async (id, i) => {
+      const end = Date.now() + UPDATE_WAIT_MS;
+      let item: QueueItem | null = null;
+      // `downloadWait` returns early for paused items and items waiting for an NXM link.
+      while (Date.now() < end) {
+        item = (await native.downloadWait(id, Math.min(end - Date.now(), 600_000))) as QueueItem | null;
+        if (!item || item.status !== 'downloading') break;
+      }
+      const u = missing[i]!;
+      if (item?.status === 'done') return;
+      if (item?.status === 'waitingForNxm')
+        problems.push(`${u.mod}: needs Nexus Premium, or click "Mod Manager Download" on ${item.pageUrl} and apply again`);
+      else problems.push(`${u.mod}: ${item?.error ?? item?.status ?? 'download not found'}`);
+    }),
+  );
+  if (problems.length) throw new Error(`update downloads are missing:\n${problems.join('\n')}`);
+}

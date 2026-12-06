@@ -131,6 +131,8 @@ export function opSummary(op: ChangeOp): string {
       return `Remove LOOT rule of ${op.plugin}`;
     case 'lootSort':
       return 'Sort plugins with LOOT';
+    case 'updateMod':
+      return `Update ${op.mod}${op.version ? ` to ${op.version}` : ''}${op.risk ? ` (risk ${op.risk})` : ''}`;
   }
 }
 
@@ -178,6 +180,11 @@ const STATUS: Record<ChangeSet['status'], string> = {
       @if (c.reason) {
         <p class="reason">{{ c.reason }}</p>
       }
+      @for (u of c.result?.updates ?? []; track u.mod) {
+        @if (u.needsChoices || u.skipped) {
+          <p class="note small">{{ u.mod }}: not updated — {{ u.needsChoices ?? u.skipped }} (install it from the Updates page)</p>
+        }
+      }
       <ol class="ops">
         @for (op of c.ops; track $index) {
           <li>
@@ -198,6 +205,23 @@ const STATUS: Record<ChangeSet['status'], string> = {
               <li>{{ w }}</li>
             }
           </ul>
+        }
+        @if (p.updates?.length) {
+          <div>
+            <strong>Updates</strong>
+            <ul class="plain">
+              @for (u of p.updates; track u.mod) {
+                <li>
+                  <span class="mono">{{ u.mod }}</span> {{ u.from || '?' }} → {{ u.to || 'newest' }}
+                  @if (u.risk) {
+                    <span class="muted"> · risk {{ u.risk }}</span>
+                  }
+                  <span class="muted"> · {{ u.downloaded ? 'downloaded' : 'downloaded when applied' }}</span>
+                </li>
+              }
+            </ul>
+            <p class="muted small">The old mod folders go to the trash folder; undo puts them back.</p>
+          </div>
         }
         <st-list-diff label="Mods" [diff]="p.mods" />
         <st-list-diff label="Plugins" [diff]="p.plugins" />

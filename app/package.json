@@ -15,7 +15,8 @@
     "start": "pnpm build && electron . --ozone-platform=x11",
     "selftest": "pnpm build && electron . --ozone-platform=x11 --selftest",
     "bench": "pnpm build && electron . --ozone-platform=x11 --bench",
-    "test:mcp": "node scripts/mcp-e2e.mjs"
+    "test:mcp": "node scripts/mcp-e2e.mjs",
+    "test:nexus": "node scripts/nexus-e2e.mjs"
   },
   "devDependencies": {
     "@angular/build": "^22.3.0",

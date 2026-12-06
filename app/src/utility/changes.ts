@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path';
 
 import type { AiState, Autonomy, ChangeSet, LootRules, OpenResult, Question } from '../shared/backend-api';
 import { masterlistFiles } from './masterlist';
+import { fetchUpdates } from './nexus';
 import { native } from './native';
 import { configDir, writeAtomic } from './paths';
 import { edited, isVr, mcpSession } from './sessions';
@@ -94,7 +95,8 @@ export function setAutonomy(dir: string, value: Autonomy): Autonomy {
 function autoApplicable(dir: string, cs: ChangeSet): boolean {
   const a = autonomy(dir);
   const p = cs.preview;
-  return a.level === 'small' && !!p && !p.error && p.size <= a.maxSize && !p.deactivates;
+  // Updates replace mod files: they always wait for the user (PLAN 4.6.9).
+  return a.level === 'small' && !!p && !p.error && p.size <= a.maxSize && !p.deactivates && !p.updates?.length;
 }
 
 // ----- change sets -------------------------------------------------------------------------
@@ -186,6 +188,11 @@ export async function apply(dir: string, id: number, by: string): Promise<Change
   const rec = await get(dir, id);
   const s = await mcpSession(dir, rec.profile);
   const [ml, pl] = masterlist(s);
+  // Update archives are fetched first (the native apply installs from the downloads folder).
+  if (rec.status === 'pending' && rec.preview?.updates?.some((u) => !u.downloaded)) {
+    await fetchUpdates(s.handle, rec);
+    await native.changeSetRefresh(s.handle, id, ml, pl);
+  }
   const cs = (await native.changeSetApply(s.handle, id, by, ml, pl)) as ChangeSet;
   edited(s.handle, null);
   if (cs.status === 'queued') watchQueue(dir);

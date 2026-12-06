@@ -22,10 +22,25 @@ const key = (dir: string) => (process.platform === 'win32' ? resolve(dir).toLowe
 
 export const isVr = (r: OpenResult) => /vr/i.test(r.gameName);
 
+const uiOpened: ((handle: number) => void)[] = [];
+
+/** Called whenever the UI opens a session (NXM links wait for one). */
+export function onUiSession(f: (handle: number) => void): void {
+  uiOpened.push(f);
+}
+
 export async function openUiSession(dir: string, profile?: string, useCache?: boolean): Promise<OpenResult> {
   const r = await native.openSession(dir, profile, useCache);
   sessions.set(r.handle, { result: r, owner: 'ui', lastUsed: Date.now() });
+  for (const f of uiOpened) f(r.handle);
   return r;
+}
+
+/** The UI's most recently opened session that is still open. */
+export function currentUiSession(): number | undefined {
+  let best: [number, number] | undefined;
+  for (const [h, e] of sessions) if (e.owner === 'ui' && (!best || e.lastUsed > best[1])) best = [h, e.lastUsed];
+  return best?.[0];
 }
 
 /** The open result of a session (game name, instance folder). */

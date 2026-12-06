@@ -1,6 +1,18 @@
 // App shell: two-row header (instance and profile, then page tabs), instance selection, the pages of the opened profile
 // and the terminal panel.
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { NgComponentOutlet } from '@angular/common';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  type Type,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 
 import type { StartMode } from '../../shared/app-api';
 import type { Executable, LaunchInfo, OpenResult } from '../../shared/backend-api';
@@ -16,8 +28,8 @@ import { OverwritePage } from './overwrite-page';
 import { PluginsPage } from './plugins-page';
 import { ProfilesDialog, type ProfilesData } from './profiles-dialog';
 import { Backend, Themes, Trpc } from './services';
-import { SettingsDialog } from './settings-dialog';
 import { SksePage } from './skse-page';
+import { Nexus } from './nexus-service';
 import { TerminalPanel } from './terminal-panel';
 import { type Page, Workspace } from './workspace';
 
@@ -26,6 +38,7 @@ const PAGES: { id: Page; label: string }[] = [
   { id: 'mods', label: 'Mods' },
   { id: 'plugins', label: 'Plugins' },
   { id: 'skse', label: 'SKSE' },
+  { id: 'updates', label: 'Updates' },
   { id: 'executables', label: 'Run' },
   { id: 'overwrite', label: 'Overwrite' },
   { id: 'changes', label: 'Changes' },
@@ -44,6 +57,7 @@ const PAGES: { id: Page; label: string }[] = [
     ExecutablesPage,
     OverwritePage,
     ChangesPage,
+    NgComponentOutlet,
     AiQuestions,
     TerminalPanel,
   ],
@@ -139,6 +153,13 @@ const PAGES: { id: Page; label: string }[] = [
       <div class="st-banner readonly">Read-only: {{ ws.writeStatus()?.reason }} Editing works again as soon as it is closed.</div>
     }
     @if (session()) {
+      @for (n of nexus.notices(); track n.at) {
+        <div class="st-banner" [class.error]="n.error">
+          {{ n.text }}
+          <span class="st-spacer"></span>
+          <button class="st-button ghost" (click)="nexus.dismissNotice(n.at)">Dismiss</button>
+        </div>
+      }
       <st-ai-questions />
       @if (ws.ai()?.requested?.length && ws.page() !== 'changes') {
         <div class="st-banner waiting">
@@ -170,6 +191,11 @@ const PAGES: { id: Page; label: string }[] = [
             }
             @case ('skse') {
               <st-skse-page />
+            }
+            @case ('updates') {
+              @if (updatesPage(); as c) {
+                <ng-container *ngComponentOutlet="c" />
+              }
             }
             @case ('executables') {
               <st-executables-page />
@@ -335,6 +361,8 @@ export class App {
   private readonly dialogs = inject(Dialogs);
 
   readonly ws = inject(Workspace);
+  /** Polls the download queue and NXM link results (links from the browser). */
+  readonly nexus = inject(Nexus);
   readonly pages = PAGES;
   readonly mode = signal<StartMode | null>(null);
   readonly session = this.ws.session;
@@ -369,7 +397,15 @@ export class App {
 
   private selftest?: { t0: number; resolveFirstRows: () => void };
 
+  /** The Updates page is loaded on first use (keeps the start bundle small). */
+  readonly updatesPage = signal<Type<unknown> | null>(null);
+
   constructor() {
+    this.nexus.start();
+    effect(() => {
+      if (this.ws.page() === 'updates' && !untracked(this.updatesPage))
+        void import('./updates-page').then((m) => this.updatesPage.set(m.UpdatesPage));
+    });
     effect(() => {
       if (this.ws.terminalOpen()) this.terminalWasOpen.set(true);
     });
@@ -473,7 +509,8 @@ export class App {
   }
 
   openSettings() {
-    void this.dialogs.open(SettingsDialog);
+    // Loaded on first use (keeps the start bundle small).
+    void import('./settings-dialog').then((m) => this.dialogs.open(m.SettingsDialog));
   }
 
   toggleTerminal() {

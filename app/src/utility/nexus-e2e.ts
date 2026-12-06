@@ -1,0 +1,302 @@
+// End-to-end test of the Nexus features (PLAN Phase 6) against a local mock of the Nexus
+// API and CDN: key check (memory keystore, never the real keyring), update check with
+// meta.ini and knowledge-base data, the update assessment, an `updateMod` change set
+// (download, replace, undo), an NXM link, download tags and delete protection.
+//
+// Everything happens in a synthetic instance in a fresh temporary folder; no real
+// instance, key or Nexus server is involved.
+//
+//   STRIPTEASE_CONFIG_DIR=/tmp/cfg pnpm test:nexus
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { type IncomingMessage, createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
+
+if (!process.env.STRIPTEASE_CONFIG_DIR) {
+  console.error('set STRIPTEASE_CONFIG_DIR to a test folder');
+  process.exit(2);
+}
+process.env.STRIPTEASE_CUSTOM_CONFIG = '1';
+process.env.STRIPTEASE_NEXUS_MEMORY_KEY = '1';
+
+import type { ChangeSet, DownloadRow, ModUpdate, QueueItem, UpdateCheckResult } from '../shared/backend-api';
+
+// ----- a stored (uncompressed) zip -------------------------------------------------------------
+
+function zip(files: Record<string, string>): Buffer {
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const data = Buffer.from(text);
+    const n = Buffer.from(name);
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(n.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(n.length, 28);
+    central.writeUInt32LE(offset, 42);
+    locals.push(local, n, data);
+    centrals.push(central, n);
+    offset += 30 + n.length + data.length;
+  }
+  const dir = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(centrals.length / 2, 8);
+  end.writeUInt16LE(centrals.length / 2, 10);
+  end.writeUInt32LE(dir.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, dir, end]);
+}
+
+// ----- mock Nexus ------------------------------------------------------------------------------
+
+const KEY = 'mock-key-for-tests';
+const seen: { path: string; headers: IncomingMessage['headers'] }[] = [];
+const archives: Record<string, Buffer> = {
+  'TestMod-1234-2-0.zip': zip({ 'TestMod.esp': 'v2 plugin', 'textures/new.dds': 'new' }),
+  'Extra-1234-3.zip': zip({ 'Extra.esp': 'extra' }),
+};
+const files = [
+  {
+    file_id: 1,
+    name: 'Test Mod',
+    version: '1.0',
+    category_id: 4,
+    category_name: 'OLD_VERSION',
+    file_name: 'TestMod-1234-1-0.zip',
+    uploaded_timestamp: 1,
+  },
+  {
+    file_id: 2,
+    name: 'Test Mod',
+    version: '2.0',
+    category_id: 1,
+    category_name: 'MAIN',
+    file_name: 'TestMod-1234-2-0.zip',
+    uploaded_timestamp: 2,
+  },
+  {
+    file_id: 3,
+    name: 'Extra',
+    version: '2.0',
+    category_id: 3,
+    category_name: 'OPTIONAL',
+    file_name: 'Extra-1234-3.zip',
+    uploaded_timestamp: 3,
+  },
+];
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url ?? '/', 'http://x');
+  seen.push({ path: url.pathname, headers: req.headers });
+  const send = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+    res.writeHead(status, { 'content-type': 'application/json', ...headers });
+    res.end(JSON.stringify(body));
+  };
+  if (url.pathname.startsWith('/cdn/')) {
+    const data = archives[decodeURIComponent(url.pathname.slice(5))];
+    if (!data) return send(404, {});
+    res.writeHead(200, { 'content-length': data.length, 'content-type': 'application/octet-stream' });
+    return res.end(data);
+  }
+  if (req.headers.apikey !== KEY) return send(401, { message: 'Please provide a valid API Key' });
+  const rl = { 'x-rl-daily-limit': '20000', 'x-rl-daily-remaining': '19990', 'x-rl-hourly-limit': '500', 'x-rl-hourly-remaining': '490' };
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const g = '/v1/games/skyrimspecialedition/mods';
+  const m = url.pathname.match(/\/files\/(\d+)(\.json|\/download_link\.json)$/);
+  if (url.pathname === '/v1/users/validate.json')
+    return send(200, { user_id: 7, name: 'tester', is_premium: true, 'is_premium?': true, is_supporter: false, profile_url: '' }, rl);
+  if (url.pathname === `${g}/updated.json`) {
+    // Changed a day ago: queried once, then skipped until it changes again.
+    const t = Math.floor(Date.now() / 1000) - 86_400;
+    return send(200, [{ mod_id: 1234, latest_file_update: t, latest_mod_activity: t }], rl);
+  }
+  if (url.pathname === `${g}/1234.json`)
+    return send(
+      200,
+      {
+        mod_id: 1234,
+        name: 'Test Mod',
+        summary: 'mock',
+        version: '2.0',
+        author: 'me',
+        category_id: 42,
+        updated_timestamp: 1_800_000_000,
+        available: true,
+        status: 'published',
+      },
+      rl,
+    );
+  if (url.pathname === `${g}/1234/files.json`)
+    return send(
+      200,
+      { files, file_updates: [{ old_file_id: 1, new_file_id: 2, old_file_name: 'a', new_file_name: 'b', uploaded_timestamp: 2 }] },
+      rl,
+    );
+  if (url.pathname === `${g}/1234/changelogs.json`)
+    return send(200, { '1.5': ['Fixed a crash'], '2.0': ['Now requires SKSE 2.2.6', 'Start a new game'] }, rl);
+  if (m && m[2] === '.json') {
+    const f = files.find((x) => x.file_id === Number(m[1]));
+    return f ? send(200, f, rl) : send(404, { message: 'Not found' });
+  }
+  if (m) {
+    const f = files.find((x) => x.file_id === Number(m[1]));
+    return f
+      ? send(200, [{ name: 'Mock CDN', short_name: 'Mock', URI: `${base}/cdn/${encodeURIComponent(f.file_name)}` }], rl)
+      : send(404, {});
+  }
+  send(404, { message: 'Not found' });
+});
+
+// ----- checks ---------------------------------------------------------------------------------
+
+let failed = 0;
+function check(name: string, ok: boolean, detail?: unknown) {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || detail === undefined ? '' : ` — ${JSON.stringify(detail)}`}`);
+  if (!ok) failed++;
+}
+
+async function main() {
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  process.env.STRIPTEASE_NEXUS_API_BASE = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  // Loaded after the environment is set.
+  const { native } = await import('./native');
+  const changes = await import('./changes');
+  const { initNexus, nxmLink, nxmEvents } = await import('./nexus');
+  const { openUiSession } = await import('./sessions');
+
+  // Synthetic instance with one Nexus mod (version 1.0, file 1).
+  const root = mkdtempSync(join(tmpdir(), 'striptease-nexus-e2e-'));
+  const inst = join(root, 'inst');
+  const game = join(root, 'game');
+  mkdirSync(join(game, 'Data'), { recursive: true });
+  writeFileSync(join(game, 'SkyrimSE.exe'), '');
+  native.createInstance(inst, game, 'Steam');
+  const mod = join(inst, 'mods', 'TestMod');
+  mkdirSync(mod, { recursive: true });
+  writeFileSync(join(mod, 'TestMod.esp'), 'v1 plugin');
+  writeFileSync(
+    join(mod, 'meta.ini'),
+    '[General]\ngameName=SkyrimSE\nmodid=1234\nversion=1.0\nrepository=Nexus\ninstallationFile=TestMod-1234-1-0.zip\n' +
+      '[installedFiles]\n1\\modid=1234\n1\\fileid=1\nsize=1\n',
+  );
+  writeFileSync(join(inst, 'profiles', 'Default', 'modlist.txt'), '+TestMod\n');
+  console.log(`instance: ${inst}`);
+
+  initNexus();
+  const account = (await native.nexusSetKey(KEY)) as { name: string; isPremium: boolean };
+  check('key validated (memory keystore)', account.name === 'tester' && account.isPremium, account);
+  const status = native.nexusStatus() as { hasKey: boolean; keystore: string; userAgent: string };
+  check('status has no key text', status.hasKey && status.keystore === 'memory' && !JSON.stringify(status).includes(KEY));
+  const first = seen.find((s) => s.path === '/v1/users/validate.json');
+  check(
+    'own app identity',
+    first?.headers['application-name'] === 'STRIPTEASE' && String(first?.headers['user-agent']).startsWith('STRIPTEASE/'),
+    first?.headers,
+  );
+
+  const s = await openUiSession(inst);
+  const r = (await native.nexusCheckUpdates(s.handle, false)) as UpdateCheckResult;
+  check('update check finds the update', r.updates === 1 && r.checked === 1, r);
+  const meta = readFileSync(join(mod, 'meta.ini'), 'utf8');
+  check(
+    'meta.ini has the Nexus fields',
+    /newestVersion=2\.0/.test(meta) && /lastNexusQuery=/.test(meta) && /nexusCategory=42/.test(meta),
+    meta,
+  );
+  const r2 = (await native.nexusCheckUpdates(s.handle, false)) as UpdateCheckResult;
+  check('second check skips fresh mods', r2.checked === 0 && r2.skipped === 1, r2);
+
+  const ups = (await native.nexusUpdates(s.handle, false)) as { mods: ModUpdate[] };
+  const u = ups.mods[0];
+  check('assessment: candidate via the author link', u?.candidates[0]?.file.fileId === 2 && u.candidates[0].via === 'chain', u?.candidates);
+  check('assessment: changelog and hints', u?.changelog.length === 2 && u.hints.savegame && u.hints.skse && u.risk !== 'low', {
+    changelog: u?.changelog,
+    hints: u?.hints,
+    risk: u?.risk,
+  });
+
+  // Update as a change set: download (premium), replace, undo.
+  let cs = await changes.propose(inst, undefined, 'user', 'Update Test Mod', '', [
+    { op: 'updateMod', mod: 'TestMod', modId: 1234, fileId: 2, version: '2.0', risk: 'medium' },
+  ]);
+  check('preview lists the update', cs.preview?.updates?.[0]?.mod === 'TestMod' && !cs.preview.updates[0].downloaded, cs.preview?.updates);
+  cs = await changes.apply(inst, cs.id, 'user');
+  check('update applied', cs.status === 'applied', { status: cs.status, error: cs.error, result: cs.result });
+  check(
+    'new files installed',
+    readFileSync(join(mod, 'TestMod.esp'), 'utf8') === 'v2 plugin' && existsSync(join(mod, 'textures', 'new.dds')),
+  );
+  const meta2 = readFileSync(join(mod, 'meta.ini'), 'utf8');
+  check('meta.ini: version and file of the update', /version=2\.0/.test(meta2) && /fileid=2/.test(meta2), meta2);
+  check(
+    'archive and .meta in downloads',
+    existsSync(join(inst, 'downloads', 'TestMod-1234-2-0.zip')) && existsSync(join(inst, 'downloads', 'TestMod-1234-2-0.zip.meta')),
+  );
+  const cdn = seen.find((x) => x.path.startsWith('/cdn/'));
+  check('no API key sent to the CDN', !!cdn && cdn.headers.apikey === undefined);
+  const undone: ChangeSet = await changes.undo(inst, cs.id, 'user');
+  check('undo restores the old version', undone.status === 'undone' && readFileSync(join(mod, 'TestMod.esp'), 'utf8') === 'v1 plugin', {
+    status: undone.status,
+    error: undone.error,
+  });
+
+  // NXM link (with a key, as from "Mod Manager Download").
+  const expires = Math.floor(Date.now() / 1000) + 3600;
+  nxmLink(`nxm://skyrimspecialedition/mods/1234/files/3?key=abc&expires=${expires}&user_id=7`);
+  const ev = nxmEvents(0).at(-1);
+  check('nxm link queued', !!ev && ev.id !== undefined && !ev.error, ev);
+  const item = (await native.downloadWait(ev?.id ?? 0, 20_000)) as QueueItem | null;
+  check('nxm download done', item?.status === 'done' && item.fileName === 'Extra-1234-3.zip', item);
+  const bad = nxmEvents(0).length;
+  nxmLink('nxm://skyrimspecialedition/mods/1234/files/3?key=abc&expires=1&user_id=7');
+  check('expired link refused', !!nxmEvents(0)[bad]?.error, nxmEvents(0)[bad]);
+  nxmLink('nxm://fallout4/mods/1/files/1?key=abc&expires=' + expires);
+  check('other games refused', /another game/.test(nxmEvents(0)[bad + 1]?.error ?? ''), nxmEvents(0)[bad + 1]);
+
+  // Tags and delete protection (nothing reaches the trash here).
+  const tag = native.downloadTagSave(s.handle, { name: 'Keep', color: '#ff0000', protected: true, match: ['extra'] });
+  const rows = (await native.downloadsList(s.handle)) as DownloadRow[];
+  const extra = rows.find((d) => d.file === 'Extra-1234-3.zip');
+  check('keyword tag assigned and protects', !!extra && extra.tags.includes(tag) && extra.protected, extra);
+  const del = (await native.downloadsDelete(s.handle, ['Extra-1234-3.zip'], false)) as { deleted: string[]; skipped: { reason: string }[] };
+  check('protected download kept', del.deleted.length === 0 && /protected/.test(del.skipped[0]?.reason ?? ''), del);
+  const bad2 = (() => {
+    try {
+      native.downloadsHide(s.handle, ['../escape.zip'], true);
+      return false;
+    } catch {
+      return true;
+    }
+  })();
+  check('paths outside the downloads folder refused', bad2);
+  native.downloadsHide(s.handle, ['Extra-1234-3.zip'], true);
+  const hidden = ((await native.downloadsList(s.handle)) as DownloadRow[]).find((d) => d.file === 'Extra-1234-3.zip');
+  check('hide sets the removed flag', !!hidden?.removed);
+  check('queue persisted in the config folder', readdirSync(process.env.STRIPTEASE_CONFIG_DIR!).includes('downloads-queue.json'));
+
+  server.close();
+  console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((e: unknown) => {
+  console.error(e);
+  process.exit(1);
+});

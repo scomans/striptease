@@ -524,6 +524,168 @@ export interface FomodImportOffer {
   bySource: Partial<Record<FomodRecordSource, number>>;
 }
 
+// ----- Nexus (PLAN Phase 6) ---------------------------------------------------------------------
+
+export type UpdateRisk = 'low' | 'medium' | 'high';
+
+export interface NexusAccount {
+  userId: number;
+  name: string;
+  isPremium: boolean;
+  isSupporter: boolean;
+  profileUrl: string;
+}
+
+export interface RateSnapshot {
+  dailyLimit: number | null;
+  dailyRemaining: number | null;
+  dailyReset: string | null;
+  hourlyLimit: number | null;
+  hourlyRemaining: number | null;
+  hourlyReset: string | null;
+  requests: number;
+  blockedUntil: number | null;
+}
+
+export interface NexusStatus {
+  hasKey: boolean;
+  account: NexusAccount | null;
+  accountError: string | null;
+  rate: RateSnapshot;
+  keystore: 'keyring' | 'memory';
+  baseUrl: string;
+  userAgent: string;
+  cdn: string;
+  parallel: number;
+}
+
+export interface NxmHandlerStatus {
+  /** The current handler: desktop file name (Linux) or command line (Windows). */
+  current: string | null;
+  /** The current handler is this app. */
+  isOurs: boolean;
+  /** What registering writes. */
+  ours: string;
+}
+
+export type QueueStatus = 'queued' | 'waitingForNxm' | 'downloading' | 'paused' | 'done' | 'failed' | 'cancelled';
+
+export interface QueueItem {
+  id: number;
+  dir: string;
+  game: string;
+  info: { modId: number; fileId: number; modName: string; name: string; version: string; category: number };
+  fileName: string;
+  status: QueueStatus;
+  bytes: number;
+  total: number;
+  error: string | null;
+  md5: string | null;
+  addedAt: number;
+  finishedAt: number | null;
+  purpose: string;
+  pageUrl: string;
+  /** Bytes per second while downloading. */
+  speed: number;
+}
+
+export interface UpdateCheckResult {
+  nexusMods: number;
+  checked: number;
+  skipped: number;
+  deferred: number;
+  updates: number;
+  updatedMods: string[];
+  missing: string[];
+  errors: { modId: number; error: string }[];
+  rateLimited: string | null;
+  rate: RateSnapshot;
+  seconds: number;
+}
+
+export interface NexusFile {
+  fileId: number;
+  name: string;
+  version: string;
+  categoryId: number;
+  categoryName: string;
+  isPrimary: boolean;
+  fileName: string;
+  sizeInBytes: number | null;
+  sizeKb: number | null;
+  uploadedTimestamp: number;
+  modVersion: string;
+  description: string;
+}
+
+export interface UpdateCandidate {
+  file: NexusFile;
+  via: 'chain' | 'nameMatch' | 'singleMain';
+  confidence: number;
+}
+
+export interface UpdateHints {
+  savegame: boolean;
+  requirements: boolean;
+  skse: boolean;
+  gameVersions: string[];
+  /** The changelog lines behind the flags. */
+  lines: string[];
+}
+
+export interface ModUpdate {
+  index: number;
+  name: string;
+  enabled: boolean;
+  modId: number;
+  version: string;
+  newestVersion: string;
+  updateAvailable: boolean;
+  ignored: boolean;
+  installedFiles: number[];
+  installedFile: NexusFile | null;
+  installedFileRemoved: boolean;
+  candidates: UpdateCandidate[];
+  /** Changelog since the installed version, oldest first: [version, lines]. */
+  changelog: [string, string[]][];
+  hints: UpdateHints;
+  risk: UpdateRisk;
+  fomod: boolean;
+  skse: { dlls: number; broken: number; updateMayFix: boolean; gameRuntime: string };
+  downloaded: { fileId: number; file: string }[];
+  nexus: { name: string; summary: string; author: string; updatedTimestamp: number; available: boolean; status: string } | null;
+  checkedAt: number | null;
+  filesKnown: boolean;
+  url: string;
+}
+
+export interface DownloadTag {
+  id: string;
+  name: string;
+  color: string;
+  link: string;
+  link_uid: string;
+  position: 'top' | 'bottom';
+  /** Keywords: downloads whose name matches get the tag automatically. */
+  match: string[];
+  protected: boolean;
+  filter: boolean;
+  label: boolean;
+  pin: boolean;
+  /** Removed from a download once it is installed. */
+  clear: boolean;
+  /** Installs from tagged downloads are enabled. */
+  enable: boolean;
+}
+
+export interface DownloadTagsInfo {
+  tags: DownloadTag[];
+  importOffer: boolean;
+  links: { tag: string; separator: number | null; name: string | null }[];
+  /** Separators of the profile (list index, title) to link tags to. */
+  separators: { index: number; name: string }[];
+}
+
 // ----- change sets, backups, questions (PLAN 4.6.6, 4.6.7, 4.10) ------------------------------
 
 /** One operation of a change set (see crates/striptease-changes/src/ops.rs). */
@@ -534,7 +696,8 @@ export type ChangeOp =
   | { op: 'movePlugins'; plugins: string[]; loadAfter?: string; loadBefore?: string; reason?: string }
   | { op: 'addLootRule'; plugin: string; loadAfter: string[]; group?: string; reason: string }
   | { op: 'removeLootRule'; plugin: string; reason?: string }
-  | { op: 'lootSort'; reason?: string };
+  | { op: 'lootSort'; reason?: string }
+  | { op: 'updateMod'; mod: string; modId: number; fileId: number; version?: string; risk?: UpdateRisk; reason?: string };
 
 export interface ListDiff {
   moved: { name: string; from: number; to: number }[];
@@ -565,6 +728,8 @@ export interface ChangePreview {
   /** Disables mods or deactivates plugins (never applied without asking). */
   deactivates: boolean;
   lootSorted: boolean;
+  /** `updateMod` operations: what gets installed (`downloaded` = archive already there). */
+  updates?: PreviewUpdate[];
   computedAt: number;
   /** Set when a refresh could not compute the preview (e.g. a mod is gone). */
   error?: string;
@@ -588,6 +753,33 @@ export interface ChangeSet {
   error: string | null;
   /** Only on undo results. */
   restore?: { missingMods: string[]; missingPlugins: string[] };
+  /** What applying did beyond the list (installed updates). */
+  result?: { updates?: AppliedUpdate[] } | null;
+}
+
+export interface PreviewUpdate {
+  mod: string;
+  modId: number;
+  fileId: number;
+  from: string;
+  to: string | null;
+  risk: UpdateRisk | null;
+  reason: string | null;
+  downloaded: string | null;
+  enabled: boolean;
+}
+
+export interface AppliedUpdate {
+  mod: string;
+  modId: number;
+  fileId: number;
+  file?: string;
+  /** Installer choices were needed; nothing was installed for this mod. */
+  needsChoices?: string;
+  skipped?: string;
+  trashed?: string | null;
+  files?: number;
+  plugins?: string[];
 }
 
 export interface Autonomy {
@@ -804,6 +996,52 @@ export type BackendApi = {
   fomodReviewDismiss(handle: number, modName: string, keys: string[]): void;
   fomodImportOffer(handle: number): Promise<FomodImportOffer | null>;
   fomodImport(handle: number, accept: boolean): Promise<number>;
+
+  // Nexus (PLAN Phase 6). The key goes to the OS keyring and is never read back.
+  nexusStatus(): NexusStatus;
+  nexusSetKey(key: string): Promise<NexusAccount>;
+  nexusClearKey(): void;
+  nexusRefreshAccount(): Promise<NexusAccount>;
+  nexusSetDownloadOptions(cdn: string, parallel: number): void;
+  nexusCheckUpdates(handle: number, force: boolean): Promise<UpdateCheckResult>;
+  nexusCheckProgress(): { running: boolean; done: number; total: number };
+  nexusUpdates(handle: number, all: boolean): Promise<{ game: string; mods: ModUpdate[] }>;
+  nexusIgnoreUpdate(handle: number, indices: number[], ignore: boolean): Promise<number>;
+  nexusFixVersions(handle: number, indices: number[]): Promise<{ changed: { mod: string; from: string; to: string }[]; unknown: string[] }>;
+  nexusEndorse(handle: number, index: number, endorse: boolean): Promise<string>;
+  downloadQueue(): { seq: number; items: QueueItem[] };
+  downloadAdd(handle: number, modId: number, fileId: number, purpose: string): number;
+  downloadPause(id: number): void;
+  downloadResume(id: number): void;
+  downloadCancel(id: number): void;
+  downloadClear(ids: number[] | null): void;
+  redownload(
+    handle: number,
+    indices: number[],
+  ): Promise<{
+    queued: { mod: string; fileId: number; file: string; id: number }[];
+    skipped: { mod: string; fileId?: number; reason: string }[];
+    premium: boolean;
+  }>;
+  nxmStatus(): NxmHandlerStatus;
+  /** Returns the previous handler (kept to restore it). */
+  nxmRegister(): string | null;
+  nxmUnregister(previous: string | null): void;
+  nxmEvents(since: number): { url: string; at: number; id?: number; error?: string }[];
+  downloadTags(handle: number): DownloadTagsInfo;
+  downloadTagSave(handle: number, tag: Partial<DownloadTag> & { name: string }): string;
+  downloadTagRemove(handle: number, id: string): void;
+  downloadTagsSet(handle: number, files: string[], tag: string, on: boolean): void;
+  downloadTagLink(handle: number, tag: string, separator: number | null, position: 'top' | 'bottom'): void;
+  downloadTagsImport(handle: number, accept: boolean): number;
+  downloadInstallTarget(handle: number, file: string): { into?: number; target?: number; enable: boolean; tag?: string };
+  downloadsHide(handle: number, files: string[], hidden: boolean): number;
+  downloadsDelete(
+    handle: number,
+    files: string[],
+    includeFomod: boolean,
+  ): Promise<{ deleted: string[]; skipped: { file: string; reason: string }[] }>;
+  downloadsCleanupPreview(handle: number): Promise<{ files: string[]; kept: { file: string; reason: string }[]; bytes: number }>;
 
   // Change sets, AI questions, autonomy (PLAN 4.6.6, 4.6.7). By instance folder: change
   // sets belong to the instance and name their profile.

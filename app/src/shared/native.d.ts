@@ -147,6 +147,25 @@ export interface DetectedGame {
 /** Finds installed Skyrim SE/VR copies (Steam, GOG, Epic, Heroic, Lutris, Bottles). */
 export declare function detectGames(): Promise<DetectedGame[]>
 
+/** Queues a Nexus file for the session's downloads folder. Returns the item id. */
+export declare function downloadAdd(handle: number, modId: number, fileId: number, purpose: string): number
+
+export declare function downloadCancel(id: number): void
+
+export declare function downloadClear(ids?: Array<number> | undefined | null): void
+
+/**
+ * Where a download goes when installed: its tags' separator link (`into` for the
+ * bottom, `target` for the top of the block) and whether to enable it.
+ */
+export declare function downloadInstallTarget(handle: number, file: string): { into?: number; target?: number; enable: boolean; tag?: string }
+
+export declare function downloadPause(id: number): void
+
+export declare function downloadQueue(): any
+
+export declare function downloadResume(id: number): void
+
 export interface DownloadRow {
   /** File name in the downloads folder. */
   file: string
@@ -165,13 +184,61 @@ export interface DownloadRow {
   removed: boolean
   /** Mod of this profile installed from this file. */
   installedAs?: string
+  fileId?: number
+  /** Download tag ids (by hand or by keyword). */
+  tags: Array<string>
+  /** A tag protects it from deleting. */
+  protected: boolean
+  /** A tag pins it to the top. */
+  pinned: boolean
 }
+
+/**
+ * Downloads a cleanup would delete: installed ones (a mod of this profile came from
+ * it, or MO2 marked it installed) that are neither protected nor FOMOD archives.
+ */
+export declare function downloadsCleanupPreview(handle: number): Promise<any>
+
+/**
+ * Moves downloads (and their `.meta`) to the system trash. Protected downloads are
+ * always kept, FOMOD archives unless `include_fomod` (they are needed to review and
+ * reconstruct installer choices).
+ */
+export declare function downloadsDelete(handle: number, files: Array<string>, includeFomod: boolean): Promise<any>
+
+/** Hides downloads (MO2's `removed` flag in the `.meta`) or shows them again. */
+export declare function downloadsHide(handle: number, files: Array<string>, hidden: boolean): number
 
 /**
  * The downloads folder, newest first. Archive kinds come from the cache (seeded from
  * MO2 Improved); unknown ones are filled by [`detect_download_kinds`].
  */
 export declare function downloadsList(handle: number): Promise<DownloadRow[]>
+
+/**
+ * Links a tag to a separator (list index), or removes the link (`None`). The separator
+ * gets a stable id in its `meta.ini` (needs write access).
+ */
+export declare function downloadTagLink(handle: number, tag: string, separator: number | undefined | null, position: string): void
+
+export declare function downloadTagRemove(handle: number, id: string): void
+
+/** Tags of the instance and whether MO2 Improved's tags can be imported. */
+export declare function downloadTags(handle: number): any
+
+/** Adds or changes a tag (JSON in the stored shape). Returns its id. */
+export declare function downloadTagSave(handle: number, tag: unknown): string
+
+/**
+ * Takes over MO2 Improved's download tags (`accept`), or declines the offer for good
+ * (an empty tag file of our own is written). Their file is only read.
+ */
+export declare function downloadTagsImport(handle: number, accept: boolean): number
+
+export declare function downloadTagsSet(handle: number, files: Array<string>, tag: string, on: boolean): void
+
+/** Waits until a queued download is finished, paused or waiting for an NXM click. */
+export declare function downloadWait(id: number, timeoutMs: number): Promise<any>
 
 export interface EditResult {
   /** Visible rows after the edit. */
@@ -299,6 +366,8 @@ export interface InstallResult {
   missing: Array<string>
   /** Plugin files (`.esp`/`.esm`/`.esl`) at the top of the installed mod. */
   plugins: Array<string>
+  /** Where the replaced folder went (`.striptease/trash/mods/…`). */
+  trashed?: string
 }
 
 export interface InstanceInfo {
@@ -462,6 +531,88 @@ export declare function moveMods(handle: number, indices: Array<number>, target:
  * before non-masters and implicit plugins at the top, as the game requires.
  */
 export declare function movePlugins(handle: number, names: Array<string>, target: number): void
+
+export declare function nexusCheckProgress(): { running: boolean; done: number; total: number }
+
+/**
+ * Checks the instance's Nexus mods for updates (PLAN Phase 6).
+ *
+ * One request lists the mods changed in the last month; only those, mods never
+ * checked and mods not checked for a month are queried (`force`: all). Mods whose
+ * Nexus version differs from the installed one also get their file list and
+ * changelogs. The rate-limit reserve is never touched; what does not fit is left for
+ * the next check. Results go to `meta.ini` (as MO2 writes them) and the knowledge base.
+ */
+export declare function nexusCheckUpdates(handle: number, force: boolean): Promise<any>
+
+export declare function nexusClearKey(): void
+
+/** Endorses (or abstains from) a mod on Nexus; only on the user's click. */
+export declare function nexusEndorse(handle: number, index: number, endorse: boolean): Promise<string>
+
+/**
+ * Version correction: sets the installed version from the Nexus file the mod was
+ * installed from (cached file list), where it differs.
+ */
+export declare function nexusFixVersions(handle: number, indices: Array<number>): Promise<any>
+
+/** Ignores the current Nexus version of the mods (`ignore`), or resets that. */
+export declare function nexusIgnoreUpdate(handle: number, indices: Array<number>, ignore: boolean): Promise<number>
+
+/**
+ * Sets up keyring, client and download queue; loads the key and checks the account in
+ * the background.
+ */
+export declare function nexusInit(o: NexusInit): void
+
+export interface NexusInit {
+  /** App configuration folder (the queue is saved there). */
+  configDir: string
+  /** `STRIPTEASE_CONFIG_DIR` was set: use a keyring entry of its own. */
+  customConfig: boolean
+  /** API base URL (mock servers for tests; plain HTTP only to loopback addresses). */
+  baseUrl?: string
+  /** Keep the key in memory only (mock setups). */
+  memoryKeystore?: boolean
+}
+
+/**
+ * Nexus data of one mod (by list index): cached, or fresh from Nexus with `refresh`
+ * (mod info, files, changelogs; written to `meta.ini` and the knowledge base).
+ */
+export declare function nexusMod(handle: number, index: number, refresh: boolean): Promise<any>
+
+export declare function nexusRefreshAccount(): Promise<any>
+
+export declare function nexusSetDownloadOptions(cdn: string, parallel: number): void
+
+/** Checks a key with Nexus and stores it in the keyring (only when valid). */
+export declare function nexusSetKey(key: string): Promise<any>
+
+export declare function nexusStatus(): any
+
+/**
+ * Mods with an update (or all Nexus mods with `all`), with the deterministic
+ * assessment: candidate files, changelog since the installed version, warning signs,
+ * risk, and the link to the SKSE analysis ("update may fix an incompatibility").
+ */
+export declare function nexusUpdates(handle: number, all: boolean): Promise<any>
+
+/**
+ * Handles an `nxm://` link: queues the file for the session's downloads folder with
+ * the link's key.
+ */
+export declare function nxmHandle(handle: number, url: string): any
+
+/**
+ * Registers the app as the handler of `nxm://` links (only on the user's click).
+ * Returns the previous handler so it can be restored.
+ */
+export declare function nxmRegister(command: Array<string>): string | null
+
+export declare function nxmStatus(command: Array<string>): any
+
+export declare function nxmUnregister(previous?: string | undefined | null): void
 
 export interface OpenResult {
   handle: number
@@ -628,6 +779,13 @@ export declare function queryMods(handle: number, text: string, flags: number, o
 
 /** Like [`set_plugin_filter`] + [`plugin_rows`] without changing the session's filter. */
 export declare function queryPlugins(handle: number, text: string, mode: string, offset: number, limit: number): PluginPage
+
+/**
+ * Downloads the installed files of mods again (Nexus Premium; free accounts get items
+ * that wait for an NXM click). File ids come from `meta.ini` `[installedFiles]`; files
+ * that are gone from Nexus are skipped and reported.
+ */
+export declare function redownload(handle: number, indices: Array<number>): Promise<any>
 
 /** Reloads the profile from disk (after external changes), keeping the handle. */
 export declare function refreshSession(handle: number): Promise<EditResult>

@@ -23,8 +23,44 @@ const mode: StartMode = process.argv.includes('--selftest') ? 'selftest' : proce
 const headless = mode !== 'normal';
 
 // Keep Chromium's profile next to our own config (also isolates tests).
+const customConfig = !!process.env.STRIPTEASE_CONFIG_DIR;
 app.setPath('userData', configDir());
 registerSchemes();
+
+// nxm:// links (PLAN Phase 6): the browser starts the app with the link as argument. A
+// running app gets it through the single-instance lock; the new process quits.
+const nxmArg = (argv: readonly string[]) => argv.find((a) => /^nxm:\/\//i.test(a));
+const pendingNxm: string[] = [];
+let forwardNxm: ((url: string) => void) | undefined;
+function onNxm(url: string): void {
+  if (forwardNxm) forwardNxm(url);
+  else pendingNxm.push(url);
+}
+const secondInstance = !headless && !app.requestSingleInstanceLock();
+if (!headless) {
+  if (secondInstance) {
+    app.quit();
+  } else {
+    app.on('second-instance', (_event, argv) => {
+      const url = nxmArg(argv);
+      if (url) onNxm(url);
+      const win = BrowserWindow.getAllWindows()[0];
+      if (win) {
+        if (win.isMinimized()) win.restore();
+        win.focus();
+      }
+    });
+  }
+}
+const firstNxm = nxmArg(process.argv);
+if (firstNxm) pendingNxm.push(firstNxm);
+
+/** The command line that opens this app with a link (registered on the user's click). */
+function nxmCommand(): string[] {
+  // A packaged app is its own executable; in development Electron runs the app folder.
+  const base = app.isPackaged ? [process.execPath] : [process.execPath, app.getAppPath()];
+  return process.platform === 'linux' ? [...base, '--ozone-platform=x11'] : base;
+}
 
 async function checkMcp(info: McpInfo, instanceDir: string) {
   const client = new Client({ name: 'striptease-selftest', version: '0.0.1' });
@@ -77,8 +113,16 @@ async function createWindow() {
   // Backend: utility process with a direct MessagePort to the renderer.
   const backend = utilityProcess.fork(join(__dirname, 'utility.js'), [], {
     serviceName: 'striptease-backend',
-    env: { ...process.env, STRIPTEASE_CONFIG_DIR: configDir() },
+    env: {
+      ...process.env,
+      STRIPTEASE_CONFIG_DIR: configDir(),
+      // A custom config folder gets its own keyring entry (tests never see the real key).
+      STRIPTEASE_CUSTOM_CONFIG: customConfig ? '1' : '',
+      STRIPTEASE_NXM_COMMAND: JSON.stringify(nxmCommand()),
+    },
   });
+  forwardNxm = (url) => backend.postMessage({ kind: 'nxm', url });
+  for (const url of pendingNxm.splice(0)) forwardNxm(url);
   let mcpInfo: McpInfo | undefined;
   backend.on('message', (m: { mcp?: McpInfo }) => {
     if (m.mcp) mcpInfo = m.mcp;
@@ -134,5 +178,5 @@ async function createWindow() {
   await win.loadURL(`${APP_SCHEME}://bundle/index.html${hash}`);
 }
 
-app.whenReady().then(createWindow);
+if (!secondInstance) app.whenReady().then(createWindow);
 app.on('window-all-closed', () => app.quit());

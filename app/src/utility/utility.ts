@@ -31,6 +31,13 @@ import type {
   SystemStatus,
   TreeStats,
   Whiteout,
+  DownloadTagsInfo,
+  ModUpdate,
+  NexusAccount,
+  NexusStatus,
+  NxmHandlerStatus,
+  QueueItem,
+  UpdateCheckResult,
 } from '../shared/backend-api';
 import { serve, type Endpoint } from '../shared/rpc';
 import * as changes from './changes';
@@ -41,6 +48,7 @@ import { native } from './native';
 import { bundledBin, installHelper, installedBin } from './paths';
 import { writeProjectFiles } from './project-files';
 import { launch, launches } from './launch';
+import { initNexus, nxmCommand, nxmEvents, nxmLink } from './nexus';
 import { addPlugins, analyze, closeSession, edited, editedInstance, isVr, lootSort, openUiSession, sessionInfo } from './sessions';
 import { serveTerminal } from './terminal';
 
@@ -51,6 +59,8 @@ function endpointFor(port: MessagePortMain): Endpoint {
     onMessage: (h) => port.on('message', (e) => h(e.data)),
   };
 }
+
+initNexus();
 
 let mcp: McpInfo | undefined;
 const mcpReady = startMcpServer(Number(process.env.STRIPTEASE_MCP_PORT ?? 0), undefined, true).then((info) => {
@@ -192,6 +202,42 @@ const api: BackendApi = {
   fomodImportOffer: async (h) => (await native.fomodImportOffer(h)) as FomodImportOffer | null,
   fomodImport: (h, accept) => native.fomodImport(h, accept),
 
+  nexusStatus: () => native.nexusStatus() as NexusStatus,
+  nexusSetKey: async (key) => (await native.nexusSetKey(key)) as NexusAccount,
+  nexusClearKey: () => native.nexusClearKey(),
+  nexusRefreshAccount: async () => (await native.nexusRefreshAccount()) as NexusAccount,
+  nexusSetDownloadOptions: (cdn, parallel) => native.nexusSetDownloadOptions(cdn, parallel),
+  nexusCheckUpdates: async (h, force) => (await native.nexusCheckUpdates(h, force)) as UpdateCheckResult,
+  nexusCheckProgress: () => native.nexusCheckProgress(),
+  nexusUpdates: async (h, all) => (await native.nexusUpdates(h, all)) as { game: string; mods: ModUpdate[] },
+  nexusIgnoreUpdate: (h, indices, ignore) => native.nexusIgnoreUpdate(h, indices, ignore),
+  nexusFixVersions: async (h, indices) =>
+    (await native.nexusFixVersions(h, indices)) as { changed: { mod: string; from: string; to: string }[]; unknown: string[] },
+  nexusEndorse: (h, index, endorse) => native.nexusEndorse(h, index, endorse),
+  downloadQueue: () => native.downloadQueue() as { seq: number; items: QueueItem[] },
+  downloadAdd: (h, modId, fileId, purpose) => native.downloadAdd(h, modId, fileId, purpose),
+  downloadPause: (id) => native.downloadPause(id),
+  downloadResume: (id) => native.downloadResume(id),
+  downloadCancel: (id) => native.downloadCancel(id),
+  downloadClear: (ids) => native.downloadClear(ids ?? undefined),
+  redownload: async (h, indices) => (await native.redownload(h, indices)) as Awaited<ReturnType<BackendApi['redownload']>>,
+  nxmStatus: () => native.nxmStatus(nxmCommand()) as NxmHandlerStatus,
+  nxmRegister: () => native.nxmRegister(nxmCommand()),
+  nxmUnregister: (previous) => native.nxmUnregister(previous ?? undefined),
+  nxmEvents: (since) => nxmEvents(since),
+  downloadTags: (h) => native.downloadTags(h) as DownloadTagsInfo,
+  downloadTagSave: (h, tag) => native.downloadTagSave(h, tag),
+  downloadTagRemove: (h, id) => native.downloadTagRemove(h, id),
+  downloadTagsSet: (h, files, tag, on) => native.downloadTagsSet(h, files, tag, on),
+  downloadTagLink: (h, tag, separator, position) => native.downloadTagLink(h, tag, separator ?? undefined, position),
+  downloadTagsImport: (h, accept) => native.downloadTagsImport(h, accept),
+  downloadInstallTarget: (h, file) => native.downloadInstallTarget(h, file),
+  downloadsHide: (h, files, hidden) => native.downloadsHide(h, files, hidden),
+  downloadsDelete: async (h, files, includeFomod) =>
+    (await native.downloadsDelete(h, files, includeFomod)) as { deleted: string[]; skipped: { file: string; reason: string }[] },
+  downloadsCleanupPreview: async (h) =>
+    (await native.downloadsCleanupPreview(h)) as { files: string[]; kept: { file: string; reason: string }[]; bytes: number },
+
   aiState: (dir) => changes.state(dir),
   aiWait: (since, timeoutMs) => changes.waitEvents(since, timeoutMs),
   changeSets: (dir, openOnly, limit) => changes.list(dir, openOnly, limit),
@@ -230,6 +276,9 @@ const api: BackendApi = {
 };
 
 process.parentPort.on('message', async (e) => {
+  const msg = e.data as { kind?: string; url?: string } | null;
+  // A link from the browser, forwarded by the main process (second app start).
+  if (msg?.kind === 'nxm' && typeof msg.url === 'string') return nxmLink(msg.url);
   const port = e.ports[0];
   if (!port) return;
   if ((e.data as { kind?: string } | null)?.kind === 'terminal') {
