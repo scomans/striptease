@@ -8,6 +8,7 @@
 //!
 //! Schema changes are numbered migrations tracked with `PRAGMA user_version`.
 
+pub mod changeset;
 mod migrations;
 
 use std::fs;
@@ -18,6 +19,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use striptease_core::fsutil::write_atomic;
 
+pub use changeset::{ChangeSetRecord, ChangeStatus};
 pub use migrations::SCHEMA_VERSION;
 
 #[derive(Debug, thiserror::Error)]

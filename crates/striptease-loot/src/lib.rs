@@ -63,6 +63,9 @@ pub struct LootInput<'a> {
     pub early_plugins: Vec<String>,
     pub masterlist: &'a Path,
     pub prelude: Option<&'a Path>,
+    /// LOOT userlist (`userlist.yaml` format) with the user's own rules; loaded after the
+    /// masterlist when the file exists.
+    pub userlist: Option<&'a Path>,
     pub language: &'a str,
 }
 
@@ -243,8 +246,49 @@ fn setup(input: &LootInput<'_>, whole: bool) -> Result<Game, LootError> {
             None => db.load_masterlist(input.masterlist),
         }
         .map_err(loot_err)?;
+        if let Some(userlist) = input.userlist.filter(|p| p.is_file()) {
+            db.load_userlist(userlist).map_err(loot_err)?;
+        }
     }
     Ok(game)
+}
+
+/// A group from the masterlist (and userlist): name and the groups it loads after.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LootGroup {
+    pub name: String,
+    pub after: Vec<String>,
+    pub description: Option<String>,
+}
+
+/// The groups defined by the masterlist and the userlist (for AI sorting rules, which may
+/// only assign existing groups).
+pub fn groups(input: &LootInput<'_>) -> Result<Vec<LootGroup>, LootError> {
+    let empty = LootInput {
+        vr: input.vr,
+        game_path: input.game_path,
+        data_paths: Vec::new(),
+        shadow_dir: input.shadow_dir,
+        plugins: Vec::new(),
+        early_plugins: input.early_plugins.clone(),
+        masterlist: input.masterlist,
+        prelude: input.prelude,
+        userlist: input.userlist,
+        language: input.language,
+    };
+    let game = setup(&empty, false)?;
+    let db = game.database();
+    let db = db.read().map_err(loot_err)?;
+    Ok(db
+        .groups(MergeMode::WithUserMetadata)
+        .iter()
+        .map(|g| LootGroup {
+            name: g.name().to_string(),
+            after: g.after_groups().to_vec(),
+            description: g.description().map(str::to_string),
+        })
+        .collect())
 }
 
 /// Sorts the active plugins with LOOT (masterlist rules, groups, masters, overlapping

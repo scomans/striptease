@@ -1649,6 +1649,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "striptease-changes"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "striptease-core",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "striptease-core"
 version = "0.0.1"
 dependencies = [
@@ -1775,6 +1785,7 @@ dependencies = [
  "serde",
  "serde_json",
  "striptease-analysis",
+ "striptease-changes",
  "striptease-core",
  "striptease-deploy",
  "striptease-fomod",

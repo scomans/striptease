@@ -1,0 +1,1477 @@
+//! Change sets, snapshots and named backups on a live session (PLAN 4.6.6, 4.10, 4.6.4).
+//!
+//! A change set is first *simulated* on the current state: mod operations on the mod
+//! list (with the separator outline), LOOT rules on the rule set, plugin operations on
+//! the load order (a LOOT sort runs for real with the candidate rules). The result is the
+//! preview (diffs, warnings) shown before anyone decides. Applying repeats the simulation
+//! on the then current state and writes the outcome, in this order: mod list, LOOT rules,
+//! plugins (after a fresh analysis when the mod list changed, so plugins of newly enabled
+//! mods are known). A snapshot is taken right before; if a step fails, the snapshot is
+//! restored and the change set is marked failed.
+//!
+//! Undo restores the snapshot of an applied change set. Restoring is a merge, not a file
+//! copy: entries added since keep their place and state (see `striptease_changes::lists`).
+//! Before every restore an automatic backup is taken.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use napi::bindgen_prelude::AsyncTask;
+use napi_derive::napi;
+use serde_json::{Value, json};
+use striptease_analysis::{AnalysisOptions, ProfileAnalysis};
+use striptease_changes::lists::{self, Item, Names};
+use striptease_changes::ops::{Operation, Place};
+use striptease_changes::rules::{LootRule, RuleSet, check_plugin_name};
+use striptease_changes::snapshot::{SepRecord, Snapshot, SnapshotKind, Store};
+use striptease_core::layout::{Outline, SepLayout};
+use striptease_core::pluginlist::PluginEntry;
+use striptease_core::{EntryState, ModEntry};
+use striptease_knowledge::{ChangeStatus, Knowledge};
+
+use crate::analysis::analyze_now;
+use crate::edit::{check_writable, commit, move_entries};
+use crate::manage::{OrderItem, normalize, plugin_order, write_plugins};
+use crate::{Job, Json, Session, err, session};
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn options(masterlist: Option<String>, prelude: Option<String>) -> AnalysisOptions {
+    AnalysisOptions {
+        masterlist: masterlist.map(PathBuf::from),
+        prelude: prelude.map(PathBuf::from),
+        language: "en".into(),
+    }
+}
+
+fn store(s: &Session) -> Store {
+    Store::new(&s.profile.instance.data_dir())
+}
+
+fn profile_dir(s: &Session) -> PathBuf {
+    s.profile.instance.profile_dir(&s.profile.profile)
+}
+
+fn knowledge(s: &Session) -> napi::Result<Knowledge> {
+    Knowledge::open(&s.profile.instance.data_dir()).map_err(err)
+}
+
+fn parse_ops(raw: &[Value]) -> napi::Result<Vec<Operation>> {
+    raw.iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let op: Operation = serde_json::from_value(v.clone())
+                .map_err(|e| err(format!("operation {}: {e}", i + 1)))?;
+            op.check()
+                .map_err(|e| err(format!("operation {}: {e}", i + 1)))?;
+            Ok(op)
+        })
+        .collect()
+}
+
+// ----- mods -------------------------------------------------------------------------------
+
+fn mod_items(entries: &[ModEntry]) -> Vec<Item> {
+    entries
+        .iter()
+        .map(|e| Item::new(e.name.clone(), e.state != EntryState::Disabled))
+        .collect()
+}
+
+fn outline(entries: &[ModEntry], layouts: &HashMap<String, SepLayout>) -> Outline {
+    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    let is_sep: Vec<bool> = entries.iter().map(|e| e.is_separator).collect();
+    Outline::build(&names, &is_sep, |i| {
+        layouts.get(names[i]).cloned().unwrap_or_default()
+    })
+}
+
+/// Index of a mod by name. Separators may be given without the `_separator` suffix.
+fn resolve_mod(entries: &[ModEntry], name: &str) -> napi::Result<usize> {
+    if let Some(i) = entries.iter().position(|e| e.name == name) {
+        return Ok(i);
+    }
+    let sep = format!("{name}_separator");
+    if let Some(i) = entries.iter().position(|e| e.name == sep) {
+        return Ok(i);
+    }
+    let lower = name.to_lowercase();
+    let similar: Vec<&str> = entries
+        .iter()
+        .filter(|e| e.name.to_lowercase() == lower || e.name.to_lowercase().contains(&lower))
+        .map(|e| e.name.as_str())
+        .take(5)
+        .collect();
+    Err(err(if similar.is_empty() {
+        format!("no mod named \"{name}\"")
+    } else {
+        format!(
+            "no mod named \"{name}\" (similar: {})",
+            similar
+                .iter()
+                .map(|s| format!("\"{s}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }))
+}
+
+struct ModSim {
+    entries: Vec<ModEntry>,
+    layouts: HashMap<String, SepLayout>,
+    /// Separators whose layout changed (a moved-in mod became the block's `last`).
+    changed_layouts: Vec<String>,
+    warnings: Vec<String>,
+}
+
+fn sim_mods(s: &Session, ops: &[Operation]) -> napi::Result<ModSim> {
+    let mut entries = s.profile.entries();
+    let mut layouts = s.shared.layouts.read().map_err(err)?.clone();
+    let mut changed_layouts = Vec::new();
+    let mut warnings = Vec::new();
+    for op in ops {
+        match op {
+            Operation::EnableMods { mods, enabled, .. } => {
+                for m in mods {
+                    let i = resolve_mod(&entries, m)?;
+                    let e = &mut entries[i];
+                    if e.is_separator {
+                        return Err(err(format!(
+                            "\"{m}\" is a separator; enable or disable its mods instead"
+                        )));
+                    }
+                    if e.state == EntryState::Unmanaged {
+                        warnings.push(format!(
+                            "\"{m}\" is a game file entry and cannot be switched"
+                        ));
+                        continue;
+                    }
+                    e.state = if *enabled {
+                        EntryState::Enabled
+                    } else {
+                        EntryState::Disabled
+                    };
+                }
+            }
+            Operation::MoveMods { mods, to, .. } => {
+                let o = outline(&entries, &layouts);
+                let mut sel = Vec::with_capacity(mods.len());
+                for m in mods {
+                    sel.push(resolve_mod(&entries, m)?);
+                }
+                let place = to.mod_place().map_err(err)?;
+                let target = match place {
+                    Place::After(x) | Place::Before(x) => {
+                        let j = resolve_mod(&entries, x)?;
+                        if sel.contains(&j) {
+                            return Err(err(format!("cannot move \"{x}\" relative to itself")));
+                        }
+                        if matches!(place, Place::After(_)) {
+                            j + 1
+                        } else {
+                            j
+                        }
+                    }
+                    Place::Into(x) => {
+                        let j = resolve_mod(&entries, x)?;
+                        if !o.is_sep[j] {
+                            return Err(err(format!("\"{x}\" is not a separator")));
+                        }
+                        let sep_name = entries[j].name.clone();
+                        // A block that ends at an explicit `last` member grows to the
+                        // moved items (as the mod list's "Move into" does).
+                        if layouts.get(&sep_name).is_some_and(|l| l.last.is_some()) {
+                            let mut moved: Vec<usize> = sel.clone();
+                            moved.sort_unstable();
+                            if let Some(&last) = moved.last() {
+                                let l = layouts.entry(sep_name.clone()).or_default();
+                                l.last = Some(entries[last].name.clone());
+                                if !changed_layouts.contains(&sep_name) {
+                                    changed_layouts.push(sep_name);
+                                }
+                            }
+                        }
+                        o.block_end[j] as usize
+                    }
+                };
+                entries = move_entries(&entries, &o, &sel, target, None);
+                striptease_core::modlist::renumber(&mut entries);
+            }
+            _ => {}
+        }
+    }
+    Ok(ModSim {
+        entries,
+        layouts,
+        changed_layouts,
+        warnings,
+    })
+}
+
+// ----- plugins ----------------------------------------------------------------------------
+
+fn is_plugin_file(name: &str) -> bool {
+    let l = name.to_lowercase();
+    l.ends_with(".esp") || l.ends_with(".esm") || l.ends_with(".esl")
+}
+
+fn plugin_items(order: &[OrderItem]) -> Vec<Item> {
+    order
+        .iter()
+        .map(|o| Item::new(o.entry.name.clone(), o.entry.active))
+        .collect()
+}
+
+fn resolve_plugin(order: &[OrderItem], name: &str) -> napi::Result<usize> {
+    let lower = name.to_lowercase();
+    order
+        .iter()
+        .position(|o| o.entry.name.to_lowercase() == lower)
+        .ok_or_else(|| err(format!("no plugin named \"{name}\" in the load order")))
+}
+
+/// Plugin files at the top of the mods' folders that the load order does not list yet
+/// (mods the change set enables): `(name, loads as master)`.
+fn plugins_of_mods(s: &Session, mods: &[String], known: &HashSet<String>) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    for m in mods {
+        let Ok(rd) = fs::read_dir(s.profile.instance.mod_path(m)) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let Ok(n) = e.file_name().into_string() else {
+                continue;
+            };
+            if e.file_type().is_ok_and(|t| t.is_file())
+                && is_plugin_file(&n)
+                && !known.contains(&n.to_lowercase())
+            {
+                let l = n.to_lowercase();
+                out.push((n, l.ends_with(".esm") || l.ends_with(".esl")));
+            }
+        }
+    }
+    out
+}
+
+struct PluginSim {
+    order: Vec<OrderItem>,
+    warnings: Vec<String>,
+}
+
+fn clone_order(order: &[OrderItem]) -> Vec<OrderItem> {
+    order
+        .iter()
+        .map(|o| OrderItem {
+            entry: o.entry.clone(),
+            master: o.master,
+        })
+        .collect()
+}
+
+fn sim_plugins(
+    s: &Session,
+    a: &ProfileAnalysis,
+    base: &[OrderItem],
+    ops: &[Operation],
+    userlist: Option<&Path>,
+    opts: &AnalysisOptions,
+) -> napi::Result<PluginSim> {
+    let mut order = clone_order(base);
+    let mut warnings = Vec::new();
+    for op in ops {
+        match op {
+            Operation::ActivatePlugins {
+                plugins, active, ..
+            } => {
+                for p in plugins {
+                    let i = resolve_plugin(&order, p)?;
+                    if order[i].entry.implicit {
+                        warnings.push(format!(
+                            "{p} is always loaded by the game and cannot be switched"
+                        ));
+                        continue;
+                    }
+                    order[i].entry.active = *active;
+                }
+            }
+            Operation::MovePlugins { plugins, to, .. } => {
+                let mut wanted = HashSet::new();
+                for p in plugins {
+                    let i = resolve_plugin(&order, p)?;
+                    if order[i].entry.implicit {
+                        return Err(err(format!("{p} is loaded by the game at a fixed place")));
+                    }
+                    wanted.insert(order[i].entry.name.to_lowercase());
+                }
+                let place = to.plugin_place().map_err(err)?;
+                let (anchor, after) = match place {
+                    Place::After(x) => (x, true),
+                    Place::Before(x) => (x, false),
+                    Place::Into(_) => unreachable!("plugin_place never returns Into"),
+                };
+                let j = resolve_plugin(&order, anchor)?;
+                if wanted.contains(&order[j].entry.name.to_lowercase()) {
+                    return Err(err(format!("cannot move {anchor} relative to itself")));
+                }
+                let target = if after { j + 1 } else { j };
+                let before = order
+                    .iter()
+                    .take(target)
+                    .filter(|p| wanted.contains(&p.entry.name.to_lowercase()))
+                    .count();
+                let (moved, mut rest): (Vec<_>, Vec<_>) = order
+                    .into_iter()
+                    .partition(|p| wanted.contains(&p.entry.name.to_lowercase()));
+                let at = (target - before).min(rest.len());
+                rest.splice(at..at, moved);
+                order = normalize(rest);
+                // The game loads masters first: report moves that could not happen.
+                let pos_anchor = resolve_plugin(&order, anchor)?;
+                for p in plugins {
+                    let pos = resolve_plugin(&order, p)?;
+                    if (after && pos < pos_anchor) || (!after && pos > pos_anchor) {
+                        warnings.push(format!(
+                            "{p} cannot load {} {anchor}: masters always load before other plugins",
+                            if after { "after" } else { "before" }
+                        ));
+                    }
+                }
+            }
+            Operation::LootSort { .. } => {
+                let input: Vec<(String, bool)> = order
+                    .iter()
+                    .map(|p| (p.entry.name.clone(), p.entry.active))
+                    .collect();
+                let sorted = striptease_analysis::loot_sort_with(
+                    &s.profile,
+                    a,
+                    opts,
+                    Some(&input),
+                    userlist,
+                )
+                .map_err(|e| err(format!("LOOT sort failed: {e}")))?;
+                let implicit: HashSet<String> = order
+                    .iter()
+                    .filter(|p| p.entry.implicit)
+                    .map(|p| p.entry.name.to_lowercase())
+                    .collect();
+                let sorted: Vec<String> = sorted
+                    .into_iter()
+                    .filter(|n| !implicit.contains(&n.to_lowercase()))
+                    .collect();
+                let current: Vec<String> = order.iter().map(|p| p.entry.name.clone()).collect();
+                let merged = crate::edit::merge_order(&current, &sorted, |n| n.to_lowercase());
+                let mut by_name: HashMap<String, OrderItem> = order
+                    .into_iter()
+                    .map(|p| (p.entry.name.to_lowercase(), p))
+                    .collect();
+                order = normalize(
+                    merged
+                        .iter()
+                        .filter_map(|n| by_name.remove(&n.to_lowercase()))
+                        .collect(),
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(PluginSim { order, warnings })
+}
+
+/// Masters that are inactive or load later, per active plugin: `"x.esp needs y.esm"`.
+fn master_problems(a: &ProfileAnalysis, order: &[OrderItem]) -> HashSet<String> {
+    let masters: HashMap<String, &Vec<String>> = a
+        .plugins
+        .plugins
+        .iter()
+        .map(|p| (p.name.to_lowercase(), &p.masters))
+        .collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out = HashSet::new();
+    for o in order {
+        let k = o.entry.name.to_lowercase();
+        if o.entry.active {
+            for m in masters.get(&k).map(|v| v.as_slice()).unwrap_or_default() {
+                if !seen.contains(&m.to_lowercase()) {
+                    out.insert(format!(
+                        "{} needs the master {m} active and loaded before it",
+                        o.entry.name
+                    ));
+                }
+            }
+            seen.insert(k);
+        }
+    }
+    out
+}
+
+// ----- rules ------------------------------------------------------------------------------
+
+struct RuleSim {
+    rules: RuleSet,
+    added: Vec<LootRule>,
+    removed: Vec<String>,
+    warnings: Vec<String>,
+}
+
+fn sim_rules(
+    current: &RuleSet,
+    ops: &[Operation],
+    actor: &str,
+    change_set: Option<i64>,
+    known: &HashSet<String>,
+) -> napi::Result<RuleSim> {
+    let mut rules = current.clone();
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut warnings = Vec::new();
+    for op in ops {
+        match op {
+            Operation::AddLootRule {
+                plugin,
+                load_after,
+                group,
+                reason,
+            } => {
+                check_plugin_name(plugin).map_err(err)?;
+                if !known.contains(&plugin.to_lowercase()) {
+                    return Err(err(format!("addLootRule: no plugin named \"{plugin}\"")));
+                }
+                for a in load_after {
+                    check_plugin_name(a).map_err(err)?;
+                    if !known.contains(&a.to_lowercase()) {
+                        warnings.push(format!(
+                            "LOOT rule for {plugin}: {a} is not installed (the rule ignores it until it is)"
+                        ));
+                    }
+                }
+                let rule = LootRule {
+                    plugin: plugin.clone(),
+                    load_after: load_after.clone(),
+                    group: group.clone().filter(|g| !g.trim().is_empty()),
+                    reason: reason.trim().to_string(),
+                    source: actor.to_string(),
+                    change_set,
+                    added_at: now_ms(),
+                };
+                added.retain(|r: &LootRule| !r.plugin.eq_ignore_ascii_case(plugin));
+                added.push(rule.clone());
+                rules.upsert(rule);
+            }
+            Operation::RemoveLootRule { plugin, .. } => {
+                if rules.remove(plugin) {
+                    added.retain(|r| !r.plugin.eq_ignore_ascii_case(plugin));
+                    removed.push(plugin.clone());
+                } else {
+                    warnings.push(format!("{plugin} has no LOOT rule to remove"));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(c) = rules.cycle() {
+        return Err(err(format!(
+            "the LOOT rules would form a cycle: {}",
+            c.join(" → ")
+        )));
+    }
+    Ok(RuleSim {
+        rules,
+        added,
+        removed,
+        warnings,
+    })
+}
+
+/// Checks group names against the masterlist (when one is available).
+fn check_groups(
+    s: &Session,
+    a: &ProfileAnalysis,
+    opts: &AnalysisOptions,
+    added: &[LootRule],
+) -> napi::Result<()> {
+    let wanted: Vec<&str> = added.iter().filter_map(|r| r.group.as_deref()).collect();
+    if wanted.is_empty() || opts.masterlist.is_none() {
+        return Ok(());
+    }
+    let groups = striptease_analysis::loot_groups(&s.profile, a.variant, opts).map_err(err)?;
+    for g in wanted {
+        if !groups.iter().any(|x| x.name == g) {
+            return Err(err(format!(
+                "LOOT has no group \"{g}\" (see the groups listed by loot_rules)"
+            )));
+        }
+    }
+    Ok(())
+}
+
+// ----- preview ----------------------------------------------------------------------------
+
+fn analysis_of(
+    s: &Arc<Session>,
+    handle: u32,
+    opts: &AnalysisOptions,
+) -> napi::Result<Arc<ProfileAnalysis>> {
+    analyze_now(s, handle, opts, false)
+}
+
+/// Simulates `ops` on the current state and returns the preview JSON.
+fn compute_preview(
+    handle: u32,
+    ops: &[Operation],
+    actor: &str,
+    opts: &AnalysisOptions,
+) -> napi::Result<Value> {
+    let s = session(handle)?;
+    let mut warnings: Vec<String> = Vec::new();
+    let modsim = sim_mods(&s, ops)?;
+    warnings.extend(modsim.warnings.iter().cloned());
+    let before_mods = s.profile.entries();
+    let mod_diff = lists::diff(
+        &mod_items(&before_mods),
+        &mod_items(&modsim.entries),
+        Names::Exact,
+    );
+
+    let needs_plugins = ops.iter().any(|o| o.is_plugin_op() || o.is_rule_op());
+    let mut plugin_diff = lists::ListDiff::default();
+    let mut rules_added: Vec<LootRule> = Vec::new();
+    let mut rules_removed: Vec<String> = Vec::new();
+    let mut loot_sorted = false;
+    if needs_plugins || !mod_diff.disabled.is_empty() {
+        let a = analysis_of(&s, handle, opts)?;
+        let base = plugin_order(&s)?;
+        let mut known: HashSet<String> = base.iter().map(|o| o.entry.name.to_lowercase()).collect();
+        // Plugins of mods this set enables are not in the load order yet.
+        let extra = plugins_of_mods(&s, &mod_diff.enabled, &known);
+        let mut base = base;
+        for (name, master) in &extra {
+            known.insert(name.to_lowercase());
+            base.push(OrderItem {
+                entry: PluginEntry {
+                    name: name.clone(),
+                    active: false,
+                    implicit: false,
+                },
+                master: *master,
+            });
+        }
+        let base = normalize(base);
+
+        // Plugins that stop loading because their mod is disabled.
+        let disabled: HashSet<&str> = mod_diff.disabled.iter().map(String::as_str).collect();
+        for p in &a.plugins.plugins {
+            if p.active && p.origin.as_deref().is_some_and(|o| disabled.contains(o)) {
+                warnings.push(format!(
+                    "{} no longer loads: its mod {} is disabled",
+                    p.name,
+                    p.origin.as_deref().unwrap_or_default()
+                ));
+            }
+        }
+
+        let data_dir = s.profile.instance.data_dir();
+        let current_rules = RuleSet::load(&data_dir).map_err(err)?;
+        let rulesim = sim_rules(&current_rules, ops, actor, None, &known)?;
+        warnings.extend(rulesim.warnings);
+        check_groups(&s, &a, opts, &rulesim.added)?;
+        rules_added = rulesim.added;
+        rules_removed = rulesim.removed;
+
+        if ops.iter().any(Operation::is_plugin_op) {
+            // A LOOT sort sees the candidate rules.
+            let preview_list = data_dir.join("loot-userlist.preview.yaml");
+            let userlist = if ops.iter().any(Operation::is_rule_op) {
+                if rulesim.rules.rules.is_empty() {
+                    None
+                } else {
+                    fs::create_dir_all(&data_dir).map_err(err)?;
+                    fs::write(&preview_list, rulesim.rules.to_yaml()).map_err(err)?;
+                    Some(preview_list.clone())
+                }
+            } else {
+                Some(striptease_analysis::userlist_path(&s.profile.instance))
+            };
+            let sim = sim_plugins(&s, &a, &base, ops, userlist.as_deref(), opts);
+            let _ = fs::remove_file(&preview_list);
+            let sim = sim?;
+            warnings.extend(sim.warnings);
+            if ops.iter().any(|o| matches!(o, Operation::LootSort { .. })) {
+                loot_sorted = true;
+                if !extra.is_empty() {
+                    warnings.push(
+                        "The LOOT preview leaves out plugins of mods this change set enables; applying sorts them too."
+                            .into(),
+                    );
+                }
+            }
+            let new_problems = master_problems(&a, &sim.order);
+            let old_problems = master_problems(&a, &base);
+            let mut fresh: Vec<String> = new_problems.difference(&old_problems).cloned().collect();
+            fresh.sort();
+            warnings.extend(fresh);
+            plugin_diff = lists::diff(
+                &plugin_items(&base),
+                &plugin_items(&sim.order),
+                Names::IgnoreCase,
+            );
+        }
+    }
+    let size = mod_diff.size() + plugin_diff.size() + rules_added.len() + rules_removed.len();
+    let deactivates = !mod_diff.disabled.is_empty() || !plugin_diff.disabled.is_empty();
+    Ok(json!({
+        "mods": mod_diff,
+        "plugins": plugin_diff,
+        "rules": { "added": rules_added, "removed": rules_removed },
+        "layoutChanges": modsim.changed_layouts,
+        "warnings": warnings,
+        "size": size,
+        "deactivates": deactivates,
+        "lootSorted": loot_sorted,
+        "computedAt": now_ms(),
+        "profileGeneration": s.generation,
+    }))
+}
+
+fn record_json(rec: &striptease_knowledge::ChangeSetRecord) -> napi::Result<Json> {
+    serde_json::to_value(rec).map(Json).map_err(err)
+}
+
+/// Validates and simulates a change set, stores it as pending and returns it with its
+/// preview. Unknown names, impossible moves, rule cycles and LOOT failures are errors
+/// (nothing is stored), so the proposer can fix them right away.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn change_set_propose(
+    handle: u32,
+    actor: String,
+    title: String,
+    reason: String,
+    #[napi(ts_arg_type = "unknown[]")] ops: Vec<Value>,
+    masterlist: Option<String>,
+    prelude: Option<String>,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return Err(err("a change set needs a title"));
+        }
+        if ops.is_empty() {
+            return Err(err("a change set needs at least one operation"));
+        }
+        let parsed = parse_ops(&ops)?;
+        let opts = options(masterlist, prelude);
+        let preview = compute_preview(handle, &parsed, &actor, &opts)?;
+        let s = session(handle)?;
+        let mut kb = knowledge(&s)?;
+        let normalized = serde_json::to_value(&parsed).map_err(err)?;
+        let id = kb
+            .add_change_set(
+                now_ms(),
+                &actor,
+                &s.profile.profile,
+                &title,
+                reason.trim(),
+                &normalized,
+                Some(&preview),
+                ChangeStatus::Pending,
+            )
+            .map_err(err)?;
+        let rec = kb
+            .change_set(id)
+            .map_err(err)?
+            .ok_or_else(|| err("lost the change set"))?;
+        record_json(&rec)
+    })
+}
+
+/// Computes the preview of a stored change set again against the current state.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn change_set_refresh(
+    handle: u32,
+    id: i64,
+    masterlist: Option<String>,
+    prelude: Option<String>,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let mut kb = knowledge(&s)?;
+        let rec = kb
+            .change_set(id)
+            .map_err(err)?
+            .ok_or_else(|| err(format!("no change set {id}")))?;
+        let ops: Vec<Value> = serde_json::from_value(rec.ops.clone()).map_err(err)?;
+        let parsed = parse_ops(&ops)?;
+        let opts = options(masterlist, prelude);
+        match compute_preview(handle, &parsed, &rec.actor, &opts) {
+            Ok(p) => {
+                kb.set_change_preview(id, &p).map_err(err)?;
+            }
+            Err(e) => {
+                let mut p = rec.preview.clone().unwrap_or_else(|| json!({}));
+                p["error"] = json!(e.reason);
+                kb.set_change_preview(id, &p).map_err(err)?;
+            }
+        }
+        let rec = kb
+            .change_set(id)
+            .map_err(err)?
+            .ok_or_else(|| err("lost the change set"))?;
+        record_json(&rec)
+    })
+}
+
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn change_sets(handle: u32, open_only: bool, limit: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let kb = knowledge(&s)?;
+    serde_json::to_value(kb.change_sets(open_only, limit).map_err(err)?)
+        .map(Json)
+        .map_err(err)
+}
+
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn change_set_get(handle: u32, id: i64) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let kb = knowledge(&s)?;
+    let rec = kb
+        .change_set(id)
+        .map_err(err)?
+        .ok_or_else(|| err(format!("no change set {id}")))?;
+    record_json(&rec)
+}
+
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn change_set_reject(
+    handle: u32,
+    id: i64,
+    by: String,
+    note: Option<String>,
+) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let mut kb = knowledge(&s)?;
+    let rec = kb
+        .change_set(id)
+        .map_err(err)?
+        .ok_or_else(|| err(format!("no change set {id}")))?;
+    if !rec.status.is_open() {
+        return Err(err(format!("change set {id} is {}", rec.status.as_str())));
+    }
+    kb.set_change_status(
+        id,
+        ChangeStatus::Rejected,
+        Some(now_ms()),
+        Some(&by),
+        note.as_deref(),
+    )
+    .map_err(err)?;
+    kb.record_change(
+        &by,
+        &format!("Rejected change set {id}: {}", rec.title),
+        &json!({ "changeSet": id, "status": "rejected" }),
+    )
+    .map_err(err)?;
+    let rec = kb
+        .change_set(id)
+        .map_err(err)?
+        .ok_or_else(|| err("lost the change set"))?;
+    record_json(&rec)
+}
+
+// ----- applying ---------------------------------------------------------------------------
+
+fn current_layouts(s: &Session) -> napi::Result<BTreeMap<String, SepRecord>> {
+    let layouts = s.shared.layouts.read().map_err(err)?;
+    Ok(s.profile
+        .mods
+        .iter()
+        .filter(|m| m.is_separator)
+        .map(|m| {
+            let l = layouts.get(&m.name).cloned().unwrap_or_default();
+            (
+                m.name.clone(),
+                SepRecord {
+                    depth: l.depth,
+                    last: l.last,
+                    group: l.group,
+                },
+            )
+        })
+        .collect())
+}
+
+fn take_snapshot(
+    s: &Session,
+    kind: SnapshotKind,
+    name: &str,
+    note: &str,
+    change_set: Option<i64>,
+) -> napi::Result<Snapshot> {
+    let rules = RuleSet::load(&s.profile.instance.data_dir()).map_err(err)?;
+    store(s)
+        .capture(
+            &profile_dir(s),
+            &s.profile.profile,
+            kind,
+            name,
+            note,
+            change_set,
+            Some(current_layouts(s)?),
+            Some(rules),
+        )
+        .map_err(err)
+}
+
+/// Writes changed separator layouts and updates the shared map.
+fn write_layouts(
+    s: &Session,
+    layouts: &HashMap<String, SepLayout>,
+    names: &[String],
+) -> napi::Result<()> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    check_writable(s)?;
+    for n in names {
+        if let Some(l) = layouts.get(n) {
+            l.write(&s.profile.instance.mod_path(n)).map_err(err)?;
+        }
+    }
+    let mut shared = s.shared.layouts.write().map_err(err)?;
+    for n in names {
+        if let Some(l) = layouts.get(n) {
+            shared.insert(n.clone(), l.clone());
+        }
+    }
+    Ok(())
+}
+
+fn same_entries(a: &[ModEntry], b: &[ModEntry]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(x, y)| x.name == y.name && x.state == y.state)
+}
+
+/// Applies the operations to the session (see the module docs for the order).
+fn apply_ops(
+    handle: u32,
+    ops: &[Operation],
+    actor: &str,
+    id: i64,
+    opts: &AnalysisOptions,
+) -> napi::Result<()> {
+    let mut mods_changed = false;
+    if ops.iter().any(Operation::is_mod_op) {
+        let first = session(handle)?;
+        let shared = first.shared.clone();
+        let _guard = shared.edit_lock.lock().map_err(err)?;
+        let s = session(handle)?;
+        let sim = sim_mods(&s, ops)?;
+        write_layouts(&s, &sim.layouts, &sim.changed_layouts)?;
+        if !same_entries(&s.profile.entries(), &sim.entries) || !sim.changed_layouts.is_empty() {
+            commit(handle, &s, sim.entries, &[])?;
+            mods_changed = true;
+        }
+    }
+    let has_plugin_ops = ops.iter().any(Operation::is_plugin_op);
+    let mut analysis = None;
+    if ops.iter().any(Operation::is_rule_op) {
+        let s = session(handle)?;
+        check_writable(&s)?;
+        let a = analyze_now(&s, handle, opts, mods_changed)?;
+        mods_changed = false;
+        let base = plugin_order(&s)?;
+        let known: HashSet<String> = base.iter().map(|o| o.entry.name.to_lowercase()).collect();
+        let data_dir = s.profile.instance.data_dir();
+        let current = RuleSet::load(&data_dir).map_err(err)?;
+        let sim = sim_rules(&current, ops, actor, Some(id), &known)?;
+        check_groups(&s, &a, opts, &sim.added)?;
+        sim.rules.save(&data_dir).map_err(err)?;
+        analysis = Some(a);
+    }
+    if has_plugin_ops {
+        let s = session(handle)?;
+        let a = match analysis {
+            Some(a) if !mods_changed => a,
+            _ => analyze_now(&s, handle, opts, mods_changed)?,
+        };
+        let _guard = s.shared.edit_lock.lock().map_err(err)?;
+        let s = session(handle)?;
+        let base = plugin_order(&s)?;
+        let userlist = striptease_analysis::userlist_path(&s.profile.instance);
+        let sim = sim_plugins(&s, &a, &base, ops, Some(&userlist), opts)?;
+        let changed = plugin_items(&base) != plugin_items(&sim.order);
+        if changed {
+            write_plugins(&s, &sim.order)?;
+        }
+    }
+    Ok(())
+}
+
+/// Which parts of a snapshot to restore.
+#[napi(object)]
+#[derive(Clone, Copy)]
+pub struct RestoreParts {
+    pub mods: bool,
+    pub plugins: bool,
+    pub layout: bool,
+    pub inis: bool,
+    pub rules: bool,
+}
+
+const ALL_PARTS: RestoreParts = RestoreParts {
+    mods: true,
+    plugins: true,
+    layout: true,
+    inis: true,
+    rules: true,
+};
+
+/// Restores a snapshot (or backup) onto the session.
+fn restore_snapshot(
+    handle: u32,
+    snap: &Snapshot,
+    snap_store: &Store,
+    parts: RestoreParts,
+    opts: &AnalysisOptions,
+) -> napi::Result<Value> {
+    let mut missing_mods = Vec::new();
+    let mut missing_plugins = Vec::new();
+    let mut mods_changed = false;
+    {
+        let first = session(handle)?;
+        let shared = first.shared.clone();
+        let _guard = shared.edit_lock.lock().map_err(err)?;
+        let s = session(handle)?;
+        check_writable(&s)?;
+        let mut changed_layouts = Vec::new();
+        let mut layouts = s.shared.layouts.read().map_err(err)?.clone();
+        if parts.layout
+            && let Some(saved) = &snap.layouts
+        {
+            for m in s.profile.mods.iter().filter(|m| m.is_separator) {
+                if let Some(r) = saved.get(&m.name) {
+                    let want = SepLayout {
+                        depth: r.depth,
+                        last: r.last.clone(),
+                        group: r.group,
+                    };
+                    if layouts.get(&m.name).cloned().unwrap_or_default() != want {
+                        layouts.insert(m.name.clone(), want);
+                        changed_layouts.push(m.name.clone());
+                    }
+                }
+            }
+        }
+        write_layouts(&s, &layouts, &changed_layouts)?;
+        let current = s.profile.entries();
+        let mut target = current.clone();
+        if parts.mods
+            && let Some(saved) = &snap.lists.mods
+        {
+            let r = lists::restore(&mod_items(&current), saved, Names::Exact);
+            missing_mods = r.missing;
+            let by_name: HashMap<&str, &ModEntry> =
+                current.iter().map(|e| (e.name.as_str(), e)).collect();
+            target = r
+                .target
+                .iter()
+                .filter_map(|it| {
+                    let e = by_name.get(it.name.as_str())?;
+                    let state = match e.state {
+                        EntryState::Unmanaged => EntryState::Unmanaged,
+                        _ if e.is_separator => e.state,
+                        _ if it.active => EntryState::Enabled,
+                        _ => EntryState::Disabled,
+                    };
+                    Some(ModEntry {
+                        name: e.name.clone(),
+                        state,
+                        is_separator: e.is_separator,
+                        priority: 0,
+                    })
+                })
+                .collect();
+        }
+        if !same_entries(&current, &target) || !changed_layouts.is_empty() {
+            commit(handle, &s, target, &[])?;
+            mods_changed = true;
+        }
+    }
+    let s = session(handle)?;
+    if parts.inis {
+        let dir = profile_dir(&s);
+        for f in snap
+            .files
+            .iter()
+            .filter(|f| f.to_lowercase().ends_with(".ini"))
+        {
+            let src = snap_store.file(snap, f).map_err(err)?;
+            let bytes = fs::read(&src).map_err(err)?;
+            striptease_core::fsutil::write_atomic(&dir.join(f), &bytes).map_err(err)?;
+        }
+    }
+    if parts.rules
+        && let Some(rules) = &snap.rules
+    {
+        rules.save(&s.profile.instance.data_dir()).map_err(err)?;
+    }
+    if parts.plugins
+        && let Some(saved) = &snap.lists.plugins
+    {
+        let a = analyze_now(&s, handle, opts, mods_changed)?;
+        let _ = a;
+        let _guard = s.shared.edit_lock.lock().map_err(err)?;
+        let s = session(handle)?;
+        let base = plugin_order(&s)?;
+        let r = lists::restore(&plugin_items(&base), saved, Names::IgnoreCase);
+        missing_plugins = r.missing;
+        let mut by_name: HashMap<String, OrderItem> = base
+            .iter()
+            .map(|o| {
+                (
+                    o.entry.name.to_lowercase(),
+                    OrderItem {
+                        entry: o.entry.clone(),
+                        master: o.master,
+                    },
+                )
+            })
+            .collect();
+        let order: Vec<OrderItem> = r
+            .target
+            .iter()
+            .filter_map(|it| {
+                let mut o = by_name.remove(&it.name.to_lowercase())?;
+                if !o.entry.implicit {
+                    o.entry.active = it.active;
+                }
+                Some(o)
+            })
+            .collect();
+        let order = normalize(order);
+        if plugin_items(&order) != plugin_items(&base) {
+            write_plugins(&s, &order)?;
+        }
+    }
+    Ok(json!({ "missingMods": missing_mods, "missingPlugins": missing_plugins }))
+}
+
+/// Applies a pending (or queued) change set: snapshot, write, record. While the instance
+/// is read-only the set becomes `queued` instead (the caller retries later). Returns the
+/// updated record.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn change_set_apply(
+    handle: u32,
+    id: i64,
+    decided_by: String,
+    masterlist: Option<String>,
+    prelude: Option<String>,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let mut kb = knowledge(&s)?;
+        let rec = kb
+            .change_set(id)
+            .map_err(err)?
+            .ok_or_else(|| err(format!("no change set {id}")))?;
+        if !rec.status.is_open() {
+            return Err(err(format!("change set {id} is {}", rec.status.as_str())));
+        }
+        if rec.profile != s.profile.profile {
+            return Err(err(format!(
+                "change set {id} belongs to profile \"{}\", not \"{}\"",
+                rec.profile, s.profile.profile
+            )));
+        }
+        if let Err(e) = check_writable(&s) {
+            kb.set_change_status(
+                id,
+                ChangeStatus::Queued,
+                Some(now_ms()),
+                Some(&decided_by),
+                Some(&e.reason),
+            )
+            .map_err(err)?;
+            let rec = kb
+                .change_set(id)
+                .map_err(err)?
+                .ok_or_else(|| err("lost the change set"))?;
+            return record_json(&rec);
+        }
+        let ops: Vec<Value> = serde_json::from_value(rec.ops.clone()).map_err(err)?;
+        let parsed = parse_ops(&ops)?;
+        let opts = options(masterlist, prelude);
+        let snap = take_snapshot(
+            &s,
+            SnapshotKind::Auto,
+            &format!("Before change set {id}: {}", rec.title),
+            &rec.reason,
+            Some(id),
+        )?;
+        kb.set_change_snapshot(id, &snap.id).map_err(err)?;
+        match apply_ops(handle, &parsed, &rec.actor, id, &opts) {
+            Ok(()) => {
+                kb.set_change_status(
+                    id,
+                    ChangeStatus::Applied,
+                    Some(now_ms()),
+                    Some(&decided_by),
+                    None,
+                )
+                .map_err(err)?;
+                kb.record_change(
+                    &rec.actor,
+                    &format!("Change set {id}: {}", rec.title),
+                    &json!({
+                        "changeSet": id,
+                        "approvedBy": decided_by,
+                        "reason": rec.reason,
+                        "operations": parsed.iter().map(|o| json!({ "summary": o.summary(), "reason": o.reason() })).collect::<Vec<_>>(),
+                        "snapshot": snap.id,
+                    }),
+                )
+                .map_err(err)?;
+                let keep: HashSet<String> = kb
+                    .change_sets(false, 200)
+                    .map_err(err)?
+                    .into_iter()
+                    .filter(|r| r.status == ChangeStatus::Applied)
+                    .filter_map(|r| r.snapshot_id)
+                    .collect();
+                let _ = store(&s).cleanup(&s.profile.profile, &keep);
+            }
+            Err(e) => {
+                // Roll back whatever was written.
+                let rollback = restore_snapshot(handle, &snap, &store(&s), ALL_PARTS, &opts);
+                let msg = match rollback {
+                    Ok(_) => e.reason.clone(),
+                    Err(r) => format!(
+                        "{} (restoring the snapshot failed too: {})",
+                        e.reason, r.reason
+                    ),
+                };
+                kb.set_change_status(
+                    id,
+                    ChangeStatus::Failed,
+                    Some(now_ms()),
+                    Some(&decided_by),
+                    Some(&msg),
+                )
+                .map_err(err)?;
+            }
+        }
+        let rec = kb
+            .change_set(id)
+            .map_err(err)?
+            .ok_or_else(|| err("lost the change set"))?;
+        record_json(&rec)
+    })
+}
+
+/// Undoes an applied change set by restoring its snapshot (an automatic backup of the
+/// current state is taken first). Returns the updated record plus what could not be
+/// restored.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn change_set_undo(
+    handle: u32,
+    id: i64,
+    by: String,
+    masterlist: Option<String>,
+    prelude: Option<String>,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let mut kb = knowledge(&s)?;
+        let rec = kb
+            .change_set(id)
+            .map_err(err)?
+            .ok_or_else(|| err(format!("no change set {id}")))?;
+        if rec.status != ChangeStatus::Applied {
+            return Err(err(format!(
+                "change set {id} is {}, not applied",
+                rec.status.as_str()
+            )));
+        }
+        if rec.profile != s.profile.profile {
+            return Err(err(format!(
+                "change set {id} belongs to profile \"{}\"",
+                rec.profile
+            )));
+        }
+        let snap_id = rec
+            .snapshot_id
+            .clone()
+            .ok_or_else(|| err("the change set has no snapshot"))?;
+        check_writable(&s)?;
+        let st = store(&s);
+        let snap = st.snapshot(&s.profile.profile, &snap_id).map_err(err)?;
+        take_snapshot(
+            &s,
+            SnapshotKind::BeforeRestore,
+            &format!("Before undoing change set {id}"),
+            "",
+            Some(id),
+        )?;
+        let opts = options(masterlist, prelude);
+        let result = restore_snapshot(handle, &snap, &st, ALL_PARTS, &opts)?;
+        kb.set_change_status(id, ChangeStatus::Undone, Some(now_ms()), Some(&by), None)
+            .map_err(err)?;
+        kb.record_change(
+            &by,
+            &format!("Undid change set {id}: {}", rec.title),
+            &json!({ "changeSet": id, "status": "undone", "snapshot": snap_id }),
+        )
+        .map_err(err)?;
+        let rec = kb
+            .change_set(id)
+            .map_err(err)?
+            .ok_or_else(|| err("lost the change set"))?;
+        let mut v = serde_json::to_value(rec).map_err(err)?;
+        v["restore"] = result;
+        Ok(Json(v))
+    })
+}
+
+// ----- LOOT rules -------------------------------------------------------------------------
+
+/// The LOOT user rules with their reasons, plus the LOOT groups when a masterlist is
+/// available (JSON `{ rules, groups, groupsError }`).
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn loot_rules(
+    handle: u32,
+    masterlist: Option<String>,
+    prelude: Option<String>,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let rules = RuleSet::load(&s.profile.instance.data_dir()).map_err(err)?;
+        let opts = options(masterlist, prelude);
+        let variant =
+            striptease_game::GameVariant::from_mo2_game_name(&s.profile.instance.game_name)
+                .unwrap_or(striptease_game::GameVariant::SkyrimSE);
+        let (groups, groups_error) = if opts.masterlist.is_some() {
+            match striptease_analysis::loot_groups(&s.profile, variant, &opts) {
+                Ok(g) => (serde_json::to_value(g).map_err(err)?, Value::Null),
+                Err(e) => (Value::Array(Vec::new()), json!(e)),
+            }
+        } else {
+            (Value::Array(Vec::new()), json!("no masterlist downloaded"))
+        };
+        Ok(Json(
+            json!({ "rules": rules.rules, "groups": groups, "groupsError": groups_error }),
+        ))
+    })
+}
+
+// ----- backups ----------------------------------------------------------------------------
+
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn backups_list(handle: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let list = store(&s)
+        .list(&profile_dir(&s), &s.profile.profile)
+        .map_err(err)?;
+    serde_json::to_value(list).map(Json).map_err(err)
+}
+
+/// Saves a named backup of the profile (mod and plugin order, profile INIs, separator
+/// layout, LOOT rules). Works while MO2 has the instance open: it only reads its files.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn backup_create(handle: u32, name: String, note: String) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let name = if name.trim().is_empty() {
+        "Backup".to_string()
+    } else {
+        name
+    };
+    let snap = take_snapshot(&s, SnapshotKind::Backup, &name, &note, None)?;
+    serde_json::to_value(json!({ "id": format!("snap:{}", snap.id), "name": snap.name }))
+        .map(Json)
+        .map_err(err)
+}
+
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn backup_edit(handle: u32, id: String, name: String, note: String) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let own = id
+        .strip_prefix("snap:")
+        .ok_or_else(|| err("only own backups can be edited"))?;
+    let snap = store(&s)
+        .edit(&s.profile.profile, own, &name, &note)
+        .map_err(err)?;
+    serde_json::to_value(json!({ "id": id, "name": snap.name, "note": snap.note }))
+        .map(Json)
+        .map_err(err)
+}
+
+/// Moves an own backup into the trash folder.
+#[napi(catch_unwind)]
+pub fn backup_remove(handle: u32, id: String) -> napi::Result<()> {
+    let s = session(handle)?;
+    let own = id
+        .strip_prefix("snap:")
+        .ok_or_else(|| err("only own backups can be removed"))?;
+    store(&s).remove(&s.profile.profile, own).map_err(err)
+}
+
+/// What restoring a backup would change (JSON): diffs of the mod and plugin lists,
+/// entries the backup has that are gone (`missing*`), entries added since (`new*`, they
+/// stay), separators whose layout changes, INI files and LOOT rule changes.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn backup_preview(
+    handle: u32,
+    id: String,
+    masterlist: Option<String>,
+    prelude: Option<String>,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let st = store(&s);
+        let snap = st
+            .load(&profile_dir(&s), &s.profile.profile, &id)
+            .map_err(err)?;
+        let mut out = json!({
+            "id": id,
+            "name": snap.name,
+            "note": snap.note,
+            "createdAt": snap.created_at,
+            "mods": null, "plugins": null,
+            "missingMods": [], "newMods": [], "missingPlugins": [], "newPlugins": [],
+            "layoutChanges": [], "inis": [], "rules": null,
+        });
+        if let Some(saved) = &snap.lists.mods {
+            let current = mod_items(&s.profile.entries());
+            let r = lists::restore(&current, saved, Names::Exact);
+            out["mods"] = serde_json::to_value(lists::diff(&current, &r.target, Names::Exact))
+                .map_err(err)?;
+            out["missingMods"] = json!(r.missing);
+            out["newMods"] = json!(r.new);
+        }
+        if let Some(saved) = &snap.lists.plugins {
+            let opts = options(masterlist, prelude);
+            let current = match analyze_now(&s, handle, &opts, false) {
+                Ok(_) => plugin_items(&plugin_order(&s)?),
+                Err(_) => {
+                    let (p, l) = s.profile.instance.plugin_files(&s.profile.profile);
+                    striptease_changes::snapshot::plugins_from_files(p.as_deref(), l.as_deref())
+                        .unwrap_or_default()
+                }
+            };
+            let r = lists::restore(&current, saved, Names::IgnoreCase);
+            out["plugins"] =
+                serde_json::to_value(lists::diff(&current, &r.target, Names::IgnoreCase))
+                    .map_err(err)?;
+            out["missingPlugins"] = json!(r.missing);
+            out["newPlugins"] = json!(r.new);
+        }
+        if let Some(saved) = &snap.layouts {
+            let now = current_layouts(&s)?;
+            let changed: Vec<&String> = now
+                .iter()
+                .filter(|(n, l)| saved.get(*n).is_some_and(|x| x != *l))
+                .map(|(n, _)| n)
+                .collect();
+            out["layoutChanges"] = json!(changed);
+        }
+        out["inis"] = json!(
+            snap.files
+                .iter()
+                .filter(|f| f.to_lowercase().ends_with(".ini"))
+                .collect::<Vec<_>>()
+        );
+        if let Some(saved) = &snap.rules {
+            let now = RuleSet::load(&s.profile.instance.data_dir()).map_err(err)?;
+            let key = |r: &LootRule| {
+                (
+                    r.plugin.to_lowercase(),
+                    r.load_after.clone(),
+                    r.group.clone(),
+                )
+            };
+            let now_keys: HashSet<_> = now.rules.iter().map(key).collect();
+            let saved_keys: HashSet<_> = saved.rules.iter().map(key).collect();
+            let back: Vec<&String> = saved
+                .rules
+                .iter()
+                .filter(|r| !now_keys.contains(&key(r)))
+                .map(|r| &r.plugin)
+                .collect();
+            let gone: Vec<&String> = now
+                .rules
+                .iter()
+                .filter(|r| !saved_keys.contains(&key(r)))
+                .map(|r| &r.plugin)
+                .collect();
+            out["rules"] = json!({ "restored": back, "removed": gone });
+        }
+        Ok(Json(out))
+    })
+}
+
+/// Restores a backup (any source) after taking an automatic backup of the current state.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn backup_restore(
+    handle: u32,
+    id: String,
+    parts: RestoreParts,
+    masterlist: Option<String>,
+    prelude: Option<String>,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        check_writable(&s)?;
+        let st = store(&s);
+        let snap = st
+            .load(&profile_dir(&s), &s.profile.profile, &id)
+            .map_err(err)?;
+        let before = take_snapshot(
+            &s,
+            SnapshotKind::BeforeRestore,
+            &format!("Before restoring \"{}\"", snap.name),
+            "",
+            None,
+        )?;
+        let opts = options(masterlist, prelude);
+        let result = restore_snapshot(handle, &snap, &st, parts, &opts)?;
+        let mut kb = knowledge(&s)?;
+        kb.record_change(
+            "user",
+            &format!("Restored backup \"{}\"", snap.name),
+            &json!({ "backup": id, "before": before.id }),
+        )
+        .map_err(err)?;
+        let mut v = result;
+        v["before"] = json!(format!("snap:{}", before.id));
+        Ok(Json(v))
+    })
+}
+
+/// MO2 Improved snapshots waiting for the one-time import offer (0 once answered).
+#[napi(catch_unwind)]
+pub fn mo2_improved_snapshots_offer(handle: u32) -> napi::Result<u32> {
+    let s = session(handle)?;
+    let st = store(&s);
+    if st.mo2_improved_offered(&s.profile.profile) {
+        return Ok(0);
+    }
+    Ok(st
+        .mo2_improved_pending(&profile_dir(&s), &s.profile.profile)
+        .map_err(err)?
+        .len() as u32)
+}
+
+#[napi(catch_unwind)]
+pub fn import_mo2_improved_snapshots(handle: u32, accept: bool) -> napi::Result<u32> {
+    let s = session(handle)?;
+    Ok(store(&s)
+        .import_mo2_improved(&profile_dir(&s), &s.profile.profile, accept)
+        .map_err(err)? as u32)
+}

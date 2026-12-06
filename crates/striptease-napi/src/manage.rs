@@ -24,12 +24,12 @@ use crate::{Job, Json, Session, err, session};
 
 // ----- plugins --------------------------------------------------------------------------------
 
-struct OrderItem {
-    entry: PluginEntry,
-    master: bool,
+pub(crate) struct OrderItem {
+    pub entry: PluginEntry,
+    pub master: bool,
 }
 
-fn plugin_order(s: &Session) -> napi::Result<Vec<OrderItem>> {
+pub(crate) fn plugin_order(s: &Session) -> napi::Result<Vec<OrderItem>> {
     let a = s
         .analysis
         .read()
@@ -63,13 +63,13 @@ fn plugin_order(s: &Session) -> napi::Result<Vec<OrderItem>> {
 
 /// Keeps the game's rules: implicit plugins first (fixed order), then masters, then the
 /// rest, each group in the given order.
-fn normalize(order: Vec<OrderItem>) -> Vec<OrderItem> {
+pub(crate) fn normalize(order: Vec<OrderItem>) -> Vec<OrderItem> {
     let (implicit, rest): (Vec<_>, Vec<_>) = order.into_iter().partition(|p| p.entry.implicit);
     let (masters, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| p.master);
     implicit.into_iter().chain(masters).chain(others).collect()
 }
 
-fn write_plugins(s: &Session, order: &[OrderItem]) -> napi::Result<()> {
+pub(crate) fn write_plugins(s: &Session, order: &[OrderItem]) -> napi::Result<()> {
     check_writable(s)?;
     crate::edit::backup(s, "plugins.txt");
     crate::edit::backup(s, "loadorder.txt");
@@ -96,7 +96,7 @@ fn write_plugins(s: &Session, order: &[OrderItem]) -> napi::Result<()> {
 
 /// How many entries must move to turn `current` into `new`: everything outside the
 /// longest common subsequence (both are permutations of the same names).
-fn moved_count(current: &[String], new: &[String]) -> usize {
+pub(crate) fn moved_count(current: &[String], new: &[String]) -> usize {
     let pos: std::collections::HashMap<String, usize> = current
         .iter()
         .enumerate()

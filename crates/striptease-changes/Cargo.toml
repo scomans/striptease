@@ -1,0 +1,13 @@
+[package]
+name = "striptease-changes"
+description = "Change sets, snapshots, named backups, list diffs and LOOT user rules (PLAN 4.6.6, 4.10)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+striptease-core.workspace = true

@@ -220,33 +220,44 @@ pub fn analyze_session(
 ) -> AsyncTask<Job<Json>> {
     Job::new(move || {
         let s = session(handle)?;
-        let _running = s.shared.analyze_lock.lock().map_err(err)?;
-        let existing = s.analysis.read().map_err(err)?.clone();
-        let a = match existing {
-            Some(a) if !force.unwrap_or(false) => a,
-            _ => {
-                let opts = AnalysisOptions {
-                    masterlist: masterlist.map(PathBuf::from),
-                    prelude: prelude.map(PathBuf::from),
-                    language: language.unwrap_or_else(|| "en".into()),
-                };
-                let a = Arc::new(striptease_analysis::analyze(&s.profile, &opts));
-                // The list may have been edited meanwhile: the result then belongs to an
-                // older snapshot and is only returned, not stored.
-                let current = session(handle)?;
-                if current.generation == s.generation {
-                    *s.findings.write().map_err(err)? =
-                        (0..s.profile.mods.len() as u32).map(Some).collect();
-                    *s.analysis.write().map_err(err)? = Some(a.clone());
-                    apply_plugin_filter(&s, &a)?;
-                    compute_flags(&s)?;
-                    let (text, flags) = s.filter.read().map_err(err)?.clone();
-                    apply_mod_filter(&s, &text, flags)?;
-                }
-                a
-            }
+        let opts = AnalysisOptions {
+            masterlist: masterlist.map(PathBuf::from),
+            prelude: prelude.map(PathBuf::from),
+            language: language.unwrap_or_else(|| "en".into()),
         };
+        let a = analyze_now(&s, handle, &opts, force.unwrap_or(false))?;
         summary(&s, &a).map(Json)
+    })
+}
+
+/// Runs (or, unless `force`, reuses) the analysis of the session snapshot `s` and stores
+/// it when `s` is still the current snapshot of `handle`.
+pub(crate) fn analyze_now(
+    s: &Arc<Session>,
+    handle: u32,
+    opts: &AnalysisOptions,
+    force: bool,
+) -> napi::Result<Arc<striptease_analysis::ProfileAnalysis>> {
+    let _running = s.shared.analyze_lock.lock().map_err(err)?;
+    let existing = s.analysis.read().map_err(err)?.clone();
+    Ok(match existing {
+        Some(a) if !force => a,
+        _ => {
+            let a = Arc::new(striptease_analysis::analyze(&s.profile, opts));
+            // The list may have been edited meanwhile: the result then belongs to an
+            // older snapshot and is only returned, not stored.
+            let current = session(handle)?;
+            if current.generation == s.generation {
+                *s.findings.write().map_err(err)? =
+                    (0..s.profile.mods.len() as u32).map(Some).collect();
+                *s.analysis.write().map_err(err)? = Some(a.clone());
+                apply_plugin_filter(s, &a)?;
+                compute_flags(s)?;
+                let (text, flags) = s.filter.read().map_err(err)?.clone();
+                apply_mod_filter(s, &text, flags)?;
+            }
+            a
+        }
     })
 }
 

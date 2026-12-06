@@ -279,6 +279,57 @@ pub fn loot_sort(
     opts: &AnalysisOptions,
     order: Option<&[(String, bool)]>,
 ) -> Result<Vec<String>, String> {
+    let userlist = userlist_path(&p.instance);
+    loot_sort_with(p, a, opts, order, Some(&userlist))
+}
+
+/// The instance's LOOT userlist (rules of the user and of AI change sets, PLAN 4.6.4).
+/// Generated from `.striptease/loot-rules.json`; LOOT itself reads the same format.
+pub fn userlist_path(instance: &striptease_core::Instance) -> PathBuf {
+    instance.data_dir().join("loot-userlist.yaml")
+}
+
+/// The LOOT groups of the masterlist plus the userlist.
+pub fn loot_groups(
+    p: &LoadedProfile,
+    variant: GameVariant,
+    opts: &AnalysisOptions,
+) -> Result<Vec<striptease_loot::LootGroup>, String> {
+    let masterlist = opts
+        .masterlist
+        .as_deref()
+        .ok_or("no masterlist; download it on the Overview page first")?;
+    let userlist = userlist_path(&p.instance);
+    let _guard = LOOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let shadow_dir = p.instance.data_dir().join("loot");
+    striptease_loot::groups(&LootInput {
+        shadow_dir: &shadow_dir,
+        early_plugins: variant
+            .main_plugins()
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        vr: variant == GameVariant::SkyrimVR,
+        game_path: &p.instance.game_path,
+        data_paths: Vec::new(),
+        plugins: Vec::new(),
+        masterlist,
+        prelude: opts.prelude.as_deref(),
+        userlist: Some(&userlist),
+        language: "en",
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// [`loot_sort`] with an explicit userlist (`None`: masterlist only). Previews of AI
+/// rules sort with a candidate userlist before it is written.
+pub fn loot_sort_with(
+    p: &LoadedProfile,
+    a: &ProfileAnalysis,
+    opts: &AnalysisOptions,
+    order: Option<&[(String, bool)]>,
+    userlist: Option<&Path>,
+) -> Result<Vec<String>, String> {
     let masterlist = opts
         .masterlist
         .as_deref()
@@ -322,6 +373,7 @@ pub fn loot_sort(
         plugins: active,
         masterlist,
         prelude: opts.prelude.as_deref(),
+        userlist,
         language: "en",
     })
     .map_err(|e| e.to_string())
@@ -374,6 +426,7 @@ fn loot_report(
         plugins: active,
         masterlist,
         prelude: opts.prelude.as_deref(),
+        userlist: None,
         language: if opts.language.is_empty() {
             "en"
         } else {

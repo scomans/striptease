@@ -34,6 +34,23 @@ const MIGRATIONS: &[&str] = &[
          reason       TEXT NOT NULL,
          changes_json TEXT NOT NULL
      );",
+    // 2: change sets (PLAN 4.6.6)
+    "CREATE TABLE change_sets (
+         id          INTEGER PRIMARY KEY,
+         created_at  INTEGER NOT NULL,
+         actor       TEXT NOT NULL,
+         profile     TEXT NOT NULL,
+         title       TEXT NOT NULL,
+         reason      TEXT NOT NULL,
+         ops_json    TEXT NOT NULL,
+         preview_json TEXT,
+         status      TEXT NOT NULL,
+         snapshot_id TEXT,
+         decided_at  INTEGER,
+         decided_by  TEXT,
+         error       TEXT
+     );
+     CREATE INDEX change_sets_by_status ON change_sets(status, id);",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
