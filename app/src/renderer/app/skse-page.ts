@@ -176,9 +176,9 @@ const STATE_ORDER: SkseState[] = [
     .page {
       flex: 1;
       min-height: 0;
-      /* Only the plugin table scrolls; the page itself scrolls only when the window is
-         too small for the summary and a minimal table. */
-      overflow: auto;
+      /* The page scrolls vertically; the wide plugin table scrolls horizontally on its own. */
+      overflow-x: hidden;
+      overflow-y: auto;
       padding: var(--st-space-3);
       display: flex;
       flex-direction: column;
@@ -188,10 +188,7 @@ const STATE_ORDER: SkseState[] = [
       flex: none;
     }
     .page > .table-wrap {
-      flex: 1 1 0;
-      min-height: 160px;
-      overflow: auto;
-      border: 1px solid var(--st-color-border);
+      overflow-x: auto;
     }
     .by-mod summary {
       cursor: pointer;
@@ -233,9 +230,6 @@ const STATE_ORDER: SkseState[] = [
       width: 100%;
     }
     th {
-      position: sticky;
-      top: 0;
-      z-index: 1;
       background: var(--st-color-surface);
       color: var(--st-color-fg-muted);
       font-weight: 500;
