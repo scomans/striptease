@@ -124,6 +124,11 @@ fn sh_quote(s: &str) -> String {
 }
 
 /// `install-compat-tool --instance DIR [--outside-container]`
+/// Where `install-compat-tool` copies this binary (the runtime container shares $HOME).
+pub fn installed_launcher_path() -> PathBuf {
+    home().join(".local/share/striptease/bin/striptease-launch")
+}
+
 pub fn install(args: &[String]) -> Result<ExitCode> {
     let outside = args.iter().any(|a| a == "--outside-container");
     let instance = args
@@ -137,9 +142,12 @@ pub fn install(args: &[String]) -> Result<ExitCode> {
     fs::create_dir_all(&tools_dir)?;
 
     // The binary must be reachable from inside the runtime container: $HOME is shared.
-    let bin_dir = home().join(".local/share/striptease/bin");
+    let bin = installed_launcher_path();
+    let bin_dir = bin
+        .parent()
+        .context("launcher path has no parent")?
+        .to_path_buf();
     fs::create_dir_all(&bin_dir)?;
-    let bin = bin_dir.join("striptease-launch");
     let tmp = bin_dir.join(".striptease-launch.tmp");
     fs::copy(std::env::current_exe()?, &tmp)?;
     fs::rename(&tmp, &bin)?;

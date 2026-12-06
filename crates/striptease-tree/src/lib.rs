@@ -57,9 +57,30 @@ fn is_hidden(name: &str) -> bool {
     b.len() > 9 && b[b.len() - 9..].eq_ignore_ascii_case(b".mohidden")
 }
 
+impl ScanResult {
+    /// Stable fingerprint of the folder state (all directory paths and mtimes). Changes
+    /// whenever a file is added, removed, renamed or replaced via rename.
+    pub fn fingerprint(&self) -> u64 {
+        // FNV-1a over the directory list: deterministic across runs and platforms.
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        let mut feed = |bytes: &[u8]| {
+            for &b in bytes {
+                h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        for (dir, mtime) in &self.dirs {
+            feed(dir.as_bytes());
+            feed(&[0]);
+            feed(&mtime.to_le_bytes());
+        }
+        h
+    }
+}
+
 /// Recursively lists an origin folder. `meta.ini` at the root of a mod is MO2 metadata
 /// and not part of `Data/`; `*.mohidden` files and folders are hidden by MO2.
-/// A missing folder yields an empty result.
+/// Special files are skipped: overlayfs deletion markers (character devices in the
+/// overwrite folder), sockets, FIFOs. A missing folder yields an empty result.
 pub fn scan_dir(root: &Path) -> ScanResult {
     let mut out = ScanResult::default();
     let mut stack = vec![(root.to_path_buf(), String::new())];
@@ -85,7 +106,9 @@ pub fn scan_dir(root: &Path) -> ScanResult {
             let Ok(ft) = entry.file_type() else { continue };
             if ft.is_dir() {
                 stack.push((entry.path(), rel));
-            } else if !(prefix.is_empty() && name.eq_ignore_ascii_case("meta.ini")) {
+            } else if (ft.is_file() || ft.is_symlink())
+                && !(prefix.is_empty() && name.eq_ignore_ascii_case("meta.ini"))
+            {
                 out.files.push(rel.into_boxed_str());
             }
         }

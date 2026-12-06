@@ -2,8 +2,11 @@
 //! program inside it. Also acts as the Steam compatibility tool entry point.
 //!
 //! Commands:
-//!   stage <instance> [--profile P]
-//!   run   <instance> [--profile P] [--upper DIR] -- <program> [args…]
+//!   stage <instance> [--profile P] [--full]
+//!   run   <instance> [--profile P] [--upper DIR] [--full] -- <program> [args…]
+//!   whiteouts <instance> [--upper DIR]      list overlay deletion markers
+//!   doctor                                  check user namespaces / AppArmor
+//!   apparmor-profile                        print the AppArmor profile (Ubuntu ≥ 23.10)
 //!   steam --proton <proton-script> <verb> [command…]      (called by Steam)
 //!   install-compat-tool --instance DIR [--outside-container]
 //!   uninstall-compat-tool

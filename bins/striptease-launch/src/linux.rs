@@ -8,8 +8,8 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use striptease_core::Instance;
 use striptease_deploy::overlay::{OverlaySpec, enter_namespace_and_mount};
-use striptease_deploy::staging;
-use striptease_tree::{FileTree, OriginSource};
+use striptease_deploy::{staging, userns, whiteout};
+use striptease_index::{OpenOptions, open_profile};
 
 #[path = "steam.rs"]
 mod steam;
@@ -49,6 +49,22 @@ fn run_main() -> Result<ExitCode> {
         "steam" => steam::compat_tool_entry(rest),
         "install-compat-tool" => steam::install(rest),
         "uninstall-compat-tool" => steam::uninstall(),
+        "doctor" => doctor(),
+        "apparmor-profile" => {
+            print!("{}", userns::apparmor_profile(&launcher_binaries()));
+            Ok(ExitCode::SUCCESS)
+        }
+        "whiteouts" => {
+            let opts = Opts::parse(rest)?;
+            let instance = Instance::open(&opts.instance)?;
+            let upper = opts.upper.unwrap_or(instance.overwrite_dir);
+            for w in whiteout::find_whiteouts(&upper) {
+                println!("{:?}\t{}", w.kind, w.path);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        // Internal: namespace probe for `doctor` (single-threaded, like __ns-exec).
+        "__probe" => probe(),
         other => bail!("unknown command: {other}"),
     }
 }
@@ -58,6 +74,7 @@ pub struct Opts {
     pub instance: PathBuf,
     pub profile: Option<String>,
     pub upper: Option<PathBuf>,
+    pub full: bool,
     pub program: Vec<String>,
 }
 
@@ -71,6 +88,7 @@ impl Opts {
                     o.profile = Some(it.next().context("--profile needs a value")?.clone())
                 }
                 "--upper" => o.upper = Some(it.next().context("--upper needs a value")?.into()),
+                "--full" => o.full = true,
                 "--" => {
                     o.program = it.by_ref().cloned().collect();
                 }
@@ -92,40 +110,54 @@ pub struct Prepared {
     pub data_dir: PathBuf,
 }
 
-/// Builds the conflict tree and the hardlink staging folder for a profile.
+/// Opens the profile through the index cache and brings the hardlink staging folder up
+/// to date (incrementally, unless `--full`).
 pub fn prepare(opts: &Opts) -> Result<Prepared> {
-    let instance = Instance::open(&opts.instance)?;
-    let profile = opts
-        .profile
-        .clone()
-        .or_else(|| instance.selected_profile.clone())
-        .context("no profile")?;
     let t0 = Instant::now();
-    let mods = instance.mod_list(&profile)?;
-    let mut origins: Vec<(String, PathBuf)> = mods
-        .iter()
-        .filter(|m| m.is_active())
-        .map(|m| (m.name.clone(), instance.mod_path(&m.name)))
+    let p = open_profile(
+        &opts.instance,
+        opts.profile.as_deref(),
+        OpenOptions::default(),
+    )?;
+    let open_time = t0.elapsed();
+    let work_root = p.instance.base_dir.join(".striptease");
+    let staging = work_root.join("staging").join(&p.profile);
+    let data_dir = p.instance.game_path.join("Data");
+    let origin_dirs: Vec<PathBuf> = (0..p.tree.origins.len() as u32)
+        .map(|o| p.origin_dir(o))
         .collect();
+    let origin_names: Vec<&str> = p.tree.origins.iter().map(|o| o.name.as_str()).collect();
     // The overwrite folder is the overlay's upper layer, so it is not staged.
-    let sources: Vec<OriginSource<'_>> = origins
-        .iter()
-        .map(|(n, d)| OriginSource { name: n, dir: d })
-        .collect();
-    let (tree, _) = FileTree::build(&sources);
-    let tree_time = t0.elapsed();
-
-    let work_root = instance.base_dir.join(".striptease");
-    let staging = work_root.join("staging").join(&profile);
-    let data_dir = instance.game_path.join("Data");
-    let dirs: Vec<PathBuf> = origins.drain(..).map(|(_, d)| d).collect();
-    let stats = staging::build_staging(&tree, &dirs, &data_dir, &staging)?;
+    let stats = staging::sync_staging(&staging::StageInput {
+        tree: &p.tree,
+        origin_dirs: &origin_dirs,
+        origin_names: &origin_names,
+        fingerprints: &p.fingerprints,
+        skip_origin: Some(p.overwrite_origin),
+        data_dir: &data_dir,
+        staging_dir: &staging,
+        force_full: opts.full,
+    })?;
     log(&format!(
-        "staged profile '{profile}': {} files ({} hardlinked, {} copied, {} dirs) in {:?} (tree {:?})",
-        stats.files, stats.hardlinked, stats.copied, stats.dirs, stats.elapsed, tree_time
+        "staged profile '{}': {} files ({} kept, {} linked, {} copied, {} removed{}) in {:?} (open {:?}, {} of {} folders rescanned)",
+        p.profile,
+        stats.files,
+        stats.kept,
+        stats.hardlinked,
+        stats.copied,
+        stats.removed,
+        if stats.full_rebuild {
+            ", full rebuild"
+        } else {
+            ""
+        },
+        stats.elapsed,
+        open_time,
+        p.stats.scanned_origins,
+        p.stats.scanned_origins + p.stats.cached_origins,
     ));
     Ok(Prepared {
-        instance,
+        instance: p.instance,
         staging,
         work_root,
         data_dir,
@@ -196,8 +228,14 @@ fn ns_exec(args: &[String]) -> Result<ExitCode> {
         }
     }
     let (prog, prog_args) = program.split_first().context("missing program")?;
-    enter_namespace_and_mount(&spec)
-        .with_context(|| format!("mounting overlay on {}", spec.target.display()))?;
+    if let Err(e) = enter_namespace_and_mount(&spec) {
+        let status = userns::check();
+        let hint = status
+            .problem
+            .map(|p| format!("\n{p}\nRun `striptease-launch apparmor-profile` for the profile."))
+            .unwrap_or_default();
+        bail!("mounting overlay on {}: {e}{hint}", spec.target.display());
+    }
     log(&format!(
         "overlay mounted on {} (upper {})",
         spec.target.display(),
@@ -209,6 +247,98 @@ fn ns_exec(args: &[String]) -> Result<ExitCode> {
     }
     let err = Command::new(prog).args(prog_args).exec();
     bail!("exec {prog}: {err}")
+}
+
+/// Paths the AppArmor profile must cover: this binary and the copy used by the Steam
+/// compatibility tool.
+fn launcher_binaries() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        out.push(exe);
+    }
+    let installed = steam::installed_launcher_path();
+    if !out.contains(&installed) {
+        out.push(installed);
+    }
+    out
+}
+
+/// Prints whether overlay deployment can work on this system.
+fn doctor() -> Result<ExitCode> {
+    let status = userns::check();
+    println!(
+        "kernel allows unprivileged user namespaces: {}",
+        status.kernel_allows
+    );
+    println!(
+        "AppArmor restricts user namespaces:        {}",
+        status.apparmor_restricted
+    );
+    println!(
+        "AppArmor profile installed:                {}",
+        status.profile_installed
+    );
+    let probe = Command::new(std::env::current_exe()?)
+        .arg("__probe")
+        .output()?;
+    let ok = probe.status.success();
+    println!(
+        "namespace + mount probe:                    {}",
+        if ok {
+            "ok".to_string()
+        } else {
+            String::from_utf8_lossy(&probe.stderr).trim().to_string()
+        }
+    );
+    if let Some(p) = &status.problem {
+        println!("\nproblem: {p}");
+        if status.apparmor_restricted {
+            let file = std::env::temp_dir().join(userns::PROFILE_NAME);
+            fs::write(&file, userns::apparmor_profile(&launcher_binaries()))?;
+            println!(
+                "\nprofile written to {}; install it with:\n{}",
+                file.display(),
+                userns::install_commands(&file)
+            );
+        }
+    }
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Creates a user + mount namespace and mounts a tmpfs inside it.
+fn probe() -> Result<ExitCode> {
+    let dir = std::env::temp_dir().join(format!("striptease-probe-{}", std::process::id()));
+    fs::create_dir_all(&dir)?;
+    // SAFETY: plain libc calls in a fresh single-threaded process.
+    let r = unsafe {
+        if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) != 0 {
+            Err(format!("unshare: {}", std::io::Error::last_os_error()))
+        } else {
+            let target = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes())?;
+            let fstype = std::ffi::CString::new("tmpfs")?;
+            if libc::mount(
+                fstype.as_ptr(),
+                target.as_ptr(),
+                fstype.as_ptr(),
+                0,
+                std::ptr::null(),
+            ) != 0
+            {
+                Err(format!("mount: {}", std::io::Error::last_os_error()))
+            } else {
+                Ok(())
+            }
+        }
+    };
+    let _ = fs::remove_dir(&dir);
+    match r {
+        Ok(()) => Ok(ExitCode::SUCCESS),
+        Err(e) => bail!(e),
+    }
 }
 
 pub fn state_dir() -> PathBuf {

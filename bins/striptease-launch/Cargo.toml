@@ -9,5 +9,12 @@ description = "Prepares the virtual Data folder and launches the game or a tool"
 [dependencies]
 anyhow.workspace = true
 striptease-core.workspace = true
-striptease-tree.workspace = true
+striptease-index.workspace = true
 striptease-deploy = { path = "../../crates/striptease-deploy" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+striptease-deploy = { path = "../../crates/striptease-deploy" }
+striptease-tree.workspace = true

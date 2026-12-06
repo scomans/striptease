@@ -14,7 +14,7 @@ use rusqlite::{Connection, params};
 use striptease_tree::ScanResult;
 
 /// Bump when the encoding or the scan rules change; old caches are discarded.
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2; // 2: special files (overlay whiteouts) are skipped
 
 pub struct IndexCache {
     conn: Connection,

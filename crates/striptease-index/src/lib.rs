@@ -78,6 +78,9 @@ pub struct LoadedProfile {
     /// Origin id of the overwrite folder (always the highest priority).
     pub overwrite_origin: OriginId,
     pub overwrite: OriginSummary,
+    /// [`ScanResult::fingerprint`] of every origin (same order as `tree.origins`).
+    /// Consumers such as incremental staging use it to detect changed mod folders.
+    pub fingerprints: Vec<u64>,
     pub stats: OpenStats,
 }
 
@@ -220,6 +223,7 @@ pub fn open_profile(
         })
         .collect();
     let tree = FileTree::from_files(&files);
+    let fingerprints: Vec<u64> = scans.iter().map(ScanResult::fingerprint).collect();
     let summary = tree.conflict_summary();
     stats.tree_ms = ms(t3.elapsed());
     stats.files = tree.file_count() as u32;
@@ -281,6 +285,7 @@ pub fn open_profile(
         categories,
         tree,
         overwrite_origin,
+        fingerprints,
         stats,
     })
 }

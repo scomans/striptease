@@ -524,6 +524,7 @@ version = "0.0.1"
 dependencies = [
  "libc",
  "rayon",
+ "serde",
  "striptease-core",
  "striptease-tree",
  "thiserror",
@@ -566,8 +567,10 @@ name = "striptease-launch"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "libc",
  "striptease-core",
  "striptease-deploy",
+ "striptease-index",
  "striptease-tree",
 ]
 
