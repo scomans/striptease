@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <title>S.T.R.I.P.T.E.A.S.E. – M0</title>
+    <style>
+      :root { --st-bg: #16171b; --st-fg: #d7d9e0; --st-accent: #c2416b; --st-surface: #1f2127; }
+      body { margin: 0; padding: 16px; background: var(--st-bg); color: var(--st-fg); font: 14px system-ui, sans-serif; }
+      input { width: 60%; background: var(--st-surface); color: var(--st-fg); border: 1px solid #333; padding: 6px; }
+      button { background: var(--st-accent); color: #fff; border: 0; padding: 6px 12px; cursor: pointer; }
+      pre { background: var(--st-surface); padding: 12px; overflow: auto; max-height: 80vh; }
+    </style>
+  </head>
+  <body>
+    <h1>S.T.R.I.P.T.E.A.S.E. — M0 spikes</h1>
+    <p>
+      <input id="instance" placeholder="MO2 instance folder" />
+      <button id="pick">Browse…</button>
+      <button id="run">Run benchmarks</button>
+    </p>
+    <pre id="out"></pre>
+    <script src="renderer.js"></script>
+  </body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "name": "striptease-app",
+  "version": "0.0.1",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "main": "dist/main.js",
+  "type": "commonjs",
+  "scripts": {
+    "build:native": "node scripts/build-native.mjs",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "start": "pnpm build && electron .",
+    "selftest": "pnpm build && electron . --selftest"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "electron": "^45.6.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@trpc/client": "^11.36.4",
+    "@trpc/server": "^11.36.4",
+    "electron-trpc": "^1.0.0",
+    "zod": "^4.6.7"
+  }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "striptease-usvfs"
+description = "Windows: runtime bindings to MO2's usvfs DLL"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+thiserror.workspace = true

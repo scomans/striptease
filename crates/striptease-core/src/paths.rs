@@ -25,11 +25,10 @@ pub fn from_mo2(raw: &str) -> PathBuf {
     PathBuf::from(trimmed.replace('\\', "/"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
 
-    #[cfg(not(windows))]
     #[test]
     fn converts_wine_z_drive() {
         assert_eq!(

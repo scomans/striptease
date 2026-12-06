@@ -1,0 +1,239 @@
+use std::fs;
+use std::io::Write as _;
+use std::os::unix::process::CommandExt as _;
+use std::path::PathBuf;
+use std::process::{Command, ExitCode};
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail};
+use striptease_core::Instance;
+use striptease_deploy::overlay::{OverlaySpec, enter_namespace_and_mount};
+use striptease_deploy::staging;
+use striptease_tree::{FileTree, OriginSource};
+
+#[path = "steam.rs"]
+mod steam;
+
+pub fn main() -> ExitCode {
+    match run_main() {
+        Ok(code) => code,
+        Err(e) => {
+            log(&format!("error: {e:#}"));
+            eprintln!("striptease-launch: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_main() -> Result<ExitCode> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (cmd, rest) = args.split_first().context("missing command")?;
+    match cmd.as_str() {
+        "stage" => {
+            let opts = Opts::parse(rest)?;
+            let prepared = prepare(&opts)?;
+            println!("staging: {}", prepared.staging.display());
+            Ok(ExitCode::SUCCESS)
+        }
+        "run" => {
+            let opts = Opts::parse(rest)?;
+            if opts.program.is_empty() {
+                bail!("missing program after --");
+            }
+            let prepared = prepare(&opts)?;
+            exec_mounted(&overlay_spec(&prepared, opts.upper.clone()), &opts.program)
+        }
+        // Internal: runs in a fresh single-threaded process (unshare(CLONE_NEWUSER)
+        // fails in multi-threaded processes, and staging uses a thread pool).
+        "__ns-exec" => ns_exec(rest),
+        "steam" => steam::compat_tool_entry(rest),
+        "install-compat-tool" => steam::install(rest),
+        "uninstall-compat-tool" => steam::uninstall(),
+        other => bail!("unknown command: {other}"),
+    }
+}
+
+#[derive(Default)]
+pub struct Opts {
+    pub instance: PathBuf,
+    pub profile: Option<String>,
+    pub upper: Option<PathBuf>,
+    pub program: Vec<String>,
+}
+
+impl Opts {
+    fn parse(args: &[String]) -> Result<Self> {
+        let mut o = Opts::default();
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--profile" => {
+                    o.profile = Some(it.next().context("--profile needs a value")?.clone())
+                }
+                "--upper" => o.upper = Some(it.next().context("--upper needs a value")?.into()),
+                "--" => {
+                    o.program = it.by_ref().cloned().collect();
+                }
+                _ if o.instance.as_os_str().is_empty() => o.instance = a.into(),
+                other => bail!("unexpected argument: {other}"),
+            }
+        }
+        if o.instance.as_os_str().is_empty() {
+            bail!("missing instance directory");
+        }
+        Ok(o)
+    }
+}
+
+pub struct Prepared {
+    pub instance: Instance,
+    pub staging: PathBuf,
+    pub work_root: PathBuf,
+    pub data_dir: PathBuf,
+}
+
+/// Builds the conflict tree and the hardlink staging folder for a profile.
+pub fn prepare(opts: &Opts) -> Result<Prepared> {
+    let instance = Instance::open(&opts.instance)?;
+    let profile = opts
+        .profile
+        .clone()
+        .or_else(|| instance.selected_profile.clone())
+        .context("no profile")?;
+    let t0 = Instant::now();
+    let mods = instance.mod_list(&profile)?;
+    let mut origins: Vec<(String, PathBuf)> = mods
+        .iter()
+        .filter(|m| m.is_active())
+        .map(|m| (m.name.clone(), instance.mod_path(&m.name)))
+        .collect();
+    // The overwrite folder is the overlay's upper layer, so it is not staged.
+    let sources: Vec<OriginSource<'_>> = origins
+        .iter()
+        .map(|(n, d)| OriginSource { name: n, dir: d })
+        .collect();
+    let (tree, _) = FileTree::build(&sources);
+    let tree_time = t0.elapsed();
+
+    let work_root = instance.base_dir.join(".striptease");
+    let staging = work_root.join("staging").join(&profile);
+    let data_dir = instance.game_path.join("Data");
+    let dirs: Vec<PathBuf> = origins.drain(..).map(|(_, d)| d).collect();
+    let stats = staging::build_staging(&tree, &dirs, &data_dir, &staging)?;
+    log(&format!(
+        "staged profile '{profile}': {} files ({} hardlinked, {} copied, {} dirs) in {:?} (tree {:?})",
+        stats.files, stats.hardlinked, stats.copied, stats.dirs, stats.elapsed, tree_time
+    ));
+    Ok(Prepared {
+        instance,
+        staging,
+        work_root,
+        data_dir,
+    })
+}
+
+pub fn overlay_spec(p: &Prepared, upper: Option<PathBuf>) -> OverlaySpec {
+    // overlayfs needs workdir and upperdir on the same filesystem.
+    let (upper, work) = match upper {
+        Some(u) => {
+            let name = u
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let work = u.parent().unwrap_or(&u).join(format!(".{name}.ovlwork"));
+            (u, work)
+        }
+        None => (p.instance.overwrite_dir.clone(), p.work_root.join("work")),
+    };
+    OverlaySpec {
+        lower: vec![p.staging.clone(), p.data_dir.clone()],
+        work,
+        upper,
+        target: p.data_dir.clone(),
+    }
+}
+
+/// Re-executes this binary as `__ns-exec`, which mounts the overlay in a private
+/// namespace and then replaces itself with `program`. Does not return on success.
+pub fn exec_mounted(spec: &OverlaySpec, program: &[String]) -> Result<ExitCode> {
+    let mut cmd = Command::new(std::env::current_exe()?);
+    cmd.arg("__ns-exec");
+    for l in &spec.lower {
+        cmd.arg("--lower").arg(l);
+    }
+    cmd.arg("--upper")
+        .arg(&spec.upper)
+        .arg("--work")
+        .arg(&spec.work)
+        .arg("--target")
+        .arg(&spec.target);
+    cmd.arg("--").args(program);
+    let err = cmd.exec();
+    bail!("re-exec for namespace: {err}")
+}
+
+fn ns_exec(args: &[String]) -> Result<ExitCode> {
+    let mut spec = OverlaySpec {
+        lower: vec![],
+        upper: PathBuf::new(),
+        work: PathBuf::new(),
+        target: PathBuf::new(),
+    };
+    let mut it = args.iter();
+    let mut program = Vec::new();
+    while let Some(a) = it.next() {
+        let mut val = || it.next().map(PathBuf::from).context("missing value");
+        match a.as_str() {
+            "--lower" => spec.lower.push(val()?),
+            "--upper" => spec.upper = val()?,
+            "--work" => spec.work = val()?,
+            "--target" => spec.target = val()?,
+            "--" => {
+                program = it.by_ref().cloned().collect();
+                break;
+            }
+            other => bail!("unexpected argument: {other}"),
+        }
+    }
+    let (prog, prog_args) = program.split_first().context("missing program")?;
+    enter_namespace_and_mount(&spec)
+        .with_context(|| format!("mounting overlay on {}", spec.target.display()))?;
+    log(&format!(
+        "overlay mounted on {} (upper {})",
+        spec.target.display(),
+        spec.upper.display()
+    ));
+    // The mount point is our cwd's ancestor in many cases; re-enter cwd so relative paths see the overlay.
+    if let Ok(cwd) = std::env::current_dir() {
+        let _ = std::env::set_current_dir(cwd);
+    }
+    let err = Command::new(prog).args(prog_args).exec();
+    bail!("exec {prog}: {err}")
+}
+
+pub fn state_dir() -> PathBuf {
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".local/state"))
+        .join("striptease")
+}
+
+pub fn home() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// Appends to `~/.local/state/striptease/launch.log` (Steam swallows stdout/stderr).
+pub fn log(msg: &str) {
+    let dir = state_dir();
+    let _ = fs::create_dir_all(&dir);
+    if let Ok(mut f) = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("launch.log"))
+    {
+        let _ = writeln!(f, "[{}] {msg}", std::process::id());
+    }
+    eprintln!("{msg}");
+}

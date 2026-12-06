@@ -5,6 +5,9 @@ members = [
     "crates/striptease-tree",
     "crates/striptease-skse",
     "crates/striptease-napi",
+    "crates/striptease-deploy",
+    "crates/striptease-usvfs",
+    "bins/striptease-launch",
     "bins/striptease-spike",
 ]
 

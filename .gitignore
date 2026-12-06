@@ -26,3 +26,6 @@ Thumbs.db
 .env.*
 *.log
 /test-instances/
+
+# Built native addon
+/app/native/

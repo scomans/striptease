@@ -1,0 +1,13 @@
+[package]
+name = "striptease-launch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Prepares the virtual Data folder and launches the game or a tool"
+
+[dependencies]
+anyhow.workspace = true
+striptease-core.workspace = true
+striptease-tree.workspace = true
+striptease-deploy = { path = "../../crates/striptease-deploy" }
