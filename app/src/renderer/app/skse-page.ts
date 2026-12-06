@@ -112,14 +112,16 @@ const STATE_ORDER: SkseState[] = [
           <table>
             <thead>
               <tr>
-                <th>Plugin</th>
-                <th>Mod</th>
-                <th>Now</th>
-                @if (r.target) {
-                  <th>Target</th>
+                @for (c of columns(); track c.key) {
+                  <th
+                    class="sortable"
+                    [attr.aria-sort]="sort().key === c.key ? (sort().desc ? 'descending' : 'ascending') : null"
+                    title="Sort by this column"
+                    (click)="sortBy(c.key)"
+                  >
+                    {{ c.label }}<span class="arrow">{{ sort().key === c.key ? (sort().desc ? '▼' : '▲') : '' }}</span>
+                  </th>
                 }
-                <th>Type</th>
-                <th>Why</th>
               </tr>
             </thead>
             <tbody>
@@ -261,6 +263,19 @@ const STATE_ORDER: SkseState[] = [
       border-collapse: collapse;
       width: 100%;
     }
+    th.sortable {
+      cursor: pointer;
+      user-select: none;
+    }
+    th.sortable:hover {
+      color: var(--st-color-fg);
+    }
+    .arrow {
+      display: inline-block;
+      width: 1.2em;
+      font-size: 0.8em;
+      padding-left: 2px;
+    }
     th {
       position: sticky;
       top: 0;
@@ -326,6 +341,8 @@ export class SksePage {
   private readonly chosenTarget = signal<string | null>(null);
   readonly target = computed(() => this.chosenTarget() ?? (this.ws.analysis()?.skse.updatePending ? 'next' : 'none'));
   readonly problemsOnly = signal(false);
+  readonly sort = signal<{ key: SortKey; desc: boolean }>({ key: 'now', desc: false });
+  readonly columns = computed(() => COLUMNS.filter((c) => c.key !== 'target' || !!this.report()?.target));
   /** The plugin table uses the whole page (summary, notes and per-mod lists hidden). */
   readonly tableFull = signal(false);
   readonly report = signal<SkseReport | null>(null);
@@ -333,11 +350,24 @@ export class SksePage {
   readonly dlls = computed(() => {
     const r = this.report();
     if (!r) return [];
-    const order = (d: SkseDll) => STATE_ORDER.indexOf(d.state) * 10 + (d.targetState ? STATE_ORDER.indexOf(d.targetState) : 9);
     const list = this.problemsOnly()
       ? r.dlls.filter((d) => isBroken(d.state) || (d.targetState && isBroken(d.targetState)))
       : r.dlls.filter((d) => d.state !== 'NotAPlugin');
-    return [...list].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
+    const state = (x: SkseState | null) => (x ? STATE_ORDER.indexOf(x) : STATE_ORDER.length);
+    const text = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+    const byKey: Record<SortKey, (a: SkseDll, b: SkseDll) => number> = {
+      name: (a, b) => text(a.name, b.name),
+      mod: (a, b) => text(a.mod, b.mod),
+      now: (a, b) => state(a.state) - state(b.state),
+      target: (a, b) => state(a.targetState) - state(b.targetState),
+      type: (a, b) => text(this.kind(a), this.kind(b)),
+      why: (a, b) => text(a.reason ?? a.targetReason ?? '~', b.reason ?? b.targetReason ?? '~'),
+    };
+    const { key, desc } = this.sort();
+    const primary = byKey[key];
+    // Ties: state now, then target state, then name (the previous fixed order).
+    const tie = (a: SkseDll, b: SkseDll) => byKey.now(a, b) || byKey.target(a, b) || byKey.name(a, b);
+    return [...list].sort((a, b) => (desc ? -primary(a, b) : primary(a, b)) || tie(a, b));
   });
 
   constructor() {
@@ -357,6 +387,11 @@ export class SksePage {
     } catch (e) {
       this.error.set((e as Error).message);
     }
+  }
+
+  /** Click on a header: sort by it, a second click reverses the order. */
+  sortBy(key: SortKey) {
+    this.sort.update((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: false }));
   }
 
   setTarget(v: string) {
@@ -396,6 +431,17 @@ export class SksePage {
     return 'fixed versions';
   }
 }
+
+type SortKey = 'name' | 'mod' | 'now' | 'target' | 'type' | 'why';
+
+const COLUMNS: { key: SortKey; label: string }[] = [
+  { key: 'name', label: 'Plugin' },
+  { key: 'mod', label: 'Mod' },
+  { key: 'now', label: 'Now' },
+  { key: 'target', label: 'Target' },
+  { key: 'type', label: 'Type' },
+  { key: 'why', label: 'Why' },
+];
 
 function isBroken(s: SkseState): boolean {
   return s === 'Incompatible' || s === 'MissingAddressLibrary' || s === 'Error';
