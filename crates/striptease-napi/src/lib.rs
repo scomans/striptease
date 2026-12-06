@@ -13,6 +13,7 @@ pub mod changes;
 pub mod edit;
 pub mod install;
 pub mod manage;
+pub mod nexus;
 pub mod pty;
 
 use std::collections::HashMap;

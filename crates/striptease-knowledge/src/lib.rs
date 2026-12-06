@@ -10,6 +10,7 @@
 
 pub mod changeset;
 mod migrations;
+pub mod nexus;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,7 @@ use striptease_core::fsutil::write_atomic;
 
 pub use changeset::{ChangeSetRecord, ChangeStatus};
 pub use migrations::SCHEMA_VERSION;
+pub use nexus::{NexusCache, NexusPart};
 
 #[derive(Debug, thiserror::Error)]
 pub enum KnowledgeError {

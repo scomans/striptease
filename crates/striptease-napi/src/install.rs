@@ -27,6 +27,7 @@ use striptease_index::LoadedProfile;
 use striptease_installer::download::{
     self, DownloadMeta, KindCache, is_archive, mark_installed, meta_path, name_candidates,
 };
+use striptease_installer::tags::TagStore;
 use striptease_installer::{Archive, FomodPackage, Layout, Mode, detect, install, layout, plan};
 use striptease_knowledge::{ArchiveInfo, FomodChoice, Knowledge, json_file_name};
 
@@ -264,6 +265,13 @@ pub struct DownloadRow {
     pub removed: bool,
     /// Mod of this profile installed from this file.
     pub installed_as: Option<String>,
+    pub file_id: Option<i64>,
+    /// Download tag ids (by hand or by keyword).
+    pub tags: Vec<String>,
+    /// A tag protects it from deleting.
+    pub protected: bool,
+    /// A tag pins it to the top.
+    pub pinned: bool,
 }
 
 /// File name of a path as MO2 stores it (`installationFile` may be a full path).
@@ -306,6 +314,7 @@ pub fn downloads_list(handle: u32) -> AsyncTask<Job<Vec<DownloadRow>>> {
         let mut cache = KindCache::load(&inst.data_dir());
         cache.seed_mo2_improved(&inst.root, dir);
         cache.save();
+        let tags = TagStore::load(&inst.data_dir());
         let by_file: HashMap<String, &str> = s
             .profile
             .mods
@@ -322,7 +331,12 @@ pub fn downloads_list(handle: u32) -> AsyncTask<Job<Vec<DownloadRow>>> {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
+                let own = tags.of(&file);
                 DownloadRow {
+                    tags: own.iter().map(|t| t.id.clone()).collect(),
+                    protected: own.iter().any(|t| t.protected),
+                    pinned: own.iter().any(|t| t.pin),
+                    file_id: (meta.file_id > 0).then_some(meta.file_id),
                     kind: cache.get(p).map(str::to_string),
                     installed_as: by_file.get(&file.to_lowercase()).map(|s| s.to_string()),
                     file,
@@ -783,6 +797,8 @@ pub struct InstallResult {
     pub missing: Vec<String>,
     /// Plugin files (`.esp`/`.esm`/`.esl`) at the top of the installed mod.
     pub plugins: Vec<String>,
+    /// Where the replaced folder went (`.striptease/trash/mods/…`).
+    pub trashed: Option<String>,
 }
 
 /// Plugin files at the top of a mod folder, sorted by name.
@@ -945,6 +961,7 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
             bytes: 0.0,
             missing,
             plugins: Vec::new(),
+            trashed: None,
         });
     }
     if files.is_empty() {
@@ -978,6 +995,13 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
     if in_downloads(s, &path) {
         if meta_path(&path).is_file() {
             let _ = mark_installed(&path);
+        }
+        // "Install later" and other clearing tags come off once installed.
+        if TagStore::exists(&data_dir) {
+            let mut tags = TagStore::load(&data_dir);
+            if tags.installed(&file_name) {
+                let _ = tags.save(&data_dir);
+            }
         }
     } else {
         // Like MO2: an archive dropped from outside is kept in the downloads folder, so
@@ -1085,6 +1109,7 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
         bytes: outcome.bytes as f64,
         missing,
         plugins: mod_plugins(&outcome.mod_dir),
+        trashed: outcome.trashed.map(|p| p.to_string_lossy().into_owned()),
     })
 }
 
@@ -1462,6 +1487,224 @@ pub fn fomod_import(handle: u32, accept: bool) -> AsyncTask<Job<u32>> {
         refresh_flags(handle)?;
         Ok(n)
     })
+}
+
+// ----- updates (PLAN 4.6.9) ---------------------------------------------------------------
+
+/// A download in the instance's downloads folder for a Nexus file (by its `.meta`).
+pub(crate) fn find_download(dir: &Path, mod_id: i64, file_id: i64) -> Option<String> {
+    let rd = fs::read_dir(dir).ok()?;
+    rd.flatten()
+        .map(|e| e.path())
+        .filter(|p| is_archive(p) && p.is_file())
+        .find(|p| DownloadMeta::read(p).is_some_and(|m| m.mod_id == mod_id && m.file_id == file_id))
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+}
+
+/// Why an update cannot be installed without the user.
+fn needs_choices(reason: String) -> napi::Result<Value> {
+    Ok(json!({ "needsChoices": reason }))
+}
+
+/// Copies `.striptease/fomod/<mod>/` aside (undo of an update restores it).
+fn backup_config(data_dir: &Path, mod_name: &str) -> Option<PathBuf> {
+    let src = config_dir(data_dir, mod_name);
+    if !src.is_dir() {
+        return None;
+    }
+    let dst = data_dir.join("trash").join("fomod").join(format!(
+        "{}-{}",
+        json_file_name(mod_name).trim_end_matches(".json"),
+        now()
+    ));
+    fs::create_dir_all(&dst).ok()?;
+    for e in fs::read_dir(&src).ok()?.flatten() {
+        fs::copy(e.path(), dst.join(e.file_name())).ok()?;
+    }
+    Some(dst)
+}
+
+/// Installs a downloaded update over an installed mod (Replace: the old folder goes to
+/// the trash, `meta.ini` and the list position stay). FOMOD installers run with the
+/// recorded choices, but only when the new installer offers nothing that needs a
+/// decision; otherwise (and for BAIN or unknown layouts) the result says
+/// `needsChoices` and nothing is changed. Returns what undo needs.
+pub(crate) fn install_update(handle: u32, mod_name: &str, file: &str) -> napi::Result<Value> {
+    let first = session(handle)?;
+    let shared = first.shared.clone();
+    let _guard = shared.edit_lock.lock().map_err(err)?;
+    let s = session(handle)?;
+    check_writable(&s)?;
+    let data_dir = s.profile.instance.data_dir();
+    let m = s
+        .profile
+        .mods
+        .iter()
+        .find(|m| !m.is_separator && m.name == mod_name)
+        .ok_or_else(|| err(format!("there is no mod named '{mod_name}'")))?;
+    let enabled = m.origin.is_some();
+    let path = archive_path(&s, file);
+    let archive = Archive::open(&path).map_err(err)?;
+    let layout = detect(&archive.entries);
+    let kb = Knowledge::open(&data_dir).map_err(err)?;
+    let previous_fomod = kb.mod_record(mod_name).map_err(err)?.fomod;
+    drop(kb);
+
+    let mut opts = InstallOptions {
+        file: file.to_string(),
+        name: mod_name.to_string(),
+        mode: "replace".into(),
+        data_root: None,
+        packages: None,
+        wizard: None,
+        choices: None,
+        save_only: None,
+        target: None,
+        into: None,
+        enable: Some(enabled),
+    };
+    match &layout {
+        Layout::Fomod { .. } => {
+            let pkg = FomodPackage::load(&archive, &layout).map_err(err)?;
+            let ctx = TreeContext::new(&s, Some(mod_name));
+            let Some(rec) = stored_record(&s, mod_name).filter(Record::has_choices) else {
+                return needs_choices(
+                    "no recorded installer choices: install it with the wizard".into(),
+                );
+            };
+            let cfg = &pkg.config;
+            let choices = rec.choices(cfg);
+            let eval = evaluate(cfg, &ctx, &choices);
+            let mut new_groups = Vec::new();
+            for (si, st) in cfg.steps.iter().enumerate() {
+                if !eval.steps.get(si).is_some_and(|e| e.visible) {
+                    continue;
+                }
+                for g in &st.groups {
+                    if rec.group_for(&st.name, &g.name).is_none() {
+                        new_groups.push(format!("{} › {}", st.name, g.name));
+                    }
+                }
+            }
+            if !new_groups.is_empty() {
+                return needs_choices(format!(
+                    "the installer has new options: {}",
+                    new_groups.join(", ")
+                ));
+            }
+            let items = review(cfg, &rec, &ctx);
+            if !items.is_empty() {
+                let names: Vec<String> = items
+                    .iter()
+                    .take(5)
+                    .map(|i| {
+                        if i.option.is_empty() {
+                            i.step.clone()
+                        } else {
+                            format!("{} ({:?})", i.option, i.kind)
+                        }
+                    })
+                    .collect();
+                return needs_choices(format!("options to review: {}", names.join(", ")));
+            }
+            let id = NEXT_WIZARD.fetch_add(1, Ordering::Relaxed);
+            WIZARDS.lock().map_err(err)?.insert(
+                id,
+                Arc::new(Wizard {
+                    handle,
+                    path: path.clone(),
+                    archive,
+                    pkg,
+                    ctx,
+                    images: Mutex::default(),
+                }),
+            );
+            opts.wizard = Some(id);
+            opts.choices = Some(from_choices(&choices));
+        }
+        Layout::Simple { .. } => {}
+        Layout::Bain { .. } => {
+            return needs_choices("BAIN archive: choose the packages in the install dialog".into());
+        }
+        _ => {
+            return needs_choices(
+                "the archive layout is not clear: choose the data folder in the install dialog"
+                    .into(),
+            );
+        }
+    }
+    let config_backup = backup_config(&data_dir, mod_name);
+    let wizard = opts.wizard;
+    let r = do_install(handle, &s, opts);
+    if let Some(id) = wizard {
+        WIZARDS.lock().map_err(err)?.remove(&id);
+    }
+    let r = r?;
+    Ok(json!({
+        "mod": mod_name,
+        "file": file,
+        "trashed": r.trashed,
+        "previousFomod": previous_fomod,
+        "configBackup": config_backup.map(|p| p.to_string_lossy().into_owned()),
+        "files": r.files,
+        "plugins": r.plugins,
+    }))
+}
+
+/// Undoes installed updates (newest first): the current folder goes to the trash, the
+/// replaced one comes back, FOMOD record and installer copy are restored. Returns the
+/// mods that were restored.
+pub(crate) fn revert_updates(handle: u32, updates: &[Value]) -> napi::Result<Vec<String>> {
+    let first = session(handle)?;
+    let shared = first.shared.clone();
+    let _guard = shared.edit_lock.lock().map_err(err)?;
+    let s = session(handle)?;
+    check_writable(&s)?;
+    let inst = &s.profile.instance;
+    let data_dir = inst.data_dir();
+    let mut kb = Knowledge::open(&data_dir).map_err(err)?;
+    let mut restored = Vec::new();
+    for u in updates.iter().rev() {
+        let (Some(name), Some(trashed)) = (u["mod"].as_str(), u["trashed"].as_str()) else {
+            continue;
+        };
+        let old = PathBuf::from(trashed);
+        if !old.is_dir() {
+            continue;
+        }
+        let cur = inst.mod_path(name);
+        if cur.exists() {
+            let bin = data_dir.join("trash").join("mods");
+            fs::create_dir_all(&bin).map_err(err)?;
+            fs::rename(&cur, bin.join(format!("{name}-undone-{}", now()))).map_err(err)?;
+        }
+        fs::rename(&old, &cur).map_err(err)?;
+        match serde_json::from_value::<Option<FomodChoice>>(u["previousFomod"].clone()) {
+            Ok(Some(f)) => kb.set_fomod(name, &f).map_err(err)?,
+            _ => kb.clear_fomod(name).map_err(err)?,
+        }
+        let cfg = config_dir(&data_dir, name);
+        let _ = fs::remove_dir_all(&cfg);
+        if let Some(b) = u["configBackup"]
+            .as_str()
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir())
+        {
+            let _ = fs::create_dir_all(&cfg);
+            if let Ok(rd) = fs::read_dir(&b) {
+                for e in rd.flatten() {
+                    let _ = fs::copy(e.path(), cfg.join(e.file_name()));
+                }
+            }
+        }
+        restored.push(name.to_string());
+    }
+    drop(kb);
+    if !restored.is_empty() {
+        let names: Vec<&str> = restored.iter().map(String::as_str).collect();
+        commit(handle, &s, s.profile.entries(), &names)?;
+    }
+    Ok(restored)
 }
 
 #[cfg(test)]

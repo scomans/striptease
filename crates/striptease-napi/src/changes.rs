@@ -624,12 +624,54 @@ fn compute_preview(
             );
         }
     }
-    let size = mod_diff.size() + plugin_diff.size() + rules_added.len() + rules_removed.len();
+    let mut updates: Vec<Value> = Vec::new();
+    for op in ops {
+        if let Operation::UpdateMod {
+            mod_name,
+            mod_id,
+            file_id,
+            version,
+            risk,
+            reason,
+        } = op
+        {
+            let i = resolve_mod(&before_mods, mod_name)?;
+            let m = &s.profile.mods[i];
+            if m.is_separator {
+                return Err(err(format!("\"{mod_name}\" is a separator")));
+            }
+            if m.meta.mod_id.is_some_and(|id| id != *mod_id) {
+                warnings.push(format!(
+                    "{mod_name} is Nexus mod {} in meta.ini, the update names mod {mod_id}",
+                    m.meta.mod_id.unwrap_or_default()
+                ));
+            }
+            let downloaded =
+                crate::install::find_download(&s.profile.instance.downloads_dir, *mod_id, *file_id);
+            updates.push(json!({
+                "mod": mod_name,
+                "modId": mod_id,
+                "fileId": file_id,
+                "from": m.meta.version,
+                "to": version,
+                "risk": risk,
+                "reason": reason,
+                "downloaded": downloaded,
+                "enabled": m.origin.is_some(),
+            }));
+        }
+    }
+    let size = mod_diff.size()
+        + plugin_diff.size()
+        + rules_added.len()
+        + rules_removed.len()
+        + updates.len();
     let deactivates = !mod_diff.disabled.is_empty() || !plugin_diff.disabled.is_empty();
     Ok(json!({
         "mods": mod_diff,
         "plugins": plugin_diff,
         "rules": { "added": rules_added, "removed": rules_removed },
+        "updates": updates,
         "layoutChanges": modsim.changed_layouts,
         "warnings": warnings,
         "size": size,
@@ -866,8 +908,37 @@ fn apply_ops(
     actor: &str,
     id: i64,
     opts: &AnalysisOptions,
+    updates: &mut Vec<Value>,
 ) -> napi::Result<()> {
-    let mut mods_changed = false;
+    // Updates first: the list operations and a LOOT sort then see the new files.
+    for op in ops {
+        let Operation::UpdateMod {
+            mod_name,
+            mod_id,
+            file_id,
+            ..
+        } = op
+        else {
+            continue;
+        };
+        let s = session(handle)?;
+        let Some(file) =
+            crate::install::find_download(&s.profile.instance.downloads_dir, *mod_id, *file_id)
+        else {
+            updates.push(json!({
+                "mod": mod_name, "modId": mod_id, "fileId": file_id,
+                "skipped": "the file is not in the downloads folder",
+            }));
+            continue;
+        };
+        let mut r = crate::install::install_update(handle, mod_name, &file)?;
+        r["mod"] = json!(mod_name);
+        r["modId"] = json!(mod_id);
+        r["fileId"] = json!(file_id);
+        r["file"] = json!(file);
+        updates.push(r);
+    }
+    let mut mods_changed = updates.iter().any(|u| u.get("trashed").is_some());
     if ops.iter().any(Operation::is_mod_op) {
         let first = session(handle)?;
         let shared = first.shared.clone();
@@ -1117,7 +1188,13 @@ pub fn change_set_apply(
             Some(id),
         )?;
         kb.set_change_snapshot(id, &snap.id).map_err(err)?;
-        match apply_ops(handle, &parsed, &rec.actor, id, &opts) {
+        let mut updates: Vec<Value> = Vec::new();
+        let applied = apply_ops(handle, &parsed, &rec.actor, id, &opts, &mut updates);
+        if !updates.is_empty() {
+            kb.set_change_result(id, Some(&json!({ "updates": updates })))
+                .map_err(err)?;
+        }
+        match applied {
             Ok(()) => {
                 kb.set_change_status(
                     id,
@@ -1149,8 +1226,10 @@ pub fn change_set_apply(
                 let _ = store(&s).cleanup(&s.profile.profile, &keep);
             }
             Err(e) => {
-                // Roll back whatever was written.
-                let rollback = restore_snapshot(handle, &snap, &store(&s), ALL_PARTS, &opts);
+                // Roll back whatever was written: installed updates, then the lists.
+                let reverted = crate::install::revert_updates(handle, &updates);
+                let rollback = reverted
+                    .and_then(|_| restore_snapshot(handle, &snap, &store(&s), ALL_PARTS, &opts));
                 let msg = match rollback {
                     Ok(_) => e.reason.clone(),
                     Err(r) => format!(
@@ -1221,7 +1300,12 @@ pub fn change_set_undo(
             Some(id),
         )?;
         let opts = options(masterlist, prelude);
-        let result = restore_snapshot(handle, &snap, &st, ALL_PARTS, &opts)?;
+        let reverted = match rec.result.as_ref().and_then(|r| r["updates"].as_array()) {
+            Some(u) => crate::install::revert_updates(handle, u)?,
+            None => Vec::new(),
+        };
+        let mut result = restore_snapshot(handle, &snap, &st, ALL_PARTS, &opts)?;
+        result["revertedUpdates"] = json!(reverted);
         kb.set_change_status(id, ChangeStatus::Undone, Some(now_ms()), Some(&by), None)
             .map_err(err)?;
         kb.record_change(

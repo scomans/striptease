@@ -130,6 +130,23 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// Installs a newer Nexus file over an installed mod (PLAN 4.6.9): the archive is
+    /// downloaded before applying, the old folder goes to the trash (undo brings it
+    /// back), FOMOD installers reuse the recorded choices.
+    UpdateMod {
+        #[serde(rename = "mod")]
+        mod_name: String,
+        mod_id: i64,
+        file_id: i64,
+        /// Version of the new file (display).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+        /// `low`, `medium` or `high` (grouping in the preview).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        risk: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
 }
 
 impl Operation {
@@ -140,7 +157,8 @@ impl Operation {
             | Operation::ActivatePlugins { reason, .. }
             | Operation::MovePlugins { reason, .. }
             | Operation::RemoveLootRule { reason, .. }
-            | Operation::LootSort { reason } => reason.as_deref(),
+            | Operation::LootSort { reason }
+            | Operation::UpdateMod { reason, .. } => reason.as_deref(),
             Operation::AddLootRule { reason, .. } => Some(reason),
         }
     }
@@ -161,6 +179,11 @@ impl Operation {
                 | Operation::MovePlugins { .. }
                 | Operation::LootSort { .. }
         )
+    }
+
+    /// Downloads and installs a mod update.
+    pub fn is_update_op(&self) -> bool {
+        matches!(self, Operation::UpdateMod { .. })
     }
 
     pub fn is_rule_op(&self) -> bool {
@@ -220,6 +243,15 @@ impl Operation {
             }
             Operation::RemoveLootRule { plugin, .. } => format!("Remove LOOT rule of {plugin}"),
             Operation::LootSort { .. } => "Sort plugins with LOOT".into(),
+            Operation::UpdateMod {
+                mod_name,
+                version,
+                file_id,
+                ..
+            } => match version.as_deref().filter(|v| !v.is_empty()) {
+                Some(v) => format!("Update {mod_name} to {v}"),
+                None => format!("Update {mod_name} (file {file_id})"),
+            },
         }
     }
 
@@ -254,6 +286,28 @@ impl Operation {
                 if reason.trim().is_empty() {
                     return Err(ChangeError::Invalid(format!(
                         "addLootRule for {plugin}: a reason is required"
+                    )));
+                }
+                Ok(())
+            }
+            Operation::UpdateMod {
+                mod_name,
+                mod_id,
+                file_id,
+                risk,
+                ..
+            } => {
+                if mod_name.trim().is_empty() || *mod_id <= 0 || *file_id <= 0 {
+                    return Err(ChangeError::Invalid(
+                        "updateMod needs mod, modId and fileId".into(),
+                    ));
+                }
+                if risk
+                    .as_deref()
+                    .is_some_and(|r| !matches!(r, "low" | "medium" | "high"))
+                {
+                    return Err(ChangeError::Invalid(format!(
+                        "updateMod for {mod_name}: risk must be low, medium or high"
                     )));
                 }
                 Ok(())
@@ -305,5 +359,18 @@ mod tests {
                 .unwrap();
         assert!(bad.check().is_err());
         assert!(serde_json::from_str::<Operation>(r#"{"op": "deleteEverything"}"#).is_err());
+        let u: Operation = serde_json::from_str(
+            r#"{"op": "updateMod", "mod": "SkyUI", "modId": 12604, "fileId": 1, "version": "5.3", "risk": "low"}"#,
+        )
+        .unwrap();
+        u.check().unwrap();
+        assert!(u.is_update_op() && !u.is_mod_op());
+        assert_eq!(u.summary(), "Update SkyUI to 5.3");
+        assert_eq!(serde_json::to_value(&u).unwrap()["mod"], "SkyUI");
+        let bad: Operation = serde_json::from_str(
+            r#"{"op": "updateMod", "mod": "A", "modId": 1, "fileId": 2, "risk": "huge"}"#,
+        )
+        .unwrap();
+        assert!(bad.check().is_err());
     }
 }

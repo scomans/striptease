@@ -70,11 +70,17 @@ pub struct ChangeSetRecord {
     pub decided_at: Option<i64>,
     pub decided_by: Option<String>,
     pub error: Option<String>,
+    /// What applying did beyond the lists (e.g. replaced mod folders of updates), for
+    /// display and undo.
+    #[serde(default)]
+    pub result: Option<serde_json::Value>,
 }
 
-const COLUMNS: &str = "id, created_at, actor, profile, title, reason, ops_json, preview_json, status, snapshot_id, decided_at, decided_by, error";
+const COLUMNS: &str = "id, created_at, actor, profile, title, reason, ops_json, preview_json, status, snapshot_id, decided_at, decided_by, error, result_json";
 
-fn from_row(r: &Row<'_>) -> rusqlite::Result<(ChangeSetRecord, String, Option<String>)> {
+type RawRow = (ChangeSetRecord, String, Option<String>, Option<String>);
+
+fn from_row(r: &Row<'_>) -> rusqlite::Result<RawRow> {
     Ok((
         ChangeSetRecord {
             id: r.get(0)?,
@@ -90,16 +96,19 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<(ChangeSetRecord, String, Option<St
             decided_at: r.get(10)?,
             decided_by: r.get(11)?,
             error: r.get(12)?,
+            result: None,
         },
         r.get(6)?,
         r.get(7)?,
+        r.get(13)?,
     ))
 }
 
-fn finish(row: (ChangeSetRecord, String, Option<String>)) -> Result<ChangeSetRecord> {
-    let (mut rec, ops, preview) = row;
+fn finish(row: RawRow) -> Result<ChangeSetRecord> {
+    let (mut rec, ops, preview, result) = row;
     rec.ops = serde_json::from_str(&ops)?;
     rec.preview = preview.map(|p| serde_json::from_str(&p)).transpose()?;
+    rec.result = result.map(|p| serde_json::from_str(&p)).transpose()?;
     Ok(rec)
 }
 
@@ -190,6 +199,14 @@ impl Knowledge {
         Ok(())
     }
 
+    pub fn set_change_result(&mut self, id: i64, result: Option<&serde_json::Value>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE change_sets SET result_json = ?2 WHERE id = ?1",
+            params![id, result.map(|r| r.to_string())],
+        )?;
+        Ok(())
+    }
+
     pub fn set_change_preview(&mut self, id: i64, preview: &serde_json::Value) -> Result<()> {
         self.conn.execute(
             "UPDATE change_sets SET preview_json = ?2 WHERE id = ?1",
@@ -252,6 +269,10 @@ mod tests {
         assert_eq!(ra.decided_by.as_deref(), Some("user"));
         assert_eq!(ra.preview.unwrap()["x"], 1);
         assert_eq!(ra.ops, ops);
+        assert!(ra.result.is_none());
+        kb.set_change_result(a, Some(&serde_json::json!({"updates": []})))
+            .unwrap();
+        assert!(kb.change_set(a).unwrap().unwrap().result.is_some());
         assert!(kb.change_set(999).unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }

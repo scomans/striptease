@@ -383,10 +383,17 @@ fn assemble(
 /// `refresh` (changed folders) are read and scanned again. The overwrite folder is
 /// checked and rescanned if it changed. About the cost of the conflict tree (~60 ms for
 /// 170,000 files).
-pub fn rebuild(
+pub fn rebuild(prev: &LoadedProfile, entries: Vec<ModEntry>, refresh: &[&str]) -> LoadedProfile {
+    rebuild_with(prev, entries, refresh, &[])
+}
+
+/// [`rebuild`], also reading `meta.ini` again for the mods in `meta_refresh` (their
+/// files are kept; e.g. after an update check wrote Nexus fields).
+pub fn rebuild_with(
     prev: &LoadedProfile,
     mut entries: Vec<ModEntry>,
     refresh: &[&str],
+    meta_refresh: &[&str],
 ) -> LoadedProfile {
     let t0 = Instant::now();
     striptease_core::modlist::renumber(&mut entries);
@@ -408,7 +415,12 @@ pub fn rebuild(
                 return ModMeta::default();
             }
             match old_meta.get(e.name.as_str()) {
-                Some(m) if !refresh.contains(&e.name.as_str()) => (*m).clone(),
+                Some(m)
+                    if !refresh.contains(&e.name.as_str())
+                        && !meta_refresh.contains(&e.name.as_str()) =>
+                {
+                    (*m).clone()
+                }
                 _ => ModMeta::read(&instance.mod_path(&e.name)).unwrap_or_default(),
             }
         })

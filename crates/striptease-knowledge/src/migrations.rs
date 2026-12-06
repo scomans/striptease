@@ -51,6 +51,20 @@ const MIGRATIONS: &[&str] = &[
          error       TEXT
      );
      CREATE INDEX change_sets_by_status ON change_sets(status, id);",
+    // 3: Nexus data per mod id (PLAN Phase 6) and results of applied change sets
+    // (replaced mod folders for undo).
+    "CREATE TABLE nexus_mods (
+         game           TEXT NOT NULL,
+         mod_id         INTEGER NOT NULL,
+         info_json      TEXT,
+         info_at        INTEGER,
+         files_json     TEXT,
+         files_at       INTEGER,
+         changelog_json TEXT,
+         changelog_at   INTEGER,
+         PRIMARY KEY (game, mod_id)
+     ) WITHOUT ROWID;
+     ALTER TABLE change_sets ADD COLUMN result_json TEXT;",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

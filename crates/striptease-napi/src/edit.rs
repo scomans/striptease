@@ -372,6 +372,13 @@ pub(crate) fn commit(
     install(handle, derive(s, Arc::new(profile))?)
 }
 
+/// Reads `meta.ini` of the named mods again (files and list unchanged) and installs the
+/// new snapshot. No write lock needed: only our own Nexus fields were written.
+pub(crate) fn reload_meta(handle: u32, s: &Session, names: &[&str]) -> napi::Result<Arc<Session>> {
+    let profile = striptease_index::rebuild_with(&s.profile, s.profile.entries(), &[], names);
+    install(handle, derive(s, Arc::new(profile))?)
+}
+
 /// Runs an edit under the session's edit lock on the newest snapshot.
 pub(crate) fn edit_job(
     handle: u32,
