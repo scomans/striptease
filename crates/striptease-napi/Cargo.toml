@@ -27,6 +27,10 @@ striptease-analysis.workspace = true
 striptease-deploy.workspace = true
 striptease-knowledge.workspace = true
 striptease-plugins.workspace = true
+striptease-fomod.workspace = true
+striptease-installer.workspace = true
+rayon.workspace = true
+serde.workspace = true
 portable-pty = "0.9.0"
 
 [build-dependencies]

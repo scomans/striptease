@@ -256,11 +256,9 @@ pub fn write_meta(
         if !m.version.is_empty() {
             g(&mut e, "version", &m.version);
         }
+        // `url` stays as it is: the download's url is an expiring CDN link.
         if !m.repository.is_empty() {
             g(&mut e, "repository", &m.repository);
-        }
-        if !m.url.is_empty() {
-            g(&mut e, "url", &m.url);
         }
         if m.mod_id > 0 && m.file_id > 0 {
             e.set_array(

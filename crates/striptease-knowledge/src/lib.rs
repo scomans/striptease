@@ -275,6 +275,57 @@ impl Knowledge {
         self.export_mod(name)
     }
 
+    /// Removes the recorded FOMOD choices of a mod.
+    pub fn clear_fomod(&mut self, name: &str) -> Result<()> {
+        self.conn
+            .execute("UPDATE mods SET fomod_json = NULL WHERE name = ?1", [name])?;
+        self.export_mod(name)
+    }
+
+    /// Every mod with recorded FOMOD choices, in one pass.
+    pub fn fomod_all(&self) -> Result<Vec<(String, FomodChoice)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name, fomod_json FROM mods WHERE fomod_json IS NOT NULL")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(n, j)| Some((n, serde_json::from_str(&j).ok()?)))
+            .collect())
+    }
+
+    /// Moves a mod's record (notes, tags, archive, FOMOD choices, analysis) to a new
+    /// name. An existing record under the new name is replaced.
+    pub fn rename_mod(&mut self, old: &str, new: &str) -> Result<()> {
+        if old == new {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        let exists: Option<i64> = tx
+            .query_row("SELECT id FROM mods WHERE name = ?1", [old], |r| r.get(0))
+            .optional()?;
+        if exists.is_none() {
+            return Ok(());
+        }
+        tx.execute("DELETE FROM mods WHERE name = ?1", [new])?;
+        tx.execute(
+            "UPDATE mods SET name = ?2 WHERE name = ?1",
+            params![old, new],
+        )?;
+        tx.commit()?;
+        let old_json = self.json_path(old);
+        if old_json != self.json_path(new) {
+            match fs::remove_file(&old_json) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io(&old_json)(e)),
+            }
+        }
+        self.export_mod(new)
+    }
+
     /// Notes and tags of every mod that has any, in one pass (for list filters and
     /// search). Mods without notes and tags are left out.
     pub fn annotations(&self) -> Result<Vec<Annotation>> {
@@ -546,6 +597,26 @@ mod tests {
         kb.set_notes("A", "").unwrap();
         assert!(!kb.json_path("A").exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn renames_and_lists_fomod_records() {
+        let d = tmp("rename");
+        let mut kb = Knowledge::open(&d).unwrap();
+        let f = FomodChoice {
+            module_name: "M".into(),
+            ..Default::default()
+        };
+        kb.set_fomod("Old", &f).unwrap();
+        kb.set_notes("Old", "hello").unwrap();
+        kb.rename_mod("Old", "New").unwrap();
+        assert!(!kb.json_path("Old").exists());
+        assert!(kb.json_path("New").exists());
+        assert_eq!(kb.mod_record("New").unwrap().notes, "hello");
+        assert_eq!(kb.fomod_all().unwrap()[0].0, "New");
+        kb.clear_fomod("New").unwrap();
+        assert!(kb.fomod_all().unwrap().is_empty());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -268,6 +268,13 @@ impl KindCache {
         else {
             return 0;
         };
+        let real: HashMap<String, PathBuf> = fs::read_dir(downloads)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| (e.file_name().to_string_lossy().to_lowercase(), e.path()))
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut n = 0;
         for (k, v) in m {
             let name = k
@@ -285,14 +292,8 @@ impl KindCache {
             ) else {
                 continue;
             };
-            let Some((s, t)) = size_mtime(&downloads.join(&name)).or_else(|| {
-                // Names are lowercased in their file; find the real spelling.
-                fs::read_dir(downloads).ok()?.flatten().find_map(|e| {
-                    (e.file_name().to_string_lossy().to_lowercase() == name)
-                        .then(|| size_mtime(&e.path()))
-                        .flatten()
-                })
-            }) else {
+            // Names are lowercased in their file; look up the real spelling.
+            let Some((s, t)) = real.get(&name).and_then(|p| size_mtime(p)) else {
                 continue;
             };
             if s != size || (t - mtime as i64).abs() > 2 {

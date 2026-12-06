@@ -324,6 +324,16 @@ impl Archive {
                     .with_threads(per_block_threads);
                     for &b in part {
                         let first = r.archive().stream_map.block_first_file_index[b];
+                        // Solid blocks decode sequentially: stop after the last wanted
+                        // file (FOMOD configs and images without the rest of the block).
+                        let last = by_raw
+                            .keys()
+                            .copied()
+                            .filter(|&raw| {
+                                map.file_block_index.get(raw).copied().flatten() == Some(b)
+                            })
+                            .max()
+                            .unwrap_or(usize::MAX);
                         let mut k = 0usize;
                         let dec = r.block_decoder(b).map_err(|e| fail(e.to_string()))?;
                         dec.for_each_entries(&mut |_entry, rd| {
@@ -334,7 +344,7 @@ impl Archive {
                             } else {
                                 io::copy(rd, &mut io::sink())?;
                             }
-                            Ok(true)
+                            Ok(raw < last)
                         })
                         .map_err(|e| fail(e.to_string()))?;
                     }

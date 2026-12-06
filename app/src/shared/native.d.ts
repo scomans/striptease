@@ -59,6 +59,12 @@ export declare function createSeparator(handle: number, name: string, before: nu
  */
 export declare function defaultExecutables(dir: string): unknown
 
+/**
+ * Lists archives (without extracting) to tell simple, BAIN and FOMOD archives apart;
+ * results are cached by size and modification time.
+ */
+export declare function detectDownloadKinds(handle: number, files: Array<string>): Promise<string[]>
+
 export interface DetectedGame {
   /** `SkyrimSE` or `SkyrimVR`. */
   variant: string
@@ -77,12 +83,96 @@ export interface DetectedGame {
 /** Finds installed Skyrim SE/VR copies (Steam, GOG, Epic, Heroic, Lutris, Bottles). */
 export declare function detectGames(): Promise<DetectedGame[]>
 
+export interface DownloadRow {
+  /** File name in the downloads folder. */
+  file: string
+  size: number
+  /** Modification time (seconds since 1970). */
+  mtime: number
+  /** `simple`, `fomod`, `bain`, `unknown`, `empty`, `broken`; `None` = not known yet. */
+  kind?: string
+  modName: string
+  /** File title on Nexus. */
+  name: string
+  version: string
+  modId?: number
+  isMain: boolean
+  installed: boolean
+  removed: boolean
+  /** Mod of this profile installed from this file. */
+  installedAs?: string
+}
+
+/**
+ * The downloads folder, newest first. Archive kinds come from the cache (seeded from
+ * MO2 Improved); unknown ones are filled by [`detect_download_kinds`].
+ */
+export declare function downloadsList(handle: number): Promise<DownloadRow[]>
+
 export interface EditResult {
   /** Visible rows after the edit. */
   count: number
   /** Rows in the whole list. */
   modCount: number
   activeCount: number
+}
+
+export declare function fomodClose(id: number): void
+
+/**
+ * Evaluates the wizard with the given choices: visible steps, plugin types,
+ * selections (defaults where nothing was chosen), file count, missing sources.
+ */
+export declare function fomodEvaluate(id: number, choices: Array<GroupChoice>): any
+
+/**
+ * Images of the wizard as data URLs (the renderer only loads images from data URLs),
+ * read in one pass over the archive and cached. Missing images map to `null`.
+ */
+export declare function fomodImages(id: number, paths: Array<string>): Promise<Record<string, string | null>>
+
+/**
+ * Imports the offered records (`accept`) or declines; either way the offer is not
+ * repeated. Returns the number of imported records.
+ */
+export declare function fomodImport(handle: number, accept: boolean): Promise<number>
+
+/**
+ * Offers (once per instance) to take over FOMOD choices kept by other tools: counts
+ * per source, or `null` when already offered or nothing is there.
+ */
+export declare function fomodImportOffer(handle: number): Promise<any>
+
+/**
+ * Opens the FOMOD installer of an archive. `mod_name` is the mod being installed or
+ * reinstalled: its files do not count for conditions, and its recorded choices are
+ * offered ("Use previous choices") and shown green/yellow.
+ */
+export declare function fomodOpen(handle: number, file: string, modName?: string | undefined | null): Promise<any>
+
+/**
+ * Reconstructs FOMOD choices from the download and the installed files. Records
+ * from the installer or imports are kept unless `force`.
+ */
+export declare function fomodReconstruct(handle: number, indices: Array<number>, force: boolean): Promise<any>
+
+/** The FOMOD record of a mod (for the details panel), or `null`. */
+export declare function fomodRecord(handle: number, index: number): any
+
+/**
+ * Re-evaluates the recorded FOMOD installers of the enabled mods against the current
+ * mod list: options that became recommended, required or unusable, and steps that
+ * would show now. Dismissed items are left out.
+ */
+export declare function fomodReview(handle: number): Promise<any>
+
+/** Hides review items of a mod until they change. */
+export declare function fomodReviewDismiss(handle: number, modName: string, keys: Array<string>): void
+
+export interface GroupChoice {
+  step: number
+  group: number
+  plugins: Array<number>
 }
 
 /**
@@ -96,6 +186,52 @@ export declare function ignoredConflicts(handle: number): Array<string>
  * own ones. Either way the offer is not shown again. Returns the pinned rows.
  */
 export declare function importMo2ImprovedPins(handle: number, accept: boolean): Array<ModRow>
+
+/**
+ * Everything the install dialog needs: kind, name suggestions, an existing mod with
+ * that name or from this file, data root candidates, BAIN packages.
+ */
+export declare function inspectArchive(handle: number, file: string): Promise<any>
+
+/**
+ * Installs an archive (simple, BAIN or through an open FOMOD wizard) as a new mod,
+ * replacing a mod (old folder to the trash, `meta.ini` kept) or merged into it.
+ */
+export declare function installArchive(handle: number, options: InstallOptions): Promise<InstallResult>
+
+export interface InstallOptions {
+  /** Download file name, or a full path for files from elsewhere. */
+  file: string
+  name: string
+  /** `new`, `replace` or `merge`. */
+  mode: string
+  /** Folder of the archive that becomes the mod's root (simple/unknown archives). */
+  dataRoot?: string
+  /** BAIN packages in install order. */
+  packages?: Array<string>
+  /** Open FOMOD wizard and its choices. */
+  wizard?: number
+  choices?: Array<GroupChoice>
+  /** Only store the wizard's choices for the mod, install nothing. */
+  saveOnly?: boolean
+  /** Insert position in the full list (new mods; default: the end). */
+  target?: number
+  /** Insert at the end of this separator's block instead. */
+  into?: number
+  /** Enable the mod (new mods are disabled by default, like in MO2). */
+  enable?: boolean
+}
+
+export interface InstallResult {
+  edit: EditResult
+  /** Index of the mod in the full list after the install. */
+  index?: number
+  name: string
+  files: number
+  bytes: number
+  /** FOMOD sources the configuration names but the archive lacks. */
+  missing: Array<string>
+}
 
 export interface InstanceInfo {
   dir: string
@@ -485,6 +621,12 @@ export declare function setCollapsed(handle: number, indices: Array<number>, col
  * An empty list ends focus mode. Returns the number of visible rows.
  */
 export declare function setFocus(handle: number, indices: Array<number>): number
+
+/**
+ * Marks mods as installed with FOMOD (without choices) or removes the mark and any
+ * recorded choices. Returns the number of visible rows.
+ */
+export declare function setFomodMarker(handle: number, indices: Array<number>, on: boolean): Promise<number>
 
 /** Turns a separator into a mod group or back. */
 export declare function setGroup(handle: number, index: number, group: boolean): Promise<EditResult>

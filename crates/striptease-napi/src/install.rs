@@ -1,0 +1,1415 @@
+//! Installing mods (PLAN Phase 5): the downloads list, archive inspection, the FOMOD
+//! wizard, installs (new, replace, merge) at a position of the mod list, FOMOD choice
+//! records (recorded, reconstructed, imported), and the re-evaluation that lists
+//! installer options to review after the mod list changed.
+//!
+//! FOMOD records live in the knowledge base (`fomod_json`, with a JSON backup per mod).
+//! A copy of the installer's `ModuleConfig.xml`/`info.xml` is kept under
+//! `.striptease/fomod/<mod>/`, so re-evaluation never has to open an archive.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+
+use napi::bindgen_prelude::AsyncTask;
+use napi_derive::napi;
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use striptease_core::fsutil::write_atomic;
+use striptease_core::{EntryState, ModEntry};
+use striptease_fomod::{
+    Choices, Context, FileState, ModuleConfig, Record, RecordSource, evaluate, review,
+};
+use striptease_index::LoadedProfile;
+use striptease_installer::download::{
+    self, DownloadMeta, KindCache, is_archive, mark_installed, meta_path, name_candidates,
+};
+use striptease_installer::{Archive, FomodPackage, Layout, Mode, detect, install, layout, plan};
+use striptease_knowledge::{ArchiveInfo, FomodChoice, Knowledge, json_file_name};
+
+use crate::edit::{EditResult, check_writable, commit, result};
+use crate::{Job, Json, Session, analysis, err, session};
+
+// ----- shared helpers ------------------------------------------------------------------
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// `.striptease/fomod/<mod>/`: the installer configuration a record refers to.
+pub(crate) fn config_dir(data_dir: &Path, mod_name: &str) -> PathBuf {
+    let file = json_file_name(mod_name);
+    let stem = file.strip_suffix(".json").unwrap_or(&file);
+    data_dir.join("fomod").join(stem)
+}
+
+/// Parsed configurations by path, valid while size and modification time match.
+type ConfigCache = HashMap<PathBuf, ((u64, i64), Arc<ModuleConfig>)>;
+static CONFIGS: LazyLock<Mutex<ConfigCache>> = LazyLock::new(Default::default);
+
+fn load_config(dir: &Path) -> Option<Arc<ModuleConfig>> {
+    let path = dir.join("ModuleConfig.xml");
+    let stamp = download::size_mtime(&path)?;
+    if let Ok(c) = CONFIGS.lock()
+        && let Some((st, cfg)) = c.get(&path)
+        && *st == stamp
+    {
+        return Some(cfg.clone());
+    }
+    let cfg = Arc::new(ModuleConfig::parse(&fs::read(&path).ok()?).ok()?);
+    if let Ok(mut c) = CONFIGS.lock() {
+        c.insert(path, (stamp, cfg.clone()));
+    }
+    Some(cfg)
+}
+
+fn save_config(data_dir: &Path, mod_name: &str, raw: &[u8], info: Option<&[u8]>) {
+    let dir = config_dir(data_dir, mod_name);
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let _ = write_atomic(&dir.join("ModuleConfig.xml"), raw);
+    match info {
+        Some(i) => {
+            let _ = write_atomic(&dir.join("info.xml"), i);
+        }
+        None => {
+            let _ = fs::remove_file(dir.join("info.xml"));
+        }
+    }
+}
+
+/// Moves the stored configuration with a renamed mod.
+pub(crate) fn rename_config(data_dir: &Path, old: &str, new: &str) {
+    let (a, b) = (config_dir(data_dir, old), config_dir(data_dir, new));
+    if a != b && a.is_dir() {
+        let _ = fs::remove_dir_all(&b);
+        let _ = fs::rename(&a, &b);
+    }
+}
+
+fn record_of(f: &FomodChoice) -> Record {
+    serde_json::from_value(f.selection.clone()).unwrap_or_default()
+}
+
+fn store_record(kb: &mut Knowledge, mod_name: &str, r: &Record) -> napi::Result<()> {
+    kb.set_fomod(
+        mod_name,
+        &FomodChoice {
+            module_name: r.module.clone(),
+            module_version: r.version.clone(),
+            config_hash: r.config_hash.clone(),
+            selection: serde_json::to_value(r).map_err(err)?,
+            recorded_at: now(),
+        },
+    )
+    .map_err(err)
+}
+
+/// `.striptease/fomod-state.json`: dismissed review items and whether the import of
+/// other tools' records was offered.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FomodState {
+    #[serde(default)]
+    import_offered: bool,
+    /// Mod name → dismissed review item keys.
+    #[serde(default)]
+    dismissed: BTreeMap<String, Vec<String>>,
+}
+
+impl FomodState {
+    fn path(data_dir: &Path) -> PathBuf {
+        data_dir.join("fomod-state.json")
+    }
+
+    fn load(data_dir: &Path) -> Self {
+        fs::read(Self::path(data_dir))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, data_dir: &Path) -> napi::Result<()> {
+        let json = serde_json::to_vec_pretty(self).map_err(err)?;
+        write_atomic(&Self::path(data_dir), &json).map_err(err)
+    }
+}
+
+/// Recomputes the mod flags of the current snapshot (after a FOMOD marker changed).
+fn refresh_flags(handle: u32) -> napi::Result<u32> {
+    let s = session(handle)?;
+    analysis::compute_flags(&s)?;
+    let (text, flags) = s.filter.read().map_err(err)?.clone();
+    analysis::apply_mod_filter(&s, &text, flags)
+}
+
+/// Names of mods with a FOMOD record (for the FOMOD flag).
+pub(crate) fn load_fomod_names(data_dir: &Path) -> HashSet<String> {
+    Knowledge::open(data_dir)
+        .and_then(|kb| kb.fomod_all())
+        .map(|v| v.into_iter().map(|(n, _)| n).collect())
+        .unwrap_or_default()
+}
+
+fn set_fomod_name(s: &Session, name: &str, on: bool) -> napi::Result<()> {
+    let mut set = s.shared.fomod.write().map_err(err)?;
+    if on {
+        set.insert(name.to_string());
+    } else {
+        set.remove(name);
+    }
+    Ok(())
+}
+
+// ----- FOMOD condition context ---------------------------------------------------------------
+
+/// Answers installer conditions from the profile: the virtual `Data` tree (without the
+/// mod being (re)installed) and `plugins.txt`.
+struct TreeContext {
+    profile: Arc<LoadedProfile>,
+    exclude: Option<u32>,
+    /// Lowercased plugin name → enabled.
+    plugins: HashMap<String, bool>,
+    version: Option<String>,
+}
+
+impl TreeContext {
+    fn new(s: &Session, exclude_mod: Option<&str>) -> Self {
+        let profile = s.profile.clone();
+        let exclude = exclude_mod.and_then(|n| {
+            profile
+                .mods
+                .iter()
+                .find(|m| m.name.eq_ignore_ascii_case(n))
+                .and_then(|m| m.origin)
+        });
+        let plugins = profile
+            .instance
+            .plugin_files(&profile.profile)
+            .0
+            .map(|t| {
+                striptease_core::pluginlist::parse_plugins_txt(&t)
+                    .into_iter()
+                    .map(|(n, on)| (n.to_lowercase(), on))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let version = s
+            .analysis
+            .read()
+            .ok()
+            .and_then(|a| a.as_ref()?.game_runtime())
+            .map(|v| v.to_string());
+        TreeContext {
+            profile,
+            exclude,
+            plugins,
+            version,
+        }
+    }
+}
+
+impl Context for TreeContext {
+    fn file_state(&self, path: &str) -> FileState {
+        let tree = &self.profile.tree;
+        let present = tree
+            .lookup(path)
+            .filter(|&n| !tree.is_dir(n))
+            .is_some_and(|n| tree.providers(n).iter().any(|&o| Some(o) != self.exclude));
+        if !present {
+            return FileState::Missing;
+        }
+        let lower = path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(path)
+            .to_lowercase();
+        let is_plugin = [".esp", ".esm", ".esl"].iter().any(|x| lower.ends_with(x));
+        if is_plugin && self.plugins.get(&lower) == Some(&false) {
+            FileState::Inactive
+        } else {
+            FileState::Active
+        }
+    }
+
+    fn game_version(&self) -> Option<String> {
+        self.version.clone()
+    }
+}
+
+// ----- downloads ------------------------------------------------------------------------
+
+#[napi(object)]
+pub struct DownloadRow {
+    /// File name in the downloads folder.
+    pub file: String,
+    pub size: f64,
+    /// Modification time (seconds since 1970).
+    pub mtime: f64,
+    /// `simple`, `fomod`, `bain`, `unknown`, `empty`, `broken`; `None` = not known yet.
+    pub kind: Option<String>,
+    pub mod_name: String,
+    /// File title on Nexus.
+    pub name: String,
+    pub version: String,
+    pub mod_id: Option<i64>,
+    pub is_main: bool,
+    pub installed: bool,
+    pub removed: bool,
+    /// Mod of this profile installed from this file.
+    pub installed_as: Option<String>,
+}
+
+/// File name of a path as MO2 stores it (`installationFile` may be a full path).
+fn file_name_of(p: &str) -> &str {
+    p.rsplit(['/', '\\']).next().unwrap_or(p)
+}
+
+fn file_key(p: &str) -> String {
+    file_name_of(p).to_lowercase()
+}
+
+/// Lowercased file name → path, for the downloads folder (MO2 stores
+/// `installationFile` in lower case; the file system may be case-sensitive).
+fn downloads_by_key(dir: &Path) -> HashMap<String, PathBuf> {
+    fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| (e.file_name().to_string_lossy().to_lowercase(), e.path()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The downloads folder, newest first. Archive kinds come from the cache (seeded from
+/// MO2 Improved); unknown ones are filled by [`detect_download_kinds`].
+#[napi(ts_return_type = "Promise<DownloadRow[]>")]
+pub fn downloads_list(handle: u32) -> AsyncTask<Job<Vec<DownloadRow>>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let inst = &s.profile.instance;
+        let dir = &inst.downloads_dir;
+        let files: Vec<PathBuf> = match fs::read_dir(dir) {
+            Ok(rd) => rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| is_archive(p) && p.is_file())
+                .collect(),
+            Err(_) => return Ok(Vec::new()),
+        };
+        let mut cache = KindCache::load(&inst.data_dir());
+        cache.seed_mo2_improved(&inst.root, dir);
+        cache.save();
+        let by_file: HashMap<String, &str> = s
+            .profile
+            .mods
+            .iter()
+            .filter(|m| !m.meta.installation_file.is_empty())
+            .map(|m| (file_key(&m.meta.installation_file), m.name.as_str()))
+            .collect();
+        let mut rows: Vec<DownloadRow> = files
+            .par_iter()
+            .map(|p| {
+                let (size, mtime) = download::size_mtime(p).unwrap_or((0, 0));
+                let meta = DownloadMeta::read(p).unwrap_or_default();
+                let file = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                DownloadRow {
+                    kind: cache.get(p).map(str::to_string),
+                    installed_as: by_file.get(&file.to_lowercase()).map(|s| s.to_string()),
+                    file,
+                    size: size as f64,
+                    mtime: mtime as f64,
+                    mod_name: meta.mod_name,
+                    name: meta.name,
+                    version: meta.version,
+                    mod_id: (meta.mod_id > 0).then_some(meta.mod_id),
+                    is_main: meta.is_main,
+                    installed: meta.installed,
+                    removed: meta.removed,
+                }
+            })
+            .collect();
+        rows.sort_by(|a, b| {
+            b.mtime
+                .total_cmp(&a.mtime)
+                .then_with(|| a.file.cmp(&b.file))
+        });
+        Ok(rows)
+    })
+}
+
+/// Lists archives (without extracting) to tell simple, BAIN and FOMOD archives apart;
+/// results are cached by size and modification time.
+#[napi(ts_return_type = "Promise<string[]>")]
+pub fn detect_download_kinds(handle: u32, files: Vec<String>) -> AsyncTask<Job<Vec<String>>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let inst = &s.profile.instance;
+        let kinds: Vec<(PathBuf, String)> = files
+            .par_iter()
+            .map(|f| {
+                let p = inst.downloads_dir.join(f);
+                let kind = match Archive::open(&p) {
+                    Ok(a) => detect(&a.entries).kind().to_string(),
+                    Err(_) => "broken".to_string(),
+                };
+                (p, kind)
+            })
+            .collect();
+        let mut cache = KindCache::load(&inst.data_dir());
+        for (p, k) in &kinds {
+            cache.set(p, k);
+        }
+        cache.save();
+        Ok(kinds.into_iter().map(|(_, k)| k).collect())
+    })
+}
+
+/// Resolves a download: a bare file name lives in the downloads folder, anything else
+/// is a path (files dropped from outside).
+fn archive_path(s: &Session, file: &str) -> PathBuf {
+    let p = Path::new(file);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        s.profile.instance.downloads_dir.join(file)
+    }
+}
+
+fn in_downloads(s: &Session, p: &Path) -> bool {
+    p.parent()
+        .is_some_and(|d| d == s.profile.instance.downloads_dir.as_path())
+}
+
+/// Everything the install dialog needs: kind, name suggestions, an existing mod with
+/// that name or from this file, data root candidates, BAIN packages.
+#[napi(ts_return_type = "Promise<any>")]
+pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let path = archive_path(&s, &file);
+        let a = Archive::open(&path).map_err(err)?;
+        let layout = detect(&a.entries);
+        let mut cache = KindCache::load(&s.profile.instance.data_dir());
+        cache.set(&path, layout.kind());
+        cache.save();
+        let fomod = match &layout {
+            Layout::Fomod { .. } => FomodPackage::load(&a, &layout).ok(),
+            _ => None,
+        };
+        let fomod_name = fomod.as_ref().map(|p| {
+            p.info
+                .as_ref()
+                .map(|i| i.name.clone())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| p.config.name.clone())
+        });
+        let meta = DownloadMeta::read(&path);
+        let (suggested, candidates) = name_candidates(&path, meta.as_ref(), fomod_name.as_deref());
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mods = &s.profile.mods;
+        let by_name = |n: &str| {
+            mods.iter()
+                .position(|m| !m.is_separator && m.name.eq_ignore_ascii_case(n))
+        };
+        let from_file = mods.iter().position(|m| {
+            !m.is_separator && file_key(&m.meta.installation_file) == file_name.to_lowercase()
+        });
+        let existing: Vec<Value> = mods
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                !m.is_separator
+                    && m.state != EntryState::Unmanaged
+                    && candidates.iter().any(|c| c.eq_ignore_ascii_case(&m.name))
+            })
+            .map(|(i, m)| json!({ "index": i, "name": m.name }))
+            .collect();
+        let mut folders: Vec<&str> = a
+            .entries
+            .iter()
+            .filter(|e| e.is_dir)
+            .map(|e| e.path.as_str())
+            .collect();
+        // Folders implied by file paths.
+        let implied: HashSet<&str> = a
+            .entries
+            .iter()
+            .filter_map(|e| e.path.rsplit_once('/').map(|(d, _)| d))
+            .collect();
+        folders.extend(implied);
+        folders.sort_unstable_by_key(|f| f.to_lowercase());
+        folders.dedup_by(|x, y| x.eq_ignore_ascii_case(y));
+        folders.truncate(2000);
+        let root = match &layout {
+            Layout::Simple { root } | Layout::Unknown { root } => Some(root.clone()),
+            Layout::Fomod { root, .. } => Some(root.clone()),
+            _ => None,
+        };
+        let packages = match &layout {
+            Layout::Bain { packages } => packages.clone(),
+            _ => Vec::new(),
+        };
+        let total: u64 = a.entries.iter().map(|e| e.size).sum();
+        Ok(Json(json!({
+            "file": file_name,
+            "path": path.to_string_lossy(),
+            "inDownloads": in_downloads(&s, &path),
+            "format": format!("{:?}", a.format),
+            "kind": layout.kind(),
+            "root": root,
+            "folders": folders,
+            "topFolders": layout::folders_below(&a.entries, ""),
+            "packages": packages,
+            "fomodName": fomod_name,
+            "fomodVersion": fomod.as_ref().map(|p| p.version()),
+            "suggested": suggested,
+            "candidates": candidates,
+            "sameName": by_name(&suggested).map(|i| json!({ "index": i, "name": mods[i].name })),
+            "fromFile": from_file.map(|i| json!({ "index": i, "name": mods[i].name })),
+            "existing": existing,
+            "files": a.entries.iter().filter(|e| !e.is_dir).count(),
+            "size": total,
+            "meta": meta,
+        })))
+    })
+}
+
+// ----- FOMOD wizard ---------------------------------------------------------------------
+
+struct Wizard {
+    handle: u32,
+    path: PathBuf,
+    archive: Archive,
+    pkg: FomodPackage,
+    ctx: TreeContext,
+    images: Mutex<HashMap<String, Option<String>>>,
+}
+
+static WIZARDS: LazyLock<Mutex<HashMap<u32, Arc<Wizard>>>> = LazyLock::new(Default::default);
+static NEXT_WIZARD: AtomicU32 = AtomicU32::new(1);
+
+fn wizard(id: u32) -> napi::Result<Arc<Wizard>> {
+    WIZARDS
+        .lock()
+        .map_err(err)?
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| err("the installer was closed"))
+}
+
+#[napi(object)]
+#[derive(Clone)]
+pub struct GroupChoice {
+    pub step: u32,
+    pub group: u32,
+    pub plugins: Vec<u32>,
+}
+
+fn to_choices(v: &[GroupChoice]) -> Choices {
+    v.iter()
+        .map(|c| {
+            (
+                (c.step as usize, c.group as usize),
+                c.plugins.iter().map(|&p| p as usize).collect(),
+            )
+        })
+        .collect()
+}
+
+fn from_choices(c: &Choices) -> Vec<GroupChoice> {
+    let mut v: Vec<GroupChoice> = c
+        .iter()
+        .map(|(&(s, g), p)| GroupChoice {
+            step: s as u32,
+            group: g as u32,
+            plugins: p.iter().map(|&x| x as u32).collect(),
+        })
+        .collect();
+    v.sort_by_key(|c| (c.step, c.group));
+    v
+}
+
+/// The stored record of a mod, if any.
+fn stored_record(s: &Session, mod_name: &str) -> Option<Record> {
+    let kb = Knowledge::open(&s.profile.instance.data_dir()).ok()?;
+    kb.mod_record(mod_name).ok()?.fomod.as_ref().map(record_of)
+}
+
+/// Opens the FOMOD installer of an archive. `mod_name` is the mod being installed or
+/// reinstalled: its files do not count for conditions, and its recorded choices are
+/// offered ("Use previous choices") and shown green/yellow.
+#[napi(ts_return_type = "Promise<any>")]
+pub fn fomod_open(handle: u32, file: String, mod_name: Option<String>) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let path = archive_path(&s, &file);
+        let archive = Archive::open(&path).map_err(err)?;
+        let layout = detect(&archive.entries);
+        let pkg = FomodPackage::load(&archive, &layout).map_err(err)?;
+        let ctx = TreeContext::new(&s, mod_name.as_deref());
+        let previous = mod_name.as_deref().and_then(|n| stored_record(&s, n));
+        let cfg = &pkg.config;
+        let steps: Vec<Value> = cfg
+            .steps
+            .iter()
+            .map(|st| {
+                json!({
+                    "name": st.name,
+                    "groups": st.groups.iter().map(|g| json!({
+                        "name": g.name,
+                        "kind": g.kind,
+                        "plugins": g.plugins.iter().map(|p| json!({
+                            "name": p.name,
+                            "description": p.description,
+                            "image": p.image,
+                        })).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        let prev = previous.as_ref().map(|r| {
+            let marks: Vec<[u32; 4]> = r
+                .previous(cfg)
+                .into_iter()
+                .map(|((s, g, p), on)| [s as u32, g as u32, p as u32, on as u32])
+                .collect();
+            json!({
+                "source": r.source,
+                "confidence": r.confidence,
+                "sameInstaller": !r.config_hash.is_empty() && r.config_hash == cfg.hash,
+                "hasChoices": r.has_choices(),
+                "marks": marks,
+                "choices": from_choices(&r.choices(cfg)).into_iter().map(|c| json!({
+                    "step": c.step, "group": c.group, "plugins": c.plugins,
+                })).collect::<Vec<_>>(),
+            })
+        });
+        let info = pkg.info.clone().unwrap_or_default();
+        let view = json!({
+            "module": if cfg.name.is_empty() { info.name.clone() } else { cfg.name.clone() },
+            "version": info.version,
+            "author": info.author,
+            "website": info.website,
+            "description": info.description,
+            "image": cfg.image,
+            "steps": steps,
+            "previous": prev,
+        });
+        let id = NEXT_WIZARD.fetch_add(1, Ordering::Relaxed);
+        WIZARDS.lock().map_err(err)?.insert(
+            id,
+            Arc::new(Wizard {
+                handle,
+                path,
+                archive,
+                pkg,
+                ctx,
+                images: Mutex::default(),
+            }),
+        );
+        let mut view = view;
+        view["id"] = json!(id);
+        Ok(Json(view))
+    })
+}
+
+/// Evaluates the wizard with the given choices: visible steps, plugin types,
+/// selections (defaults where nothing was chosen), file count, missing sources.
+#[napi(catch_unwind, ts_return_type = "any")]
+pub fn fomod_evaluate(id: u32, choices: Vec<GroupChoice>) -> napi::Result<Json> {
+    let w = wizard(id)?;
+    let eval = evaluate(&w.pkg.config, &w.ctx, &to_choices(&choices));
+    let (files, missing) = w.pkg.plan(&eval, &w.ctx);
+    Ok(Json(json!({
+        "steps": eval.steps,
+        "flags": eval.flags,
+        "dependenciesMet": eval.dependencies_met,
+        "files": files.len(),
+        "missing": missing,
+    })))
+}
+
+fn mime(path: &str) -> &'static str {
+    let l = path.to_lowercase();
+    match l.rsplit('.').next().unwrap_or_default() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "webp" => "image/webp",
+        _ => "application/octet-stream",
+    }
+}
+
+fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Images of the wizard as data URLs (the renderer only loads images from data URLs),
+/// read in one pass over the archive and cached. Missing images map to `null`.
+#[napi(ts_return_type = "Promise<Record<string, string | null>>")]
+pub fn fomod_images(id: u32, paths: Vec<String>) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let w = wizard(id)?;
+        let mut out = serde_json::Map::new();
+        let mut todo: Vec<(String, usize)> = Vec::new();
+        {
+            let cache = w.images.lock().map_err(err)?;
+            for p in &paths {
+                match cache.get(p) {
+                    Some(v) => {
+                        out.insert(p.clone(), json!(v));
+                    }
+                    None => match w.pkg.entry(p) {
+                        Some(i) => todo.push((p.clone(), i)),
+                        None => {
+                            out.insert(p.clone(), Value::Null);
+                        }
+                    },
+                }
+            }
+        }
+        if !todo.is_empty() {
+            let wanted: Vec<usize> = todo.iter().map(|(_, i)| *i).collect();
+            let data = w.archive.read(&wanted).map_err(err)?;
+            let mut cache = w.images.lock().map_err(err)?;
+            for (p, i) in todo {
+                let url = data
+                    .get(&i)
+                    .filter(|d| d.len() <= 16 << 20)
+                    .map(|d| format!("data:{};base64,{}", mime(&p), base64(d)));
+                cache.insert(p.clone(), url.clone());
+                out.insert(p, json!(url));
+            }
+        }
+        Ok(Json(Value::Object(out)))
+    })
+}
+
+#[napi(catch_unwind)]
+pub fn fomod_close(id: u32) -> napi::Result<()> {
+    WIZARDS.lock().map_err(err)?.remove(&id);
+    Ok(())
+}
+
+// ----- installing -----------------------------------------------------------------------
+
+#[napi(object)]
+pub struct InstallOptions {
+    /// Download file name, or a full path for files from elsewhere.
+    pub file: String,
+    pub name: String,
+    /// `new`, `replace` or `merge`.
+    pub mode: String,
+    /// Folder of the archive that becomes the mod's root (simple/unknown archives).
+    pub data_root: Option<String>,
+    /// BAIN packages in install order.
+    pub packages: Option<Vec<String>>,
+    /// Open FOMOD wizard and its choices.
+    pub wizard: Option<u32>,
+    pub choices: Option<Vec<GroupChoice>>,
+    /// Only store the wizard's choices for the mod, install nothing.
+    pub save_only: Option<bool>,
+    /// Insert position in the full list (new mods; default: the end).
+    pub target: Option<u32>,
+    /// Insert at the end of this separator's block instead.
+    pub into: Option<u32>,
+    /// Enable the mod (new mods are disabled by default, like in MO2).
+    pub enable: Option<bool>,
+}
+
+#[napi(object)]
+pub struct InstallResult {
+    pub edit: EditResult,
+    /// Index of the mod in the full list after the install.
+    pub index: Option<u32>,
+    pub name: String,
+    pub files: u32,
+    pub bytes: f64,
+    /// FOMOD sources the configuration names but the archive lacks.
+    pub missing: Vec<String>,
+}
+
+/// Insert position for a new mod: the end of `into`'s block, or `target` moved out of
+/// mod groups (a group behaves like one mod).
+fn insert_position(s: &Session, target: Option<u32>, into: Option<u32>) -> usize {
+    let o = &s.outline;
+    let n = s.profile.mods.len();
+    if let Some(sep) = into.map(|i| i as usize).filter(|&i| i < n && o.is_sep[i]) {
+        return o.block_end[sep] as usize;
+    }
+    let mut t = target.map_or(n, |t| (t as usize).min(n));
+    loop {
+        let snapped =
+            (0..n).find(|&g| o.is_sep[g] && o.is_group[g] && g < t && t < o.block_end[g] as usize);
+        match snapped {
+            Some(g) => t = o.block_end[g] as usize,
+            None => return t,
+        }
+    }
+}
+
+/// `gameName` for `meta.ini` when the download has no `.meta`: what the other mods use.
+fn game_short_name(s: &Session) -> String {
+    s.profile
+        .mods
+        .iter()
+        .map(|m| m.meta.game_name.as_str())
+        .find(|g| !g.is_empty())
+        .unwrap_or(s.profile.instance.game_name.as_str())
+        .to_string()
+}
+
+fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<InstallResult> {
+    check_writable(s)?;
+    let inst = &s.profile.instance;
+    let data_dir = inst.data_dir();
+    let mode = match o.mode.as_str() {
+        "replace" => Mode::Replace,
+        "merge" => Mode::Merge,
+        _ => Mode::New,
+    };
+    let title = download::tidy_name(o.name.trim());
+    striptease_core::profile::validate_name(&title).map_err(err)?;
+    if title.ends_with("_separator") {
+        return Err(err("mod names must not end in _separator"));
+    }
+    let existing = s
+        .profile
+        .mods
+        .iter()
+        .position(|m| !m.is_separator && m.name.eq_ignore_ascii_case(&title));
+    let name = match (mode, existing) {
+        (Mode::New, Some(_)) => {
+            return Err(err(format!("a mod named '{title}' already exists")));
+        }
+        (Mode::New, None) if inst.mod_path(&title).exists() => {
+            return Err(err(format!(
+                "a folder named '{title}' already exists in mods"
+            )));
+        }
+        (Mode::New, None) => title.clone(),
+        (_, Some(i)) => s.profile.mods[i].name.clone(),
+        (_, None) => return Err(err(format!("there is no mod named '{title}'"))),
+    };
+
+    // What to install.
+    let wiz = o.wizard.map(wizard).transpose()?;
+    if let Some(w) = &wiz
+        && w.handle != handle
+    {
+        return Err(err("the installer belongs to another session"));
+    }
+    let opened;
+    let (archive, path): (&Archive, PathBuf) = match &wiz {
+        Some(w) => (&w.archive, w.path.clone()),
+        None => {
+            let p = archive_path(s, &o.file);
+            opened = Archive::open(&p).map_err(err)?;
+            (&opened, p)
+        }
+    };
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut record: Option<Record> = None;
+    let mut missing = Vec::new();
+    let files = match &wiz {
+        Some(w) => {
+            let choices = to_choices(o.choices.as_deref().unwrap_or_default());
+            let eval = evaluate(&w.pkg.config, &w.ctx, &choices);
+            let (files, miss) = w.pkg.plan(&eval, &w.ctx);
+            missing = miss;
+            let mut r = Record::from_eval(&w.pkg.config, &eval);
+            r.source = RecordSource::Installer;
+            r.version = w.pkg.version();
+            r.archive.clone_from(&file_name);
+            r.files = files.iter().map(|(d, _)| d.clone()).collect();
+            record = Some(r);
+            files
+        }
+        None => {
+            if let Some(p) = o.packages.as_ref().filter(|p| !p.is_empty()) {
+                plan::bain(archive, p)
+            } else {
+                let root = match o.data_root.clone() {
+                    Some(r) => r,
+                    None => match detect(&archive.entries) {
+                        Layout::Simple { root } | Layout::Unknown { root } => root,
+                        Layout::Fomod { root, .. } => root,
+                        _ => String::new(),
+                    },
+                };
+                plan::simple(archive, root.trim_matches('/'))
+            }
+        }
+    };
+
+    let mut kb = Knowledge::open(&data_dir).map_err(err)?;
+    if o.save_only.unwrap_or(false) {
+        let (Some(r), Some(w)) = (&record, &wiz) else {
+            return Err(err("nothing to save"));
+        };
+        if existing.is_none() {
+            return Err(err(format!("there is no mod named '{title}'")));
+        }
+        store_record(&mut kb, &name, r)?;
+        save_config(
+            &data_dir,
+            &name,
+            &w.pkg.raw_config,
+            w.pkg.raw_info.as_deref(),
+        );
+        set_fomod_name(s, &name, true)?;
+        refresh_flags(handle)?;
+        let s = session(handle)?;
+        return Ok(InstallResult {
+            edit: result(&s)?,
+            index: existing.map(|i| i as u32),
+            name,
+            files: 0,
+            bytes: 0.0,
+            missing,
+        });
+    }
+    if files.is_empty() {
+        return Err(err("nothing to install: no files were selected"));
+    }
+
+    let outcome = install::install(install::Request {
+        archive,
+        files,
+        mods_dir: &inst.mods_dir,
+        name: &name,
+        mode,
+        data_dir: &data_dir,
+    })
+    .map_err(err)?;
+
+    let meta = DownloadMeta::read(&path);
+    let category = meta.as_ref().filter(|m| m.category > 0).and_then(|m| {
+        install::nexus_category_map(&inst.root)
+            .get(&m.category)
+            .copied()
+    });
+    install::write_meta(
+        &outcome.mod_dir,
+        &file_name,
+        meta.as_ref(),
+        &game_short_name(s),
+        category,
+    )
+    .map_err(err)?;
+    if in_downloads(s, &path) && meta_path(&path).is_file() {
+        let _ = mark_installed(&path);
+    }
+    let _ = kb.set_archive(
+        &name,
+        &ArchiveInfo {
+            name: file_name.clone(),
+            size: download::size_mtime(&path).map(|(s, _)| s as i64),
+            hash: None,
+            nexus_mod_id: meta.as_ref().map(|m| m.mod_id).filter(|&i| i > 0),
+            nexus_file_id: meta.as_ref().map(|m| m.file_id).filter(|&i| i > 0),
+        },
+    );
+    match (&record, &wiz) {
+        (Some(r), Some(w)) => {
+            store_record(&mut kb, &name, r)?;
+            save_config(
+                &data_dir,
+                &name,
+                &w.pkg.raw_config,
+                w.pkg.raw_info.as_deref(),
+            );
+            set_fomod_name(s, &name, true)?;
+        }
+        // A non-FOMOD install replaces a FOMOD one: the old choices no longer apply.
+        _ if mode == Mode::Replace => {
+            let _ = kb.clear_fomod(&name);
+            let _ = fs::remove_dir_all(config_dir(&data_dir, &name));
+            set_fomod_name(s, &name, false)?;
+        }
+        _ => {}
+    }
+    drop(kb);
+    if let Some(id) = o.wizard {
+        WIZARDS.lock().map_err(err)?.remove(&id);
+    }
+
+    // The mod list.
+    let mut entries = s.profile.entries();
+    let enable = o.enable.unwrap_or(false);
+    match existing {
+        Some(i) => {
+            if enable && entries[i].state == EntryState::Disabled {
+                entries[i].state = EntryState::Enabled;
+            }
+        }
+        None => {
+            let pos = insert_position(s, o.target, o.into);
+            // A block that ends at an explicit `last` member grows to the new mod.
+            if let Some(sep) = o
+                .into
+                .map(|i| i as usize)
+                .filter(|&i| i < entries.len() && s.outline.is_sep[i])
+            {
+                let mut layouts = s.shared.layouts.write().map_err(err)?;
+                if let Some(l) = layouts
+                    .get_mut(&entries[sep].name)
+                    .filter(|l| l.last.is_some())
+                {
+                    l.last = Some(name.clone());
+                    l.write(&inst.mod_path(&entries[sep].name)).map_err(err)?;
+                }
+            }
+            entries.insert(
+                pos,
+                ModEntry {
+                    name: name.clone(),
+                    state: if enable {
+                        EntryState::Enabled
+                    } else {
+                        EntryState::Disabled
+                    },
+                    is_separator: false,
+                    priority: 0,
+                },
+            );
+            for p in inst.profiles().map_err(err)? {
+                if p == s.profile.profile {
+                    continue;
+                }
+                let mut list = inst.mod_list(&p).map_err(err)?;
+                if !list.iter().any(|e| e.name == name) {
+                    list.push(ModEntry {
+                        name: name.clone(),
+                        state: EntryState::Disabled,
+                        is_separator: false,
+                        priority: 0,
+                    });
+                    inst.write_mod_list(&p, &list).map_err(err)?;
+                }
+            }
+        }
+    }
+    let new = commit(handle, s, entries, &[name.as_str()])?;
+    let index = new.profile.mods.iter().position(|m| m.name == name);
+    Ok(InstallResult {
+        edit: result(&new)?,
+        index: index.map(|i| i as u32),
+        name,
+        files: outcome.files as u32,
+        bytes: outcome.bytes as f64,
+        missing,
+    })
+}
+
+/// Installs an archive (simple, BAIN or through an open FOMOD wizard) as a new mod,
+/// replacing a mod (old folder to the trash, `meta.ini` kept) or merged into it.
+#[napi(ts_return_type = "Promise<InstallResult>")]
+pub fn install_archive(handle: u32, options: InstallOptions) -> AsyncTask<Job<InstallResult>> {
+    Job::new(move || {
+        let first = session(handle)?;
+        let shared = first.shared.clone();
+        let _guard = shared.edit_lock.lock().map_err(err)?;
+        let s = session(handle)?;
+        do_install(handle, &s, options)
+    })
+}
+
+// ----- records ----------------------------------------------------------------------------
+
+/// The FOMOD record of a mod (for the details panel), or `null`.
+#[napi(catch_unwind, ts_return_type = "any")]
+pub fn fomod_record(handle: u32, index: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let m = s
+        .profile
+        .mods
+        .get(index as usize)
+        .ok_or_else(|| err("index out of range"))?;
+    let data_dir = s.profile.instance.data_dir();
+    let kb = Knowledge::open(&data_dir).map_err(err)?;
+    let rec = kb.mod_record(&m.name).map_err(err)?;
+    let archive = rec
+        .archive
+        .as_ref()
+        .map(|a| a.name.clone())
+        .filter(|n| !n.is_empty())
+        .or_else(|| {
+            Some(file_name_of(&m.meta.installation_file).to_string()).filter(|n| !n.is_empty())
+        });
+    let archive_exists = archive.as_deref().is_some_and(|a| {
+        striptease_core::fsutil::join_case_insensitive(&s.profile.instance.downloads_dir, a)
+            .is_file()
+    });
+    Ok(Json(json!({
+        "record": rec.fomod.as_ref().map(record_of),
+        "recordedAt": rec.fomod.as_ref().map(|f| f.recorded_at),
+        "hasConfig": config_dir(&data_dir, &m.name).join("ModuleConfig.xml").is_file(),
+        "fomodPlus": m.meta.fomod_plus.is_some(),
+        "archive": archive,
+        "archiveExists": archive_exists,
+    })))
+}
+
+/// Marks mods as installed with FOMOD (without choices) or removes the mark and any
+/// recorded choices. Returns the number of visible rows.
+#[napi(ts_return_type = "Promise<number>")]
+pub fn set_fomod_marker(handle: u32, indices: Vec<u32>, on: bool) -> AsyncTask<Job<u32>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        check_writable(&s)?;
+        let data_dir = s.profile.instance.data_dir();
+        let mut kb = Knowledge::open(&data_dir).map_err(err)?;
+        for &i in &indices {
+            let Some(m) = s.profile.mods.get(i as usize).filter(|m| !m.is_separator) else {
+                continue;
+            };
+            if on {
+                if kb.mod_record(&m.name).map_err(err)?.fomod.is_none() {
+                    let r = Record {
+                        source: RecordSource::Manual,
+                        ..Default::default()
+                    };
+                    store_record(&mut kb, &m.name, &r)?;
+                }
+            } else {
+                kb.clear_fomod(&m.name).map_err(err)?;
+                let _ = fs::remove_dir_all(config_dir(&data_dir, &m.name));
+            }
+            set_fomod_name(&s, &m.name, on)?;
+        }
+        refresh_flags(handle)
+    })
+}
+
+/// One mod's reconstruction: list index, report, record to store.
+type Reconstructed = (usize, Value, Option<(Record, FomodPackage)>);
+
+/// Reconstructs FOMOD choices from the download and the installed files. Records
+/// from the installer or imports are kept unless `force`.
+#[napi(ts_return_type = "Promise<any>")]
+pub fn fomod_reconstruct(handle: u32, indices: Vec<u32>, force: bool) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        check_writable(&s)?;
+        let inst = &s.profile.instance;
+        let data_dir = inst.data_dir();
+        let existing: HashMap<String, Record> = Knowledge::open(&data_dir)
+            .and_then(|kb| kb.fomod_all())
+            .map_err(err)?
+            .into_iter()
+            .map(|(n, f)| (n, record_of(&f)))
+            .collect();
+        let mods: Vec<usize> = indices
+            .iter()
+            .map(|&i| i as usize)
+            .filter(|&i| i < s.profile.mods.len() && !s.profile.mods[i].is_separator)
+            .collect();
+        let downloads = downloads_by_key(&inst.downloads_dir);
+        let results: Vec<Reconstructed> = mods
+            .par_iter()
+            .map(|&i| {
+                let m = &s.profile.mods[i];
+                let out = |status: &str, extra: Value| {
+                    let mut v = json!({ "mod": m.name, "status": status });
+                    if let (Value::Object(a), Value::Object(b)) = (&mut v, extra) {
+                        a.extend(b);
+                    }
+                    v
+                };
+                if !force
+                    && existing
+                        .get(&m.name)
+                        .is_some_and(|r| r.has_choices() && r.source != RecordSource::Reconstructed)
+                {
+                    return (i, out("kept", json!({})), None);
+                }
+                let file = file_name_of(&m.meta.installation_file).to_string();
+                let Some(path) = downloads.get(&file.to_lowercase()).filter(|p| p.is_file()) else {
+                    return (i, out("noArchive", json!({ "archive": file })), None);
+                };
+                let file = file_name_of(&path.to_string_lossy()).to_string();
+                let a = match Archive::open(path) {
+                    Ok(a) => a,
+                    Err(e) => return (i, out("error", json!({ "error": e.to_string() })), None),
+                };
+                let layout = detect(&a.entries);
+                let pkg = match FomodPackage::load(&a, &layout) {
+                    Ok(p) => p,
+                    Err(_) => return (i, out("notFomod", json!({})), None),
+                };
+                let ctx = TreeContext::new(&s, Some(&m.name));
+                let dir = inst.mod_path(&m.name);
+                let installed = plan::scan_installed(&dir);
+                let d2 = dir.clone();
+                let crc = move |p: &str| plan::crc_of(&d2, p);
+                let r = striptease_fomod::reconstruct(
+                    &pkg.config,
+                    &ctx,
+                    &pkg.sources,
+                    &striptease_fomod::Installed {
+                        files: installed,
+                        crc: &crc,
+                    },
+                );
+                let mut rec = r.record;
+                rec.source = RecordSource::Reconstructed;
+                rec.version = pkg.version();
+                rec.archive = file;
+                let v = out(
+                    "saved",
+                    json!({
+                        "confidence": r.confidence,
+                        "uncertain": rec.uncertain,
+                    }),
+                );
+                (i, v, Some((rec, pkg)))
+            })
+            .collect();
+        let mut kb = Knowledge::open(&data_dir).map_err(err)?;
+        let mut list = Vec::new();
+        for (i, v, rec) in results {
+            if let Some((r, pkg)) = rec {
+                let name = &s.profile.mods[i].name;
+                store_record(&mut kb, name, &r)?;
+                save_config(&data_dir, name, &pkg.raw_config, pkg.raw_info.as_deref());
+                set_fomod_name(&s, name, true)?;
+            }
+            list.push(v);
+        }
+        drop(kb);
+        refresh_flags(handle)?;
+        Ok(Json(Value::Array(list)))
+    })
+}
+
+// ----- re-evaluation -------------------------------------------------------------------
+
+/// Re-evaluates the recorded FOMOD installers of the enabled mods against the current
+/// mod list: options that became recommended, required or unusable, and steps that
+/// would show now. Dismissed items are left out.
+#[napi(ts_return_type = "Promise<any>")]
+pub fn fomod_review(handle: u32) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let data_dir = s.profile.instance.data_dir();
+        let records = Knowledge::open(&data_dir)
+            .and_then(|kb| kb.fomod_all())
+            .map_err(err)?;
+        let state = FomodState::load(&data_dir);
+        let index: HashMap<&str, usize> = s
+            .profile
+            .mods
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.state == EntryState::Enabled)
+            .map(|(i, m)| (m.name.as_str(), i))
+            .collect();
+        let mut out: Vec<(usize, Value)> = records
+            .par_iter()
+            .filter_map(|(name, f)| {
+                let &i = index.get(name.as_str())?;
+                let rec = record_of(f);
+                if !rec.has_choices() {
+                    return None;
+                }
+                let cfg = load_config(&config_dir(&data_dir, name))?;
+                let ctx = TreeContext::new(&s, Some(name));
+                let dismissed = state.dismissed.get(name);
+                let items: Vec<Value> = review(&cfg, &rec, &ctx)
+                    .into_iter()
+                    .filter_map(|it| {
+                        let key = it.key();
+                        if dismissed.is_some_and(|d| d.contains(&key)) {
+                            return None;
+                        }
+                        let mut v = serde_json::to_value(&it).ok()?;
+                        v["key"] = json!(key);
+                        Some(v)
+                    })
+                    .collect();
+                (!items.is_empty()).then(|| {
+                    (
+                        i,
+                        json!({ "mod": name, "index": i, "archive": rec.archive, "items": items }),
+                    )
+                })
+            })
+            .collect();
+        out.sort_by_key(|(i, _)| *i);
+        Ok(Json(Value::Array(
+            out.into_iter().map(|(_, v)| v).collect(),
+        )))
+    })
+}
+
+/// Hides review items of a mod until they change.
+#[napi(catch_unwind)]
+pub fn fomod_review_dismiss(handle: u32, mod_name: String, keys: Vec<String>) -> napi::Result<()> {
+    let s = session(handle)?;
+    check_writable(&s)?;
+    let data_dir = s.profile.instance.data_dir();
+    let mut state = FomodState::load(&data_dir);
+    let d = state.dismissed.entry(mod_name).or_default();
+    for k in keys {
+        if !d.contains(&k) {
+            d.push(k);
+        }
+    }
+    state.save(&data_dir)
+}
+
+// ----- imports ---------------------------------------------------------------------------
+
+/// Records found in other tools: FOMOD Plus (`meta.ini`), MO2 Improved and Remember
+/// Installation Choices, for mods of this profile without a record of their own.
+fn importable(s: &Session) -> Vec<(String, Record)> {
+    let inst = &s.profile.instance;
+    let have: HashSet<String> = s.shared.fomod.read().map(|f| f.clone()).unwrap_or_default();
+    let names: HashMap<String, &str> = s
+        .profile
+        .mods
+        .iter()
+        .filter(|m| !m.is_separator && !have.contains(&m.name))
+        .map(|m| (m.name.to_lowercase(), m.name.as_str()))
+        .collect();
+    let mut out: HashMap<String, Record> = HashMap::new();
+    let mut add = |name: &str, r: Record| {
+        if let Some(&n) = names.get(&name.to_lowercase())
+            && r.has_choices()
+        {
+            out.entry(n.to_string()).or_insert(r);
+        }
+    };
+    for m in &s.profile.mods {
+        if let Some(r) = m
+            .meta
+            .fomod_plus
+            .as_deref()
+            .and_then(striptease_fomod::record::from_fomod_plus)
+        {
+            add(&m.name, r);
+        }
+    }
+    let data = inst.root.join("plugins").join("data");
+    if let Ok(t) = fs::read_to_string(data.join("mo2_improved_fomod_choices.json")) {
+        for (n, r) in striptease_fomod::record::from_mo2_improved(&t) {
+            add(&n, r);
+        }
+    }
+    for v in ["saves_v4", "saves_v3"] {
+        let base = data.join("remember_installation_choices").join(v);
+        let Ok(games) = fs::read_dir(&base) else {
+            continue;
+        };
+        for g in games.flatten().filter(|g| g.path().is_dir()) {
+            let Ok(files) = fs::read_dir(g.path()) else {
+                continue;
+            };
+            for f in files.flatten() {
+                let p = f.path();
+                if p.extension().is_none_or(|x| x != "json") {
+                    continue;
+                }
+                let Some(stem) = p.file_stem().map(|x| x.to_string_lossy().into_owned()) else {
+                    continue;
+                };
+                if let Some(r) = fs::read_to_string(&p)
+                    .ok()
+                    .and_then(|t| striptease_fomod::record::from_remember_choices(&t))
+                {
+                    add(&stem, r);
+                }
+            }
+        }
+    }
+    let mut v: Vec<(String, Record)> = out.into_iter().collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
+}
+
+/// Offers (once per instance) to take over FOMOD choices kept by other tools: counts
+/// per source, or `null` when already offered or nothing is there.
+#[napi(ts_return_type = "Promise<any>")]
+pub fn fomod_import_offer(handle: u32) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        if FomodState::load(&s.profile.instance.data_dir()).import_offered {
+            return Ok(Json(Value::Null));
+        }
+        let found = importable(&s);
+        if found.is_empty() {
+            return Ok(Json(Value::Null));
+        }
+        let mut counts: BTreeMap<String, u32> = BTreeMap::new();
+        for (_, r) in &found {
+            let key = serde_json::to_value(r.source)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default();
+            *counts.entry(key).or_default() += 1;
+        }
+        Ok(Json(json!({ "total": found.len(), "bySource": counts })))
+    })
+}
+
+/// Imports the offered records (`accept`) or declines; either way the offer is not
+/// repeated. Returns the number of imported records.
+#[napi(ts_return_type = "Promise<number>")]
+pub fn fomod_import(handle: u32, accept: bool) -> AsyncTask<Job<u32>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        check_writable(&s)?;
+        let data_dir = s.profile.instance.data_dir();
+        let mut n = 0;
+        if accept {
+            let mut kb = Knowledge::open(&data_dir).map_err(err)?;
+            for (name, r) in importable(&s) {
+                store_record(&mut kb, &name, &r)?;
+                set_fomod_name(&s, &name, true)?;
+                n += 1;
+            }
+        }
+        let mut state = FomodState::load(&data_dir);
+        state.import_offered = true;
+        state.save(&data_dir)?;
+        refresh_flags(handle)?;
+        Ok(n)
+    })
+}

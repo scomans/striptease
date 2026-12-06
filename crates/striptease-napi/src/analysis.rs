@@ -33,7 +33,9 @@ pub mod flag {
     pub const HAS_TAGS: u32 = 1 << 9;
     pub const HAS_SKSE: u32 = 1 << 10;
     pub const HAS_PLUGINS: u32 = 1 << 11;
-    pub const COUNT: usize = 12;
+    /// Installed with a FOMOD installer (recorded, imported, FOMOD Plus or marked).
+    pub const FOMOD: u32 = 1 << 12;
+    pub const COUNT: usize = 13;
 }
 
 /// Notes and tags from the knowledge base, keyed by mod name.
@@ -52,6 +54,7 @@ type LoadedProfileRef = striptease_index::LoadedProfile;
 pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
     let analysis = s.analysis.read().map_err(err)?.clone();
     let notes = s.shared.annotations.read().map_err(err)?;
+    let fomod = s.shared.fomod.read().map_err(err)?;
     let flags = s
         .profile
         .mods
@@ -76,6 +79,9 @@ pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
             }
             if notes.get(&m.name).is_some_and(|a| !a.tags.is_empty()) {
                 f |= flag::HAS_TAGS;
+            }
+            if m.meta.fomod_plus.is_some() || fomod.contains(&m.name) {
+                f |= flag::FOMOD;
             }
             if let Some(a) = &analysis
                 && let Some(x) = finding(s, a, i)

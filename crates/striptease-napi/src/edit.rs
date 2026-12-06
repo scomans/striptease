@@ -61,6 +61,9 @@ pub struct Shared {
     /// Plugin order written since the analysis it is based on (edits before the next
     /// analysis build on it instead of the analysis' stale list).
     pub plugin_pending: Mutex<Option<PendingPlugins>>,
+    /// Mods with a FOMOD record (installed with the wizard, reconstructed, imported or
+    /// marked by hand).
+    pub fomod: RwLock<HashSet<String>>,
 }
 
 /// See [`Shared::plugin_pending`]: the base analysis and the written order
@@ -110,6 +113,7 @@ impl Shared {
             backed_up: Mutex::new(HashSet::new()),
             hover: Mutex::new(HashMap::new()),
             plugin_pending: Mutex::new(None),
+            fomod: RwLock::new(crate::install::load_fomod_names(&p.instance.data_dir())),
         }
     }
 
@@ -717,6 +721,23 @@ pub fn rename_mod(handle: u32, index: u32, new_name: String) -> AsyncTask<Job<Ed
         }
         save_collapsed(s);
         save_pins(s);
+        // Knowledge base records (notes, tags, archive, FOMOD choices) follow the name.
+        if !m.is_separator {
+            let data_dir = inst.data_dir();
+            if let Ok(mut kb) = striptease_knowledge::Knowledge::open(&data_dir) {
+                kb.rename_mod(&m.name, &new).map_err(err)?;
+            }
+            crate::install::rename_config(&data_dir, &m.name, &new);
+            let mut f = s.shared.fomod.write().map_err(err)?;
+            if f.remove(&m.name) {
+                f.insert(new.clone());
+            }
+            let mut a = s.shared.annotations.write().map_err(err)?;
+            if let Some(mut x) = a.remove(&m.name) {
+                x.name.clone_from(&new);
+                a.insert(new.clone(), x);
+            }
+        }
         let mut entries = s.profile.entries();
         entries[i].name.clone_from(&new);
         commit(handle, s, entries, &[new.as_str()])

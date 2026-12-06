@@ -36,7 +36,12 @@ pub struct ModMeta {
     pub endorsed: Option<i64>,
     pub tracked: Option<i64>,
     pub installed_files: Vec<InstalledFile>,
+    /// FOMOD choices stored by the FOMOD Plus plugin (`[Plugins] FOMOD%20Plus\fomod`,
+    /// JSON; `{}` = installed with FOMOD, no choices kept).
+    pub fomod_plus: Option<String>,
 }
+
+const FOMOD_PLUS_KEY: &str = "FOMOD%20Plus\\fomod";
 
 const GENERAL_KEYS: &[&str] = &[
     "gameName",
@@ -68,6 +73,7 @@ impl ModMeta {
         let ini = QtIni::parse_filtered(text, |section, key| match section {
             "General" => GENERAL_KEYS.contains(&key),
             "installedFiles" => true,
+            "Plugins" => key == FOMOD_PLUS_KEY,
             _ => false,
         });
         let get = |k: &str| ini.get("General", k).unwrap_or_default().to_string();
@@ -110,6 +116,7 @@ impl ModMeta {
             endorsed: int("endorsed"),
             tracked: int("tracked"),
             installed_files,
+            fomod_plus: ini.get("Plugins", FOMOD_PLUS_KEY).map(str::to_string),
         }
     }
 
@@ -161,6 +168,15 @@ size=1
                 file_id: 581952
             }]
         );
+    }
+
+    #[test]
+    fn reads_fomod_plus_choices() {
+        let m = ModMeta::parse(
+            "[General]\nmodid=1\n[Plugins]\nFOMOD%20Plus\\fomod=\"{\\\"steps\\\":[]}\"\nother\\x=1\n",
+        );
+        assert_eq!(m.fomod_plus.as_deref(), Some(r#"{"steps":[]}"#));
+        assert_eq!(ModMeta::parse("[General]\nmodid=1\n").fomod_plus, None);
     }
 
     #[test]

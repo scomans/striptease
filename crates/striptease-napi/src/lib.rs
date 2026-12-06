@@ -10,6 +10,7 @@
 
 pub mod analysis;
 pub mod edit;
+pub mod install;
 pub mod manage;
 pub mod pty;
 
