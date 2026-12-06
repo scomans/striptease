@@ -34,13 +34,15 @@ const STATE_ORDER: SkseState[] = [
     <div class="st-toolbar">
       <span class="muted">What if the game is</span>
       <select class="st-select" [value]="target()" (change)="setTarget($any($event.target).value)">
+        <option value="none">
+          the installed version{{ ws.analysis()?.skse?.gameRuntime ? ' (' + ws.analysis()?.skse?.gameRuntime + ')' : '' }}
+        </option>
         <option value="next">the next update (unknown version)</option>
         @for (v of report()?.candidateTargets ?? []; track v) {
-          @if (v !== 'next') {
+          @if (v !== 'next' && v !== 'none' && v !== ws.analysis()?.skse?.gameRuntime) {
             <option [value]="v">{{ v }}</option>
           }
         }
-        <option value="none">— no what-if —</option>
       </select>
       <span class="st-spacer"></span>
       <label class="muted"
@@ -315,7 +317,10 @@ export class SksePage {
   readonly ws = inject(Workspace);
   private readonly backend = inject(Backend);
 
-  readonly target = signal('next');
+  /** Target the user picked; until then the installed version, or the next update while
+   *  Steam has one waiting. */
+  private readonly chosenTarget = signal<string | null>(null);
+  readonly target = computed(() => this.chosenTarget() ?? (this.ws.analysis()?.skse.updatePending ? 'next' : 'none'));
   readonly problemsOnly = signal(false);
   /** The plugin table uses the whole page (summary, notes and per-mod lists hidden). */
   readonly tableFull = signal(false);
@@ -351,7 +356,7 @@ export class SksePage {
   }
 
   setTarget(v: string) {
-    this.target.set(v);
+    this.chosenTarget.set(v);
   }
 
   /** Reasons of a mod's affected DLLs (usually one shared reason). */
