@@ -120,9 +120,9 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
           </span>
           <span class="c-file">
             @if (m.candidates.length) {
-              <select class="st-select" [value]="chosen(m) ?? ''" (change)="choose(m, $any($event.target).value)">
+              <select class="st-select" (change)="choose(m, $any($event.target).value)">
                 @for (c of m.candidates; track c.file.fileId) {
-                  <option [value]="c.file.fileId">
+                  <option [value]="c.file.fileId" [selected]="c.file.fileId === chosen(m)">
                     {{ c.file.name }} {{ c.file.version || c.file.modVersion }} ({{ via(c.via) }}, {{ pct(c.confidence) }})
                   </option>
                 }

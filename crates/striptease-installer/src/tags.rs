@@ -134,12 +134,15 @@ impl TagStore {
         let mut patches = Tag::new("Patches");
         patches.id = "patches".into();
         patches.keywords = vec!["patch".into(), "hotfix".into()];
+        patches.color = "#2a9d8f".into();
         let mut later = Tag::new("Install later");
         later.id = "later".into();
         later.clear = true;
+        later.color = "#c08a2e".into();
         let mut protected = Tag::new("Protected");
         protected.id = "protected".into();
         protected.protected = true;
+        protected.color = "#c25b3a".into();
         TagStore {
             tags: vec![patches, later, protected],
             items: BTreeMap::new(),

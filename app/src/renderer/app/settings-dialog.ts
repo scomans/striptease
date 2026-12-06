@@ -152,9 +152,9 @@ const ACCENTS: { color: string; name: string }[] = [
           <div class="row">
             <label class="muted"
               >At once
-              <select class="st-input" [value]="nexus.options().parallel" (change)="setParallel($any($event.target).value)">
+              <select class="st-input" (change)="setParallel($any($event.target).value)">
                 @for (n of [1, 2, 3, 4]; track n) {
-                  <option [value]="n">{{ n }}</option>
+                  <option [value]="n" [selected]="n === nexus.options().parallel">{{ n }}</option>
                 }
               </select>
             </label>
