@@ -10,7 +10,7 @@ import { join } from 'node:path';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { BrowserWindow, MessageChannelMain, app, utilityProcess } from 'electron';
+import { BrowserWindow, MessageChannelMain, app, shell, utilityProcess } from 'electron';
 import { createIPCHandler } from 'electron-trpc/main';
 
 import type { StartMode } from '../shared/app-api';
@@ -60,6 +60,16 @@ async function createWindow() {
       // Measurements in the hidden window must not be throttled.
       backgroundThrottling: !headless,
     },
+  });
+  // Never open app windows for links: web links go to the system browser, the rest is dropped.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (new URL(url).protocol === `${APP_SCHEME}:`) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
   });
   // Measurements need a visible window: hidden ones get almost no animation frames.
   win.once('ready-to-show', () => (headless ? win.showInactive() : win.show()));

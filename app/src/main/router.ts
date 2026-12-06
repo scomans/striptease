@@ -44,6 +44,13 @@ export function createRouter(deps: RouterDeps) {
       await shell.openExternal(input);
     }),
 
+    /** Opens a link the user clicked in the terminal in the system browser. */
+    openLink: t.procedure.input(z.string().url()).mutation(async ({ input }) => {
+      const protocol = new URL(input).protocol;
+      if (protocol !== 'https:' && protocol !== 'http:') throw new Error(`not allowed: ${input}`);
+      await shell.openExternal(input);
+    }),
+
     instances: t.router({
       list: t.procedure.query(() => deps.instances.list()),
       add: t.procedure.input(z.string()).mutation(({ input }) => deps.instances.add(input)),

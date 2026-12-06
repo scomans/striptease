@@ -16,13 +16,18 @@ import {
 import type { Terminal } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 
+const HEIGHT_KEY = 'striptease.terminalHeight';
+const MIN_HEIGHT = 120;
+
 import { TerminalService, Trpc } from './services';
 import { Workspace } from './workspace';
 
 @Component({
   selector: 'st-terminal-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[style.height.px]': 'height()' },
   template: `
+    <div class="grip" title="Drag to resize" (pointerdown)="startResize($event)" (dblclick)="height.set(null)"></div>
     <div class="bar">
       <strong>Terminal</strong>
       <span class="muted mono">{{ cwd() }}</span>
@@ -45,8 +50,20 @@ import { Workspace } from './workspace';
       display: flex;
       flex-direction: column;
       min-height: 0;
+      max-height: calc(100vh - 160px);
       border-top: 1px solid var(--st-color-border);
       background: #0e0f12;
+    }
+    .grip {
+      height: 5px;
+      margin-top: -3px;
+      flex: none;
+      cursor: ns-resize;
+      position: relative;
+      z-index: 1;
+    }
+    .grip:hover {
+      background: var(--st-color-accent, var(--st-color-border));
     }
     .bar {
       display: flex;
@@ -76,6 +93,8 @@ export class TerminalPanel {
   private readonly host = viewChild.required<ElementRef<HTMLDivElement>>('host');
 
   readonly exited = signal(false);
+  /** Height set by dragging the top edge (`null`: the default share of the window). */
+  readonly height = signal<number | null>(loadHeight());
   private term?: Terminal;
   private fit?: FitAddon;
   private id?: number;
@@ -110,7 +129,11 @@ export class TerminalPanel {
   }
 
   private async start() {
-    const [{ Terminal }, { FitAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]);
+    const [{ Terminal }, { FitAddon }, { WebLinksAddon }] = await Promise.all([
+      import('@xterm/xterm'),
+      import('@xterm/addon-fit'),
+      import('@xterm/addon-web-links'),
+    ]);
     const style = getComputedStyle(document.documentElement);
     this.term = new Terminal({
       fontFamily: style.getPropertyValue('--st-font-mono') || 'monospace',
@@ -118,9 +141,13 @@ export class TerminalPanel {
       cursorBlink: true,
       scrollback: 5000,
       theme: { background: '#0e0f12' },
+      // OSC 8 links (Claude Code prints them) open in the system browser, not in a new
+      // Electron window and without xterm's confirm dialog.
+      linkHandler: { activate: (_event, uri) => this.openLink(uri), allowNonHttpProtocols: false },
     });
     this.fit = new FitAddon();
     this.term.loadAddon(this.fit);
+    this.term.loadAddon(new WebLinksAddon((_event, uri) => this.openLink(uri)));
     this.term.open(this.host().nativeElement);
     this.fit.fit();
     this.term.onData((d) => void this.send(d));
@@ -168,7 +195,51 @@ export class TerminalPanel {
     if (this.id !== undefined) await (await this.terminals.ready).kill(this.id);
   }
 
+  private openLink(uri: string) {
+    void this.trpc.openLink.mutate(uri).catch(() => undefined);
+  }
+
+  startResize(down: PointerEvent) {
+    if (down.button !== 0) return;
+    down.preventDefault();
+    const grip = down.target as HTMLElement;
+    grip.setPointerCapture(down.pointerId);
+    const startY = down.clientY;
+    const startHeight = (grip.parentElement as HTMLElement).getBoundingClientRect().height;
+    const move = (ev: PointerEvent) => {
+      const max = Math.max(MIN_HEIGHT, window.innerHeight - 160);
+      this.height.set(Math.round(Math.min(max, Math.max(MIN_HEIGHT, startHeight + startY - ev.clientY))));
+    };
+    const up = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      grip.removeEventListener('pointercancel', up);
+      saveHeight(this.height());
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
+  }
+
   openInstallPage(url: string) {
     void this.trpc.openExternal.mutate(url);
+  }
+}
+
+function loadHeight(): number | null {
+  try {
+    const v = Number(localStorage.getItem(HEIGHT_KEY));
+    return v >= MIN_HEIGHT ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveHeight(height: number | null) {
+  try {
+    if (height === null) localStorage.removeItem(HEIGHT_KEY);
+    else localStorage.setItem(HEIGHT_KEY, String(height));
+  } catch {
+    // Storage unavailable: the height just is not remembered.
   }
 }
