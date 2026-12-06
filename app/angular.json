@@ -23,7 +23,11 @@
             "index": "src/renderer/index.html",
             "browser": "src/renderer/main.ts",
             "tsConfig": "src/renderer/tsconfig.json",
-            "styles": ["node_modules/@angular/cdk/overlay-prebuilt.css", "src/renderer/styles/styles.css"],
+            "styles": [
+              "node_modules/@angular/cdk/overlay-prebuilt.css",
+              "node_modules/@xterm/xterm/css/xterm.css",
+              "src/renderer/styles/styles.css"
+            ],
             "inlineStyleLanguage": "css",
             "deleteOutputPath": true,
             "allowedCommonJsDependencies": ["debug"]

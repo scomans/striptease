@@ -29,3 +29,6 @@ Thumbs.db
 
 # Built native addon
 /app/native/
+
+# Helper binaries copied by app/scripts/build-native.mjs
+app/native/bin/

@@ -10,7 +10,11 @@ crate-type = ["cdylib"]
 
 [features]
 # Release and Windows builds compile SQLite from source (see striptease-index).
-bundled-sqlite = ["striptease-index/bundled-sqlite"]
+bundled-sqlite = [
+    "striptease-index/bundled-sqlite",
+    "striptease-knowledge/bundled-sqlite",
+    "striptease-plugins/bundled-sqlite",
+]
 
 [dependencies]
 napi = { version = "3", default-features = false, features = ["napi8", "serde-json"] }
@@ -19,7 +23,11 @@ serde_json.workspace = true
 striptease-core.workspace = true
 striptease-game.workspace = true
 striptease-index.workspace = true
-striptease-skse.workspace = true
+striptease-analysis.workspace = true
+striptease-deploy.workspace = true
+striptease-knowledge.workspace = true
+striptease-plugins.workspace = true
+portable-pty = "0.9.0"
 
 [build-dependencies]
 napi-build = "2"

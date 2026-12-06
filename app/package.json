@@ -40,6 +40,8 @@
     "@tanstack/virtual-core": "^3.19.17",
     "@trpc/client": "^11.36.4",
     "@trpc/server": "^11.36.4",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "electron-trpc": "^1.0.0",
     "rxjs": "^7.8.2",
     "tslib": "^2.9.1",

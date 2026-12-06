@@ -1,0 +1,833 @@
+//! Analysis on top of a session: per-mod state flags, plugin list, SKSE/LOOT reports,
+//! knowledge-base notes and tags, overwrite markers and search.
+//!
+//! Hot paths (row slices, filters) return napi objects; reports and details are JSON
+//! (typed on the TypeScript side in `backend-api.ts`).
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use napi::bindgen_prelude::AsyncTask;
+use napi_derive::napi;
+use serde_json::{Value, json};
+use striptease_analysis::striptease_loot::{LootPlugin, Severity};
+use striptease_analysis::{AnalysisOptions, ProfileAnalysis};
+use striptease_core::EntryState;
+use striptease_knowledge::{Annotation, Knowledge};
+
+use crate::{Job, Json, Session, err, session};
+
+/// Per-mod state flags (bit positions are part of the TypeScript contract,
+/// see `ModFlag` in `backend-api.ts`).
+pub mod flag {
+    pub const SKSE_BROKEN: u32 = 1 << 0;
+    pub const SKSE_BREAKS_ON_UPDATE: u32 = 1 << 1;
+    pub const PLUGIN_PROBLEM: u32 = 1 << 2;
+    pub const DIRTY: u32 = 1 << 3;
+    pub const LOOT_WARNING: u32 = 1 << 4;
+    pub const UPDATE_AVAILABLE: u32 = 1 << 5;
+    pub const DISABLED: u32 = 1 << 6;
+    pub const UNUSED: u32 = 1 << 7;
+    pub const HAS_NOTES: u32 = 1 << 8;
+    pub const HAS_TAGS: u32 = 1 << 9;
+    pub const HAS_SKSE: u32 = 1 << 10;
+    pub const HAS_PLUGINS: u32 = 1 << 11;
+    pub const COUNT: usize = 12;
+}
+
+/// Notes and tags from the knowledge base, keyed by mod name.
+pub type Annotations = HashMap<String, Annotation>;
+
+pub(crate) fn load_annotations(s: &LoadedProfileRef) -> Annotations {
+    Knowledge::open(&s.instance.data_dir())
+        .and_then(|kb| kb.annotations())
+        .map(|v| v.into_iter().map(|a| (a.name.clone(), a)).collect())
+        .unwrap_or_default()
+}
+
+type LoadedProfileRef = striptease_index::LoadedProfile;
+
+/// Recomputes the flags of every mod (cheap: one pass over the mods).
+pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
+    let analysis = s.analysis.read().map_err(err)?.clone();
+    let notes = s.annotations.read().map_err(err)?;
+    let flags = s
+        .profile
+        .mods
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let mut f = 0;
+            if m.is_separator {
+                return 0;
+            }
+            if m.meta.update_available() {
+                f |= flag::UPDATE_AVAILABLE;
+            }
+            if m.state == EntryState::Disabled {
+                f |= flag::DISABLED;
+            }
+            if m.origin.is_some() && (m.files == 0 || m.losing == m.files) {
+                f |= flag::UNUSED;
+            }
+            if m.meta.has_notes || notes.get(&m.name).is_some_and(|a| !a.notes.is_empty()) {
+                f |= flag::HAS_NOTES;
+            }
+            if notes.get(&m.name).is_some_and(|a| !a.tags.is_empty()) {
+                f |= flag::HAS_TAGS;
+            }
+            if let Some(a) = &analysis
+                && let Some(x) = a.mods.get(i)
+            {
+                if let Some(state) = x.skse {
+                    f |= flag::HAS_SKSE;
+                    if state.is_broken() {
+                        f |= flag::SKSE_BROKEN;
+                    }
+                }
+                if x.skse_breaks_on_update {
+                    f |= flag::SKSE_BREAKS_ON_UPDATE;
+                }
+                if !x.plugins.is_empty() {
+                    f |= flag::HAS_PLUGINS;
+                }
+                if x.plugin_problem {
+                    f |= flag::PLUGIN_PROBLEM;
+                }
+                if x.dirty {
+                    f |= flag::DIRTY;
+                }
+                if x.loot >= Some(Severity::Warn) {
+                    f |= flag::LOOT_WARNING;
+                }
+            }
+            f
+        })
+        .collect();
+    *s.flags.write().map_err(err)? = flags;
+    Ok(())
+}
+
+fn analysis(s: &Session) -> napi::Result<Arc<ProfileAnalysis>> {
+    s.analysis
+        .read()
+        .map_err(err)?
+        .clone()
+        .ok_or_else(|| err("the profile has not been analyzed yet"))
+}
+
+fn severity(s: Severity) -> &'static str {
+    match s {
+        Severity::Say => "info",
+        Severity::Warn => "warning",
+        Severity::Error => "error",
+    }
+}
+
+fn loot_by_name(a: &ProfileAnalysis) -> HashMap<String, &LootPlugin> {
+    a.loot
+        .as_ref()
+        .map(|l| {
+            l.plugins
+                .iter()
+                .map(|p| (p.name.to_lowercase(), p))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+// ----- running the analysis -----------------------------------------------------------
+
+/// Overview numbers after an analysis (JSON, see `AnalysisSummary` in TypeScript).
+fn summary(s: &Session, a: &ProfileAnalysis) -> napi::Result<Value> {
+    let flags = s.flags.read().map_err(err)?;
+    let mut counts = vec![0u32; flag::COUNT];
+    for f in flags.iter() {
+        for (bit, c) in counts.iter_mut().enumerate() {
+            if f & (1 << bit) != 0 {
+                *c += 1;
+            }
+        }
+    }
+    let loot = match &a.loot {
+        Ok(l) => json!({
+            "ok": true,
+            "masterlist": l.masterlist,
+            "general": l.general.len(),
+            "pluginsWithEntries": l.plugins.len(),
+            "dirty": l.plugins.iter().filter(|p| !p.dirty.is_empty()).count(),
+            "warnings": l.plugins.iter().filter(|p| p.worst() == Some(Severity::Warn)).count(),
+            "errors": l.plugins.iter().filter(|p| p.worst() == Some(Severity::Error)).count(),
+        }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    };
+    let r = &a.skse;
+    Ok(json!({
+        "flagCounts": counts,
+        "timings": a.timings,
+        "plugins": {
+            "total": a.plugins.plugins.len(),
+            "stats": a.plugins.stats,
+            "withProblems": a.plugins.plugins.iter().filter(|p| p.has_problem()).count(),
+            "eslEligible": a.plugins.plugins.iter().filter(|p| p.active && !p.is_light && p.esl_eligible).count(),
+        },
+        "skse": {
+            "vr": r.vr,
+            "gameRuntime": r.game_runtime,
+            "skseRuntimes": r.skse_runtimes,
+            "skseMatchesGame": r.skse_matches_game,
+            "addressLibraryFile": r.address_library_file,
+            "addressLibraryPresent": r.address_library_present,
+            "counts": r.counts,
+            "brokenMods": r.broken_mods.len(),
+            "breakingOnUpdate": r.breaking_mods.len(),
+        },
+        "loot": loot,
+        "whiteouts": a.whiteouts.len(),
+    }))
+}
+
+/// Runs (or, unless `force`, reuses) the full analysis of a session: plugins, SKSE,
+/// LOOT (needs the masterlist files) and overwrite markers.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn analyze_session(
+    handle: u32,
+    masterlist: Option<String>,
+    prelude: Option<String>,
+    language: Option<String>,
+    force: Option<bool>,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let _running = s.analyze_lock.lock().map_err(err)?;
+        let existing = s.analysis.read().map_err(err)?.clone();
+        let a = match existing {
+            Some(a) if !force.unwrap_or(false) => a,
+            _ => {
+                let opts = AnalysisOptions {
+                    masterlist: masterlist.map(PathBuf::from),
+                    prelude: prelude.map(PathBuf::from),
+                    language: language.unwrap_or_else(|| "en".into()),
+                };
+                let a = Arc::new(striptease_analysis::analyze(&s.profile, &opts));
+                let visible = (0..a.plugins.plugins.len() as u32).collect();
+                *s.plugin_visible.write().map_err(err)? = visible;
+                *s.analysis.write().map_err(err)? = Some(a.clone());
+                compute_flags(&s)?;
+                a
+            }
+        };
+        summary(&s, &a).map(Json)
+    })
+}
+
+/// Number of mods per flag bit (index = bit position).
+#[napi(catch_unwind)]
+pub fn mod_flag_counts(handle: u32) -> napi::Result<Vec<u32>> {
+    let s = session(handle)?;
+    let flags = s.flags.read().map_err(err)?;
+    let mut counts = vec![0u32; flag::COUNT];
+    for f in flags.iter() {
+        for (bit, c) in counts.iter_mut().enumerate() {
+            if f & (1 << bit) != 0 {
+                *c += 1;
+            }
+        }
+    }
+    Ok(counts)
+}
+
+// ----- mod filter ----------------------------------------------------------------------
+
+/// Applies text and flag filters to the mod list. Text matches the name, tags, notes
+/// and plugin names (case-insensitive); with `flags` set only mods having at least one
+/// of the flags remain (separators are hidden then). Returns the number of visible rows.
+pub(crate) fn apply_mod_filter(s: &Session, text: &str, flags: u32) -> napi::Result<u32> {
+    let visible = filter_mods(s, text, flags)?;
+    let n = visible.len() as u32;
+    *s.visible.write().map_err(err)? = visible;
+    *s.filter.write().map_err(err)? = (text.to_string(), flags);
+    Ok(n)
+}
+
+/// Full-list indices of the mods matching a text and flag filter.
+pub(crate) fn filter_mods(s: &Session, text: &str, flags: u32) -> napi::Result<Vec<u32>> {
+    let needle = text.trim().to_lowercase();
+    let mod_flags = s.flags.read().map_err(err)?;
+    let notes = s.annotations.read().map_err(err)?;
+    let analysis = s.analysis.read().map_err(err)?.clone();
+    let matches_text = |i: usize| -> bool {
+        if needle.is_empty() {
+            return true;
+        }
+        let m = &s.profile.mods[i];
+        if m.name.to_lowercase().contains(&needle) {
+            return true;
+        }
+        if let Some(a) = notes.get(&m.name)
+            && (a.notes.to_lowercase().contains(&needle)
+                || a.tags.iter().any(|t| t.to_lowercase().contains(&needle)))
+        {
+            return true;
+        }
+        if let Some(a) = &analysis
+            && let Some(x) = a.mods.get(i)
+        {
+            return x.plugins.iter().any(|&p| {
+                a.plugins.plugins[p as usize]
+                    .name
+                    .to_lowercase()
+                    .contains(&needle)
+            });
+        }
+        false
+    };
+    let visible: Vec<u32> = (0..s.profile.mods.len())
+        .filter(|&i| flags == 0 || mod_flags.get(i).is_some_and(|f| f & flags != 0))
+        .filter(|&i| matches_text(i))
+        .map(|i| i as u32)
+        .collect();
+    Ok(visible)
+}
+
+// ----- notes and tags ------------------------------------------------------------------
+
+fn mod_name(s: &Session, index: u32) -> napi::Result<String> {
+    s.profile
+        .mods
+        .get(index as usize)
+        .map(|m| m.name.clone())
+        .ok_or_else(|| err("index out of range"))
+}
+
+fn update_annotation(
+    s: &Session,
+    index: u32,
+    change: impl FnOnce(&mut Knowledge, &str) -> striptease_knowledge::Result<()>,
+) -> napi::Result<()> {
+    let name = mod_name(s, index)?;
+    let mut kb = Knowledge::open(&s.profile.instance.data_dir()).map_err(err)?;
+    change(&mut kb, &name).map_err(err)?;
+    let record = kb.mod_record(&name).map_err(err)?;
+    {
+        let mut notes = s.annotations.write().map_err(err)?;
+        if record.notes.is_empty() && record.tags.is_empty() {
+            notes.remove(&name);
+        } else {
+            notes.insert(
+                name.clone(),
+                Annotation {
+                    name,
+                    notes: record.notes,
+                    tags: record.tags,
+                },
+            );
+        }
+    }
+    compute_flags(s)?;
+    let (text, flags) = s.filter.read().map_err(err)?.clone();
+    apply_mod_filter(s, &text, flags)?;
+    Ok(())
+}
+
+/// Stores the notes of a mod in the knowledge base (`.striptease/`, never in MO2 files).
+#[napi(catch_unwind)]
+pub fn set_mod_notes(handle: u32, index: u32, notes: String) -> napi::Result<()> {
+    let s = session(handle)?;
+    update_annotation(&s, index, |kb, name| kb.set_notes(name, &notes))
+}
+
+/// Replaces the tags of a mod (trimmed, deduplicated, empty ones dropped).
+#[napi(catch_unwind)]
+pub fn set_mod_tags(handle: u32, index: u32, tags: Vec<String>) -> napi::Result<()> {
+    let s = session(handle)?;
+    let tags: Vec<String> = tags
+        .iter()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    update_annotation(&s, index, |kb, name| kb.set_tags(name, &tags))
+}
+
+/// Every tag in use with its number of mods, most used first.
+#[napi(object)]
+pub struct TagCount {
+    pub tag: String,
+    pub mods: u32,
+}
+
+#[napi(catch_unwind)]
+pub fn all_tags(handle: u32) -> napi::Result<Vec<TagCount>> {
+    let s = session(handle)?;
+    let notes = s.annotations.read().map_err(err)?;
+    let mut counts: HashMap<&str, u32> = HashMap::new();
+    for a in notes.values() {
+        for t in &a.tags {
+            *counts.entry(t).or_default() += 1;
+        }
+    }
+    let mut out: Vec<TagCount> = counts
+        .into_iter()
+        .map(|(tag, mods)| TagCount {
+            tag: tag.to_string(),
+            mods,
+        })
+        .collect();
+    out.sort_by(|a, b| b.mods.cmp(&a.mods).then_with(|| a.tag.cmp(&b.tag)));
+    Ok(out)
+}
+
+// ----- mod details ---------------------------------------------------------------------
+
+/// Everything known about one mod (JSON, see `ModDetails` in TypeScript).
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn mod_details(handle: u32, index: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let i = index as usize;
+    let m = s
+        .profile
+        .mods
+        .get(i)
+        .ok_or_else(|| err("index out of range"))?;
+    let notes = s.annotations.read().map_err(err)?;
+    let annotation = notes.get(&m.name);
+    let flags = s.flags.read().map_err(err)?.get(i).copied().unwrap_or(0);
+    let analysis = s.analysis.read().map_err(err)?.clone();
+
+    let conflicts = crate::mod_conflicts(handle, index)?;
+    let peers = |v: &[crate::ConflictPeer]| {
+        v.iter()
+            .map(|p| json!({ "name": p.name, "files": p.files }))
+            .collect::<Vec<_>>()
+    };
+
+    let mut findings = Value::Null;
+    if let Some(a) = &analysis
+        && let Some(x) = a.mods.get(i)
+    {
+        let loot = loot_by_name(a);
+        let plugins: Vec<Value> = x
+            .plugins
+            .iter()
+            .map(|&p| {
+                let info = &a.plugins.plugins[p as usize];
+                let lp = loot.get(&info.name.to_lowercase());
+                json!({
+                    "index": info.index,
+                    "name": info.name,
+                    "active": info.active,
+                    "light": info.is_light,
+                    "master": info.is_master,
+                    "missingMasters": info.missing_masters,
+                    "lateMasters": info.late_masters,
+                    "conflicts": info.conflicts,
+                    "error": info.error,
+                    "loot": lp,
+                })
+            })
+            .collect();
+        let dlls: Vec<&_> = a
+            .skse
+            .dlls
+            .iter()
+            .filter(|d| d.mod_name == m.name)
+            .collect();
+
+        // Dependencies through plugin masters: which mods provide the masters of this
+        // mod's plugins, and which mods have plugins that need this mod's plugins.
+        let origin_of: HashMap<String, &str> = a
+            .plugins
+            .plugins
+            .iter()
+            .filter_map(|p| Some((p.name.to_lowercase(), p.origin.as_deref()?)))
+            .collect();
+        let own: BTreeSet<String> = x
+            .plugins
+            .iter()
+            .map(|&p| a.plugins.plugins[p as usize].name.to_lowercase())
+            .collect();
+        let mut requires = BTreeSet::new();
+        for &p in &x.plugins {
+            for master in &a.plugins.plugins[p as usize].masters {
+                match origin_of.get(&master.to_lowercase()) {
+                    Some(&o) if o != m.name => {
+                        requires.insert(o.to_string());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut required_by = BTreeSet::new();
+        for p in &a.plugins.plugins {
+            let Some(o) = p.origin.as_deref() else {
+                continue;
+            };
+            if o != m.name && p.masters.iter().any(|ms| own.contains(&ms.to_lowercase())) {
+                required_by.insert(o.to_string());
+            }
+        }
+        findings = json!({
+            "skse": x.skse,
+            "skseBreaksOnUpdate": x.skse_breaks_on_update,
+            "plugins": plugins,
+            "dlls": dlls,
+            "requires": requires,
+            "requiredBy": required_by,
+        });
+    }
+
+    Ok(Json(json!({
+        "index": index,
+        "name": m.name,
+        "priority": m.priority,
+        "state": format!("{:?}", m.state),
+        "separator": m.is_separator,
+        "flags": flags,
+        "files": m.files,
+        "winning": m.winning,
+        "losing": m.losing,
+        "meta": {
+            "version": m.meta.version,
+            "newestVersion": m.meta.newest_version,
+            "nexusId": m.meta.mod_id,
+            "url": m.meta.url,
+            "installationFile": m.meta.installation_file,
+            "repository": m.meta.repository,
+            "hasMo2Notes": m.meta.has_notes,
+        },
+        "path": s.profile.instance.mod_path(&m.name).to_string_lossy(),
+        "notes": annotation.map(|a| a.notes.as_str()).unwrap_or(""),
+        "tags": annotation.map(|a| a.tags.clone()).unwrap_or_default(),
+        "overwrites": peers(&conflicts.overwrites),
+        "overwrittenBy": peers(&conflicts.overwritten_by),
+        "findings": findings,
+    })))
+}
+
+// ----- plugin list ---------------------------------------------------------------------
+
+#[napi(object)]
+pub struct PluginRow {
+    /// Position in the load order (index into the full list).
+    pub index: u32,
+    pub name: String,
+    pub active: bool,
+    pub implicit: bool,
+    pub light: bool,
+    pub master: bool,
+    /// Providing mod (`None` = the game's `Data` folder).
+    pub origin: Option<String>,
+    pub records: u32,
+    pub overrides: u32,
+    pub new_records: u32,
+    pub conflicts: u32,
+    pub wins: u32,
+    pub loses: u32,
+    pub missing_masters: u32,
+    pub late_masters: u32,
+    pub esl_eligible: bool,
+    pub problem: bool,
+    pub error: Option<String>,
+    /// Worst LOOT entry: `info`, `warning` or `error`.
+    pub loot: Option<String>,
+    pub dirty: bool,
+}
+
+/// Rows `start..start+count` of the filtered plugin list.
+#[napi(catch_unwind)]
+pub fn plugin_rows(handle: u32, start: u32, count: u32) -> napi::Result<Vec<PluginRow>> {
+    let s = session(handle)?;
+    let a = analysis(&s)?;
+    let visible = s.plugin_visible.read().map_err(err)?;
+    let start = (start as usize).min(visible.len());
+    let end = (start + count as usize).min(visible.len());
+    Ok(make_plugin_rows(&a, &visible[start..end]))
+}
+
+fn make_plugin_rows(a: &ProfileAnalysis, indices: &[u32]) -> Vec<PluginRow> {
+    let loot = loot_by_name(a);
+    indices
+        .iter()
+        .map(|&i| {
+            let p = &a.plugins.plugins[i as usize];
+            let lp = loot.get(&p.name.to_lowercase()).filter(|_| p.active);
+            PluginRow {
+                index: p.index,
+                name: p.name.clone(),
+                active: p.active,
+                implicit: p.implicit,
+                light: p.is_light,
+                master: p.is_master,
+                origin: p.origin.clone(),
+                records: p.records,
+                overrides: p.overrides,
+                new_records: p.new_records,
+                conflicts: p.conflicts,
+                wins: p.wins,
+                loses: p.loses,
+                missing_masters: p.missing_masters.len() as u32,
+                late_masters: p.late_masters.len() as u32,
+                esl_eligible: !p.is_light && p.esl_eligible,
+                problem: p.has_problem(),
+                error: p.error.clone(),
+                loot: lp.and_then(|l| l.worst()).map(|w| severity(w).to_string()),
+                dirty: lp.is_some_and(|l| !l.dirty.is_empty()),
+            }
+        })
+        .collect()
+}
+
+/// Load-order indices of the plugins matching a filter (see [`set_plugin_filter`]).
+fn filter_plugins(a: &ProfileAnalysis, text: &str, mode: &str) -> Vec<u32> {
+    let loot = loot_by_name(a);
+    let needle = text.trim().to_lowercase();
+    a.plugins
+        .plugins
+        .iter()
+        .filter(|p| match mode {
+            "active" => p.active,
+            "problems" => p.has_problem(),
+            "loot" => {
+                p.active
+                    && loot
+                        .get(&p.name.to_lowercase())
+                        .is_some_and(|l| l.worst() >= Some(Severity::Warn))
+            }
+            "conflicts" => p.loses > 0,
+            "eslEligible" => p.active && !p.is_light && p.esl_eligible,
+            _ => true,
+        })
+        .filter(|p| {
+            needle.is_empty()
+                || p.name.to_lowercase().contains(&needle)
+                || p.origin
+                    .as_deref()
+                    .is_some_and(|o| o.to_lowercase().contains(&needle))
+        })
+        .map(|p| p.index)
+        .collect()
+}
+
+/// Filters the plugin list. `mode`: `all`, `active`, `problems` (missing/late masters,
+/// read errors), `loot` (LOOT warnings/errors or dirty), `conflicts` (loses records),
+/// `eslEligible`. Returns the number of visible rows.
+#[napi(catch_unwind)]
+pub fn set_plugin_filter(handle: u32, text: String, mode: Option<String>) -> napi::Result<u32> {
+    let s = session(handle)?;
+    let a = analysis(&s)?;
+    let visible = filter_plugins(&a, &text, mode.as_deref().unwrap_or(""));
+    let n = visible.len() as u32;
+    *s.plugin_visible.write().map_err(err)? = visible;
+    Ok(n)
+}
+
+#[napi(object)]
+pub struct PluginPage {
+    pub total: u32,
+    pub rows: Vec<PluginRow>,
+}
+
+/// Like [`set_plugin_filter`] + [`plugin_rows`] without changing the session's filter.
+#[napi(catch_unwind)]
+pub fn query_plugins(
+    handle: u32,
+    text: String,
+    mode: String,
+    offset: u32,
+    limit: u32,
+) -> napi::Result<PluginPage> {
+    let s = session(handle)?;
+    let a = analysis(&s)?;
+    let matching = filter_plugins(&a, &text, &mode);
+    let start = (offset as usize).min(matching.len());
+    let end = (start + limit as usize).min(matching.len());
+    Ok(PluginPage {
+        total: matching.len() as u32,
+        rows: make_plugin_rows(&a, &matching[start..end]),
+    })
+}
+
+/// One plugin with its record conflicts and LOOT entry (JSON, see `PluginDetails`).
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn plugin_details(handle: u32, index: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let a = analysis(&s)?;
+    let i = index as usize;
+    let info = a
+        .plugins
+        .plugins
+        .get(i)
+        .ok_or_else(|| err("index out of range"))?;
+    let pairs = |v: &[striptease_analysis::striptease_plugins::PluginPair]| {
+        v.iter()
+            .map(|p| {
+                json!({
+                    "plugin": a.plugins.plugins[p.other as usize].name,
+                    "records": p.records,
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let loot = loot_by_name(&a);
+    Ok(Json(json!({
+        "info": info,
+        "overrides": pairs(&a.plugins.overrides[i]),
+        "overriddenBy": pairs(&a.plugins.overridden_by[i]),
+        "loot": loot.get(&info.name.to_lowercase()),
+    })))
+}
+
+/// Finds a plugin's load-order index by name (case-insensitive).
+#[napi(catch_unwind)]
+pub fn plugin_index(handle: u32, name: String) -> napi::Result<Option<u32>> {
+    let s = session(handle)?;
+    let a = analysis(&s)?;
+    Ok(a.plugins.find(&name).map(|p| p.index))
+}
+
+// ----- reports -------------------------------------------------------------------------
+
+/// SKSE report; `target` is a game version, `next` (the next unknown update, default)
+/// or `none` (JSON, see `SkseReport`).
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn session_skse_report(handle: u32, target: Option<String>) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let a = analysis(&s)?;
+    let report = match target.as_deref() {
+        None | Some("next") => a.skse.clone(),
+        Some("none") => a.skse_report(None).map_err(err)?,
+        Some(t) => a.skse_report(Some(t)).map_err(err)?,
+    };
+    serde_json::to_value(report).map(Json).map_err(err)
+}
+
+/// LOOT result (JSON, see `LootReport`), or the reason it is missing.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn session_loot_report(handle: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let a = analysis(&s)?;
+    Ok(Json(match &a.loot {
+        Ok(l) => json!({ "ok": true, "report": l }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    }))
+}
+
+// ----- overwrite markers ----------------------------------------------------------------
+
+/// Overlay deletion markers in the overwrite folder (scanned fresh).
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn session_whiteouts(handle: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let list = striptease_deploy::whiteout::find_whiteouts(&s.profile.instance.overwrite_dir);
+    serde_json::to_value(list).map(Json).map_err(err)
+}
+
+/// Removes the given markers from the overwrite folder; returns how many were removed.
+#[napi(catch_unwind)]
+pub fn remove_session_whiteouts(handle: u32, paths: Vec<String>) -> napi::Result<u32> {
+    let s = session(handle)?;
+    let n =
+        striptease_deploy::whiteout::remove_whiteouts(&s.profile.instance.overwrite_dir, &paths)
+            .map_err(err)?;
+    Ok(n as u32)
+}
+
+// ----- search --------------------------------------------------------------------------
+
+/// Full-text search over mods (name, notes, tags), plugins and files (JSON, see
+/// `SearchResult`).
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn search_all(handle: u32, query: String, limit: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let needle = query.trim().to_lowercase();
+    let limit = limit.max(1) as usize;
+    if needle.is_empty() {
+        return Ok(Json(json!({ "mods": [], "plugins": [], "files": [] })));
+    }
+    let notes = s.annotations.read().map_err(err)?;
+    let mut mods = Vec::new();
+    for (i, m) in s.profile.mods.iter().enumerate() {
+        if mods.len() >= limit {
+            break;
+        }
+        if m.is_separator {
+            continue;
+        }
+        let a = notes.get(&m.name);
+        let field = if m.name.to_lowercase().contains(&needle) {
+            Some("name")
+        } else if a.is_some_and(|a| a.tags.iter().any(|t| t.to_lowercase().contains(&needle))) {
+            Some("tags")
+        } else if a.is_some_and(|a| a.notes.to_lowercase().contains(&needle)) {
+            Some("notes")
+        } else {
+            None
+        };
+        if let Some(field) = field {
+            mods.push(json!({ "index": i, "name": m.name, "match": field }));
+        }
+    }
+    let analysis = s.analysis.read().map_err(err)?.clone();
+    let plugins: Vec<Value> = analysis
+        .iter()
+        .flat_map(|a| a.plugins.plugins.iter())
+        .filter(|p| p.name.to_lowercase().contains(&needle))
+        .take(limit)
+        .map(
+            |p| json!({ "index": p.index, "name": p.name, "origin": p.origin, "active": p.active }),
+        )
+        .collect();
+    let tree = &s.profile.tree;
+    let files: Vec<Value> = tree
+        .search(&query, limit)
+        .into_iter()
+        .map(|n| {
+            json!({
+                "path": tree.path(n),
+                "origin": tree.winner(n).map(|o| tree.origins[o as usize].name.clone()),
+            })
+        })
+        .collect();
+    Ok(Json(
+        json!({ "mods": mods, "plugins": plugins, "files": files }),
+    ))
+}
+
+/// Recent entries of the change history in the knowledge base (JSON).
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn change_history(handle: u32, limit: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let kb = Knowledge::open(&s.profile.instance.data_dir()).map_err(err)?;
+    let list = kb.history(limit).map_err(err)?;
+    serde_json::to_value(list).map(Json).map_err(err)
+}
+
+// ----- system --------------------------------------------------------------------------
+
+/// Whether overlay deployment can work here (Linux user namespaces, AppArmor) and, if
+/// needed, the AppArmor profile text for the given launcher binaries (JSON).
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn system_status(launcher_paths: Vec<String>) -> napi::Result<Json> {
+    #[cfg(target_os = "linux")]
+    {
+        use striptease_deploy::userns;
+        let status = userns::check();
+        let bins: Vec<PathBuf> = launcher_paths.iter().map(PathBuf::from).collect();
+        let file = PathBuf::from("/etc/apparmor.d").join(userns::PROFILE_NAME);
+        Ok(Json(json!({
+            "platform": "linux",
+            "userns": status,
+            "apparmorProfile": status.apparmor_restricted.then(|| userns::apparmor_profile(&bins)),
+            "apparmorProfileFile": file.to_string_lossy(),
+            "installCommands": status.apparmor_restricted.then(|| userns::install_commands(&file)),
+        })))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = launcher_paths;
+        Ok(Json(json!({ "platform": std::env::consts::OS })))
+    }
+}

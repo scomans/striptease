@@ -2,8 +2,11 @@
 //   app/native/striptease.node     the addon (git-ignored)
 //   app/src/shared/native.d.ts     generated TypeScript types (committed, so `pnpm typecheck`
 //                                  works without a Rust toolchain; CI checks it is current)
+//   app/native/bin/                helper binaries: striptease-mcp (stdio bridge for AI CLIs)
+//                                  and striptease-launch (git-ignored)
 // SQLite is compiled from source (`bundled-sqlite`) so the addon has no system dependency.
 import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,4 +32,14 @@ execFileSync(
   ],
   { cwd: app, stdio: 'inherit', shell: process.platform === 'win32' },
 );
-console.log('native addon -> app/native/striptease.node, types -> app/src/shared/native.d.ts');
+const helpers = ['striptease-mcp', 'striptease-launch'];
+execFileSync('cargo', ['build', ...(debug ? [] : ['--release']), ...helpers.flatMap((h) => ['-p', h])], {
+  cwd: join(app, '..'),
+  stdio: 'inherit',
+});
+const exe = process.platform === 'win32' ? '.exe' : '';
+mkdirSync(join(app, 'native', 'bin'), { recursive: true });
+for (const h of helpers) {
+  copyFileSync(join(app, '..', 'target', debug ? 'debug' : 'release', h + exe), join(app, 'native', 'bin', h + exe));
+}
+console.log('native addon -> app/native/striptease.node, types -> app/src/shared/native.d.ts, helpers -> app/native/bin');

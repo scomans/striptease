@@ -270,6 +270,10 @@ fn loot_report(
         .filter(|(info, _)| info.active)
         .filter_map(|(info, input)| Some((info.name.clone(), input.path.clone()?)))
         .collect();
+    // One evaluation at a time: all sessions of an instance share the shadow folder and
+    // the cache file (the UI and MCP tools may analyze the same instance concurrently).
+    static LOOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // Results are cached: re-opening an unchanged profile costs a hash, not a second.
     let cache_file = p.instance.data_dir().join("loot-report.json");
     let key = loot_cache_key(p, &active, opts);

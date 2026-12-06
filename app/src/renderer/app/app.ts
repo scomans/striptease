@@ -1,17 +1,29 @@
-// App shell: header, instance selection and the mod list of the opened profile.
-import { ChangeDetectionStrategy, Component, computed, inject, signal, viewChild } from '@angular/core';
+// App shell: header with page tabs, instance selection, the pages of the opened profile
+// and the terminal panel.
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, viewChild } from '@angular/core';
 
 import type { StartMode } from '../../shared/app-api';
-import type { OpenResult } from '../../shared/backend-api';
 import { type BenchResult, BenchPage } from './bench-page';
 import { InstancesPage } from './instances-page';
 import { ModListPage } from './mod-list-page';
+import { OverviewPage } from './overview-page';
+import { PluginsPage } from './plugins-page';
 import { Backend, Themes, Trpc } from './services';
+import { SksePage } from './skse-page';
+import { TerminalPanel } from './terminal-panel';
+import { type Page, Workspace } from './workspace';
+
+const PAGES: { id: Page; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'mods', label: 'Mods' },
+  { id: 'plugins', label: 'Plugins' },
+  { id: 'skse', label: 'SKSE' },
+];
 
 @Component({
   selector: 'st-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [InstancesPage, ModListPage, BenchPage],
+  imports: [InstancesPage, ModListPage, BenchPage, OverviewPage, PluginsPage, SksePage, TerminalPanel],
   template: `
     <header class="appbar">
       @if (session(); as s) {
@@ -27,12 +39,23 @@ import { Backend, Themes, Trpc } from './services';
             <option [value]="p" [selected]="p === s.profile">{{ p }}</option>
           }
         </select>
+        <nav class="tabs">
+          @for (p of pages; track p.id) {
+            <button class="tab" [class.active]="ws.page() === p.id" (click)="ws.page.set(p.id)">{{ p.label }}</button>
+          }
+        </nav>
+        @if (ws.analyzing()) {
+          <span class="muted stats">analyzing…</span>
+        }
       } @else {
         <div class="logo" aria-label="S.T.R.I.P.T.E.A.S.E."></div>
         <strong class="brand">S.T.R.I.P.T.E.A.S.E.</strong>
       }
       <span class="st-spacer"></span>
       @if (session(); as s) {
+        <button class="st-button" [class.primary]="ws.terminalOpen()" title="Terminal in the instance folder" (click)="toggleTerminal()">
+          Terminal
+        </button>
         <span class="muted stats" [title]="statsTitle()">
           {{ s.activeCount }} active · {{ s.stats.files.toLocaleString() }} files · {{ s.stats.conflictedFiles.toLocaleString() }} conflicts
           · opened in {{ s.stats.totalMs.toFixed(0) }} ms
@@ -53,7 +76,25 @@ import { Backend, Themes, Trpc } from './services';
       @if (mode() === 'bench') {
         <st-bench-page (done)="benchDone($event)" />
       } @else if (session(); as s) {
-        <st-mod-list-page [session]="s" (firstRows)="onFirstRows()" />
+        <div class="pages">
+          @switch (ws.page()) {
+            @case ('overview') {
+              <st-overview-page />
+            }
+            @case ('mods') {
+              <st-mod-list-page [session]="s" (firstRows)="onFirstRows()" />
+            }
+            @case ('plugins') {
+              <st-plugins-page />
+            }
+            @case ('skse') {
+              <st-skse-page />
+            }
+          }
+        </div>
+        @if (terminalUsed()) {
+          <st-terminal-panel class="terminal" [class.hidden]="!ws.terminalOpen()" [cwd]="s.instanceDir" />
+        }
       } @else if (opening()) {
         <div class="center muted">Opening {{ opening() }}…</div>
       } @else if (mode() === 'normal') {
@@ -104,6 +145,38 @@ import { Backend, Themes, Trpc } from './services';
     main {
       flex: 1;
       min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .pages {
+      flex: 1;
+      min-height: 0;
+    }
+    .terminal {
+      height: 38%;
+      flex: none;
+    }
+    .terminal.hidden {
+      display: none;
+    }
+    .tabs {
+      display: flex;
+      gap: 2px;
+      margin-left: var(--st-space-3);
+    }
+    .tab {
+      height: 28px;
+      padding: 0 var(--st-space-3);
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--st-color-fg-muted);
+      font: inherit;
+      cursor: pointer;
+    }
+    .tab.active {
+      border-bottom-color: var(--st-color-accent);
+      color: var(--st-color-fg);
     }
     .center {
       display: grid;
@@ -117,8 +190,13 @@ export class App {
   private readonly trpc = inject(Trpc).client;
   private readonly backend = inject(Backend);
 
+  readonly ws = inject(Workspace);
+  readonly pages = PAGES;
   readonly mode = signal<StartMode | null>(null);
-  readonly session = signal<OpenResult | null>(null);
+  readonly session = this.ws.session;
+  /** The terminal panel stays alive (hidden) once opened, so its shell survives. */
+  private readonly terminalWasOpen = signal(false);
+  readonly terminalUsed = computed(() => this.ws.terminalOpen() || this.terminalWasOpen());
   readonly opening = signal('');
   readonly error = signal('');
   private readonly modList = viewChild(ModListPage);
@@ -141,6 +219,9 @@ export class App {
   private selftest?: { t0: number; resolveFirstRows: () => void };
 
   constructor() {
+    effect(() => {
+      if (this.ws.terminalOpen()) this.terminalWasOpen.set(true);
+    });
     void this.init();
   }
 
@@ -157,8 +238,12 @@ export class App {
       const backend = await this.backend.ready;
       const previous = this.session();
       const s = await backend.openSession(dir, profile);
+      this.ws.reset();
       this.session.set(s);
       if (previous) backend.closeSession(previous.handle);
+      // Measurements open the mod list directly and skip the analysis.
+      if (this.mode() === 'selftest') this.ws.page.set('mods');
+      else void this.ws.analyze();
       await this.trpc.instances.opened.mutate(dir);
     } catch (e) {
       this.error.set((e as Error).message);
@@ -172,9 +257,17 @@ export class App {
     if (s && profile !== s.profile) await this.open(s.instanceDir, profile);
   }
 
+  toggleTerminal() {
+    this.terminalWasOpen.set(true);
+    this.ws.terminalOpen.update((o) => !o);
+  }
+
   async close() {
     const s = this.session();
     this.session.set(null);
+    this.ws.reset();
+    this.ws.terminalOpen.set(false);
+    this.terminalWasOpen.set(false);
     if (s) (await this.backend.ready).closeSession(s.handle);
   }
 

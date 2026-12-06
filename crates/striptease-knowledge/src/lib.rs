@@ -82,6 +82,15 @@ pub struct ModRecord {
 
 const JSON_FORMAT: u32 = 1;
 
+/// Notes and tags of one mod, see [`Knowledge::annotations`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Annotation {
+    pub name: String,
+    pub notes: String,
+    pub tags: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeEntry {
@@ -266,6 +275,37 @@ impl Knowledge {
         self.export_mod(name)
     }
 
+    /// Notes and tags of every mod that has any, in one pass (for list filters and
+    /// search). Mods without notes and tags are left out.
+    pub fn annotations(&self) -> Result<Vec<Annotation>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT m.name, m.notes, t.tag FROM mods m LEFT JOIN tags t ON t.mod_id = m.id
+             WHERE m.notes <> '' OR t.tag IS NOT NULL ORDER BY m.name, t.tag",
+        )?;
+        let mut out: Vec<Annotation> = Vec::new();
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (name, notes, tag) = row?;
+            if out.last().is_none_or(|a| a.name != name) {
+                out.push(Annotation {
+                    name,
+                    notes,
+                    tags: Vec::new(),
+                });
+            }
+            if let Some(tag) = tag {
+                out.last_mut().expect("pushed above").tags.push(tag);
+            }
+        }
+        Ok(out)
+    }
+
     /// Mods carrying a tag.
     pub fn mods_with_tag(&self, tag: &str) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare_cached(
@@ -431,6 +471,23 @@ mod tests {
             assert_eq!(kb.schema_version().unwrap(), SCHEMA_VERSION);
             kb.set_notes("SkyUI", "needs MCM").unwrap();
             kb.set_tags("SkyUI", &["ui".into(), "core".into()]).unwrap();
+            kb.set_notes("Plain", "").unwrap();
+            kb.set_tags("Tagged", &["x".into()]).unwrap();
+            assert_eq!(
+                kb.annotations().unwrap(),
+                vec![
+                    Annotation {
+                        name: "SkyUI".into(),
+                        notes: "needs MCM".into(),
+                        tags: vec!["core".into(), "ui".into()],
+                    },
+                    Annotation {
+                        name: "Tagged".into(),
+                        notes: String::new(),
+                        tags: vec!["x".into()],
+                    },
+                ]
+            );
             kb.set_archive(
                 "SkyUI",
                 &ArchiveInfo {

@@ -1,0 +1,287 @@
+// SKSE report (PLAN 4.6.2) with a what-if target: the next (unknown) game update, a
+// known version, or none. A few hundred DLLs at most, so a plain table is enough.
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+
+import type { SkseDll, SkseReport, SkseState } from '../../shared/backend-api';
+import { Backend } from './services';
+import { Workspace } from './workspace';
+
+const STATE_LABEL: Record<SkseState, string> = {
+  Incompatible: 'Incompatible',
+  MissingAddressLibrary: 'Address Library missing',
+  Error: 'Unreadable',
+  Unknown: 'Checks at runtime',
+  VersionIndependent: 'Version independent',
+  Compatible: 'Compatible',
+  NotAPlugin: 'Helper library',
+};
+
+const STATE_ORDER: SkseState[] = [
+  'Incompatible',
+  'MissingAddressLibrary',
+  'Error',
+  'Unknown',
+  'VersionIndependent',
+  'Compatible',
+  'NotAPlugin',
+];
+
+@Component({
+  selector: 'st-skse-page',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="st-toolbar">
+      <span class="muted">What if the game is</span>
+      <select class="st-select" [value]="target()" (change)="setTarget($any($event.target).value)">
+        <option value="next">the next update (unknown version)</option>
+        @for (v of report()?.candidateTargets ?? []; track v) {
+          @if (v !== 'next') {
+            <option [value]="v">{{ v }}</option>
+          }
+        }
+        <option value="none">— no what-if —</option>
+      </select>
+      <span class="st-spacer"></span>
+      <label class="muted"
+        ><input type="checkbox" [checked]="problemsOnly()" (change)="problemsOnly.set($any($event.target).checked)" /> Only problems</label
+      >
+      <button
+        class="st-button primary"
+        (click)="ws.runInTerminal('/check-after-update' + (target() === 'next' || target() === 'none' ? '' : ' ' + target()))"
+      >
+        Check with Claude
+      </button>
+    </div>
+    @if (error()) {
+      <div class="st-banner">{{ error() }}</div>
+    }
+    @if (report(); as r) {
+      <div class="page">
+        <section class="summary">
+          <div class="st-card box">
+            <h3>Installed: {{ r.gameRuntime ?? 'unknown' }}</h3>
+            <p [class.bad]="!r.skseMatchesGame">
+              SKSE {{ r.skseRuntimes.join(', ') || 'missing' }}{{ r.skseMatchesGame ? '' : ' — does not match' }}
+            </p>
+            <p [class.bad]="!r.addressLibraryPresent">Address Library {{ r.addressLibraryPresent ? 'present' : 'missing' }}</p>
+            <ul class="counts">
+              @for (s of states(r.counts); track s.state) {
+                <li [class]="tone(s.state)">{{ s.count }} {{ label(s.state) }}</li>
+              }
+            </ul>
+          </div>
+          @if (r.target; as t) {
+            <div class="st-card box">
+              <h3>{{ t.unknownFuture ? 'Next update (' + t.runtime + ', hypothetical)' : 'Target ' + t.runtime }}</h3>
+              <p [class.bad]="!t.skseInstalled">SKSE for it {{ t.skseInstalled ? 'installed' : 'not installed' }}</p>
+              <p [class.bad]="!t.addressLibraryPresent">Address Library {{ t.addressLibraryPresent ? 'present' : 'not installed' }}</p>
+              <ul class="counts">
+                @for (s of states(r.targetCounts); track s.state) {
+                  <li [class]="tone(s.state)">{{ s.count }} {{ label(s.state) }}</li>
+                }
+              </ul>
+            </div>
+          }
+        </section>
+
+        @if (r.brokenMods.length) {
+          <h2>Broken now ({{ r.brokenMods.length }} mods)</h2>
+          <ul class="mods">
+            @for (m of r.brokenMods; track m.mod) {
+              <li>
+                <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+              </li>
+            }
+          </ul>
+        }
+        @if (r.target) {
+          <h2>Break on the target ({{ r.breakingMods.length }} more mods)</h2>
+          <ul class="mods">
+            @for (m of r.breakingMods; track m.mod) {
+              <li>
+                <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+              </li>
+            } @empty {
+              <li class="muted">None of the currently working plugins lists fixed game versions.</li>
+            }
+          </ul>
+        }
+
+        <h2>All SKSE plugins ({{ dlls().length }})</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Plugin</th>
+              <th>Mod</th>
+              <th>Now</th>
+              @if (r.target) {
+                <th>Target</th>
+              }
+              <th>Type</th>
+              <th>Versions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (d of dlls(); track d.mod + d.file) {
+              <tr>
+                <td [title]="d.file">{{ d.name }}</td>
+                <td class="muted">{{ d.mod }}</td>
+                <td [class]="tone(d.state)" [title]="d.error ?? ''">{{ label(d.state) }}</td>
+                @if (r.target) {
+                  <td [class]="d.targetState ? tone(d.targetState) : ''">{{ d.targetState ? label(d.targetState) : '' }}</td>
+                }
+                <td class="muted">{{ kind(d) }}</td>
+                <td class="muted mono small">{{ d.compatibleVersions.join(', ') }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else if (!error()) {
+      <div class="center muted">{{ ws.analyzing() ? 'Analyzing…' : 'No analysis yet' }}</div>
+    }
+  `,
+  styles: `
+    :host {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-height: 0;
+    }
+    .page {
+      flex: 1;
+      overflow: auto;
+      padding: var(--st-space-3);
+      display: flex;
+      flex-direction: column;
+      gap: var(--st-space-2);
+    }
+    .summary {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: var(--st-space-3);
+    }
+    .box {
+      padding: var(--st-space-3);
+    }
+    p {
+      margin: 2px 0;
+    }
+    .counts,
+    .mods {
+      list-style: none;
+      margin: var(--st-space-1) 0 0;
+      padding: 0;
+    }
+    .mods li {
+      padding: 1px 0;
+    }
+    h2 {
+      margin-top: var(--st-space-2);
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+    }
+    th {
+      position: sticky;
+      top: 0;
+      background: var(--st-color-surface);
+      color: var(--st-color-fg-muted);
+      font-weight: 500;
+      text-align: left;
+      font-size: var(--st-font-size-small);
+    }
+    th,
+    td {
+      padding: 2px var(--st-space-2);
+      border-bottom: 1px solid var(--st-color-border);
+      white-space: nowrap;
+    }
+    .bad {
+      color: var(--st-color-danger);
+    }
+    .warn {
+      color: var(--st-color-warning);
+    }
+    .ok {
+      color: var(--st-color-success);
+    }
+    .small {
+      font-size: var(--st-font-size-small);
+    }
+    .center {
+      display: grid;
+      place-items: center;
+      flex: 1;
+    }
+  `,
+})
+export class SksePage {
+  readonly ws = inject(Workspace);
+  private readonly backend = inject(Backend);
+
+  readonly target = signal('next');
+  readonly problemsOnly = signal(false);
+  readonly report = signal<SkseReport | null>(null);
+  readonly error = signal('');
+  readonly dlls = computed(() => {
+    const r = this.report();
+    if (!r) return [];
+    const order = (d: SkseDll) => STATE_ORDER.indexOf(d.state) * 10 + (d.targetState ? STATE_ORDER.indexOf(d.targetState) : 9);
+    const list = this.problemsOnly()
+      ? r.dlls.filter((d) => isBroken(d.state) || (d.targetState && isBroken(d.targetState)))
+      : r.dlls.filter((d) => d.state !== 'NotAPlugin');
+    return [...list].sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
+  });
+
+  constructor() {
+    effect(() => {
+      const analysis = this.ws.analysis();
+      const target = this.target();
+      if (analysis) untracked(() => void this.load(target));
+    });
+  }
+
+  private async load(target: string) {
+    const s = this.ws.session();
+    if (!s) return;
+    try {
+      this.error.set('');
+      this.report.set(await (await this.backend.ready).skseReport(s.handle, target));
+    } catch (e) {
+      this.error.set((e as Error).message);
+    }
+  }
+
+  setTarget(v: string) {
+    this.target.set(v);
+  }
+
+  states(counts: Partial<Record<SkseState, number>>) {
+    return STATE_ORDER.filter((s) => counts[s]).map((state) => ({ state, count: counts[state] ?? 0 }));
+  }
+
+  label(s: SkseState): string {
+    return STATE_LABEL[s];
+  }
+
+  tone(s: SkseState): string {
+    if (isBroken(s)) return 'bad';
+    if (s === 'Unknown') return 'warn';
+    if (s === 'Compatible' || s === 'VersionIndependent') return 'ok';
+    return 'muted';
+  }
+
+  kind(d: SkseDll): string {
+    if (d.kind === 'legacy') return 'legacy (SE)';
+    if (d.kind === 'helper') return 'helper';
+    if (d.usesAddressLibrary) return 'Address Library';
+    if (d.signatureScanning) return 'signature scan';
+    return 'fixed versions';
+  }
+}
+
+function isBroken(s: SkseState): boolean {
+  return s === 'Incompatible' || s === 'MissingAddressLibrary' || s === 'Error';
+}

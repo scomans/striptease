@@ -1,15 +1,29 @@
-// Read-only mod list of an opened profile.
+// Mod list of an opened profile with state filters, tags and notes (PLAN 4.6.10).
 //
 // The backend holds the list; this page keeps a sparse cache of fetched rows and asks
 // for the chunks the VirtualList shows. Stale requests (fast scrolling, new filter)
 // are cancelled or ignored.
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 
-import type { ModConflicts, ModRow, OpenResult } from '../../shared/backend-api';
+import { type BackendApi, type ModDetails, ModFlag, type ModRow, type OpenResult, flagCount } from '../../shared/backend-api';
 import type { Client } from '../../shared/rpc';
-import type { BackendApi } from '../../shared/backend-api';
 import { Backend, Themes } from './services';
 import { type Range, VirtualList } from './virtual-list';
+import { Workspace } from './workspace';
+
+/** Quick filters above the list (a mod matches if it has any selected flag). */
+const CHIPS: { flag: number; label: string }[] = [
+  { flag: ModFlag.SkseBroken, label: 'SKSE broken' },
+  { flag: ModFlag.SkseBreaksOnUpdate, label: 'Breaks on update' },
+  { flag: ModFlag.PluginProblem, label: 'Plugin problems' },
+  { flag: ModFlag.Dirty, label: 'Dirty' },
+  { flag: ModFlag.LootWarning, label: 'LOOT' },
+  { flag: ModFlag.UpdateAvailable, label: 'Updates' },
+  { flag: ModFlag.Disabled, label: 'Disabled' },
+  { flag: ModFlag.Unused, label: 'Unused' },
+  { flag: ModFlag.HasNotes, label: 'Notes' },
+  { flag: ModFlag.HasTags, label: 'Tagged' },
+];
 
 const CHUNK = 100;
 
@@ -21,8 +35,21 @@ const CHUNK = 100;
     <div class="st-toolbar">
       <label class="filter">
         <span class="st-icon" style="--icon: var(--st-icon-search)"></span>
-        <input class="st-input" placeholder="Filter mods" [value]="filter()" (input)="setFilter($any($event.target).value)" />
+        <input
+          class="st-input"
+          placeholder="Filter: name, tag, note, plugin"
+          [value]="filter()"
+          (input)="setFilter($any($event.target).value)"
+        />
       </label>
+      <div class="chips">
+        @for (c of chips; track c.flag) {
+          @let n = chipCount(c.flag);
+          <button class="chip" [class.on]="has(flags(), c.flag)" [disabled]="!n && !has(flags(), c.flag)" (click)="toggleFlag(c.flag)">
+            {{ c.label }} <span class="muted">{{ n }}</span>
+          </button>
+        }
+      </div>
       <span class="muted">{{ visibleLabel() }}</span>
       <span class="st-spacer"></span>
       <span class="legend muted">
@@ -31,8 +58,8 @@ const CHUNK = 100;
       </span>
     </div>
     <div class="header cols" role="row">
-      <span class="c-prio">#</span><span class="c-name">Mod</span><span class="c-conf">Conflicts</span><span class="c-cat">Category</span
-      ><span class="c-ver">Version</span><span class="c-id">Nexus ID</span>
+      <span class="c-prio">#</span><span class="c-name">Mod</span><span class="c-conf">Conflicts</span><span class="c-state">State</span
+      ><span class="c-cat">Category / tags</span><span class="c-ver">Version</span><span class="c-id">Nexus ID</span>
     </div>
     <st-virtual-list class="list" [count]="count()" [rowHeight]="themes.rowHeight()" (rangeChange)="load($event)">
       <ng-template let-i>
@@ -60,7 +87,30 @@ const CHUNK = 100;
                   <span class="st-icon lose" style="--icon: var(--st-icon-lose)"></span>
                 }
               </span>
-              <span class="c-cat muted">{{ row.category ?? '' }}</span>
+              <span class="c-state">
+                @if (has(row.flags, F.SkseBroken)) {
+                  <span class="badge bad" title="An SKSE plugin does not load on the installed game">SKSE</span>
+                } @else if (has(row.flags, F.SkseBreaksOnUpdate)) {
+                  <span class="badge warn" title="An SKSE plugin breaks on the next game update">update</span>
+                }
+                @if (has(row.flags, F.PluginProblem)) {
+                  <span class="badge bad" title="Plugin with missing or late masters">plugin</span>
+                }
+                @if (has(row.flags, F.Dirty)) {
+                  <span class="badge warn" title="LOOT: dirty plugin">dirty</span>
+                } @else if (has(row.flags, F.LootWarning)) {
+                  <span class="badge warn" title="LOOT warning or error">LOOT</span>
+                }
+                @if (row.hasNotes) {
+                  <span class="badge" title="Has notes">note</span>
+                }
+              </span>
+              <span class="c-cat muted">
+                @for (t of row.tags; track t) {
+                  <span class="tag">{{ t }}</span>
+                }
+                {{ row.category ?? '' }}</span
+              >
               <span
                 class="c-ver"
                 [class.update]="row.updateAvailable"
@@ -83,12 +133,74 @@ const CHUNK = 100;
           <span class="st-spacer"></span>
           <button class="st-button ghost" (click)="selected.set(null)">Close</button>
         </div>
-        @if (conflicts(); as c) {
-          <div class="conflicts">
+        @if (details(); as d) {
+          <div class="grid3">
             <div>
-              <h3>Overwrites ({{ c.overwrites.length }})</h3>
+              <h3>Notes</h3>
+              <textarea class="st-input notes" rows="4" [value]="d.notes" (change)="saveNotes(d, $any($event.target).value)"></textarea>
+              <h3>Tags</h3>
+              <input
+                class="st-input tags"
+                placeholder="comma separated"
+                [value]="d.tags.join(', ')"
+                (change)="saveTags(d, $any($event.target).value)"
+              />
+              @if (d.meta.hasMo2Notes) {
+                <p class="muted small">MO2 has notes for this mod as well (meta.ini).</p>
+              }
+              @if (d.meta.installationFile) {
+                <p class="muted small">Installed from {{ d.meta.installationFile }}</p>
+              }
+            </div>
+            <div>
+              @if (d.findings; as f) {
+                <h3>Findings</h3>
+                <ul>
+                  @for (dll of f.dlls; track dll.file) {
+                    <li
+                      [class.bad]="isBroken(dll.state)"
+                      [class.warn]="dll.targetState && isBroken(dll.targetState) && !isBroken(dll.state)"
+                    >
+                      SKSE {{ dll.name }}: {{ dll.state
+                      }}{{ dll.targetState && dll.targetState !== dll.state ? ' → ' + dll.targetState + ' after update' : '' }}
+                    </li>
+                  }
+                  @for (p of f.plugins; track p.index) {
+                    @for (m of p.missingMasters; track m) {
+                      <li class="bad">{{ p.name }}: master {{ m }} missing</li>
+                    }
+                    @for (m of p.lateMasters; track m) {
+                      <li class="bad">{{ p.name }}: master {{ m }} loads later</li>
+                    }
+                    @if (p.error) {
+                      <li class="bad">{{ p.name }}: {{ p.error }}</li>
+                    }
+                    @if (p.loot; as l) {
+                      @for (msg of l.messages; track $index) {
+                        <li [class.bad]="msg.severity === 'Error'" [class.warn]="msg.severity === 'Warn'">{{ p.name }}: {{ msg.text }}</li>
+                      }
+                      @if (l.dirty.length) {
+                        <li class="warn">{{ p.name }}: dirty, clean with {{ l.dirty[0]?.utility }}</li>
+                      }
+                    }
+                  } @empty {
+                    @if (!f.dlls.length) {
+                      <li class="muted">No plugins or SKSE plugins.</li>
+                    }
+                  }
+                </ul>
+                <h3>Requires ({{ f.requires.length }})</h3>
+                <p class="small">{{ f.requires.join(', ') || '—' }}</p>
+                <h3>Required by ({{ f.requiredBy.length }})</h3>
+                <p class="small">{{ f.requiredBy.join(', ') || '—' }}</p>
+              } @else {
+                <p class="muted">Findings appear after the analysis.</p>
+              }
+            </div>
+            <div>
+              <h3>Overwrites ({{ d.overwrites.length }})</h3>
               <ul>
-                @for (p of c.overwrites; track p.name) {
+                @for (p of d.overwrites; track p.name) {
                   <li>
                     <span class="st-icon win" style="--icon: var(--st-icon-win)"></span>{{ p.name }}
                     <span class="muted">{{ p.files }}</span>
@@ -97,11 +209,9 @@ const CHUNK = 100;
                   <li class="muted">nothing</li>
                 }
               </ul>
-            </div>
-            <div>
-              <h3>Overwritten by ({{ c.overwrittenBy.length }})</h3>
+              <h3>Overwritten by ({{ d.overwrittenBy.length }})</h3>
               <ul>
-                @for (p of c.overwrittenBy; track p.name) {
+                @for (p of d.overwrittenBy; track p.name) {
                   <li>
                     <span class="st-icon lose" style="--icon: var(--st-icon-lose)"></span>{{ p.name }}
                     <span class="muted">{{ p.files }}</span>
@@ -140,7 +250,7 @@ const CHUNK = 100;
     }
     .cols {
       display: grid;
-      grid-template-columns: 56px minmax(200px, 1fr) 72px 180px 120px 80px;
+      grid-template-columns: 56px minmax(200px, 1fr) 72px 150px 200px 120px 80px;
       align-items: center;
       gap: var(--st-space-2);
       padding: 0 var(--st-space-3);
@@ -219,10 +329,79 @@ const CHUNK = 100;
       align-items: center;
       gap: var(--st-space-2);
     }
-    .conflicts {
+    .grid3 {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: 1fr 1.4fr 1fr;
       gap: var(--st-space-3);
+    }
+    .notes,
+    .tags {
+      width: 100%;
+    }
+    .notes {
+      height: auto;
+      padding: var(--st-space-1) var(--st-space-2);
+      resize: vertical;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 3px;
+    }
+    .chip {
+      height: 22px;
+      padding: 0 var(--st-space-2);
+      border: 1px solid var(--st-color-border);
+      border-radius: 11px;
+      background: transparent;
+      color: var(--st-color-fg);
+      font: inherit;
+      font-size: var(--st-font-size-small);
+      cursor: pointer;
+    }
+    .chip.on {
+      border-color: var(--st-color-accent);
+      background: color-mix(in srgb, var(--st-color-accent) 25%, transparent);
+    }
+    .chip:disabled {
+      color: var(--st-color-fg-disabled);
+      cursor: default;
+    }
+    .c-state {
+      display: flex;
+      gap: 3px;
+    }
+    .badge,
+    .tag {
+      padding: 0 5px;
+      border-radius: 8px;
+      background: var(--st-color-surface-2);
+      color: var(--st-color-fg-muted);
+      font-size: var(--st-font-size-small);
+    }
+    .tag {
+      margin-right: 3px;
+      color: var(--st-color-fg);
+    }
+    .badge.bad {
+      background: color-mix(in srgb, var(--st-color-danger) 25%, transparent);
+      color: var(--st-color-fg);
+    }
+    .badge.warn {
+      background: color-mix(in srgb, var(--st-color-warning) 25%, transparent);
+      color: var(--st-color-fg);
+    }
+    .bad {
+      color: var(--st-color-danger);
+    }
+    .warn {
+      color: var(--st-color-warning);
+    }
+    .small {
+      font-size: var(--st-font-size-small);
+    }
+    p {
+      margin: 2px 0;
     }
     h3 {
       margin: var(--st-space-2) 0 var(--st-space-1);
@@ -246,6 +425,9 @@ const CHUNK = 100;
 export class ModListPage {
   readonly themes = inject(Themes);
   private readonly backend = inject(Backend);
+  private readonly ws = inject(Workspace);
+  readonly F = ModFlag;
+  readonly chips = CHIPS;
 
   readonly session = input.required<OpenResult>();
   /** Fires once the first rows are in the DOM (used for measurements). */
@@ -255,8 +437,9 @@ export class ModListPage {
   readonly count = signal(0);
   readonly rows = signal<(ModRow | undefined)[]>([]);
   readonly filter = signal('');
+  readonly flags = signal(0);
   readonly selected = signal<ModRow | null>(null);
-  readonly conflicts = signal<ModConflicts | null>(null);
+  readonly details = signal<ModDetails | null>(null);
   readonly visibleLabel = computed(() => {
     const total = this.session().modCount;
     return this.count() === total ? `${total} mods` : `${this.count()} of ${total} mods`;
@@ -273,6 +456,36 @@ export class ModListPage {
       this.client = c;
       this.reset(this.session().modCount);
     });
+    // Filter requests from the dashboard, and fresh flags after an analysis.
+    effect(() => {
+      const req = this.ws.modFlagRequest();
+      if (!req) return;
+      untracked(() => {
+        this.ws.modFlagRequest.set(null);
+        this.flags.set(req.flags);
+        void this.applyFilter();
+      });
+    });
+    effect(() => {
+      if (this.ws.analysis()) untracked(() => void this.applyFilter(false));
+    });
+  }
+
+  has(flags: number, flag: number): boolean {
+    return (flags & flag) !== 0;
+  }
+
+  chipCount(flag: number): number {
+    return flagCount(this.ws.analysis()?.flagCounts ?? [], flag);
+  }
+
+  toggleFlag(flag: number) {
+    this.flags.update((f) => f ^ flag);
+    void this.applyFilter();
+  }
+
+  isBroken(state: string): boolean {
+    return state === 'Incompatible' || state === 'MissingAddressLibrary' || state === 'Error';
   }
 
   private reset(count: number) {
@@ -285,14 +498,21 @@ export class ModListPage {
     void this.load(this.lastRange.end > 0 ? this.lastRange : { start: 0, end: Math.min(count, 60) });
   }
 
-  async setFilter(text: string) {
+  setFilter(text: string) {
     this.filter.set(text);
+    void this.applyFilter();
+  }
+
+  /** Applies text and flags in the backend; `toTop` scrolls back to the first row. */
+  private async applyFilter(toTop = true) {
     const client = this.client ?? (await this.backend.ready);
     const gen = ++this.generation;
-    const n = await client.setModFilter(this.session().handle, text);
+    const n = await client.setModFilter(this.session().handle, this.filter(), this.flags());
     if (gen !== this.generation) return;
-    this.lastRange = { start: 0, end: 0 };
-    this.list().scrollToIndex(0);
+    if (toTop) {
+      this.lastRange = { start: 0, end: 0 };
+      this.list().scrollToIndex(0);
+    }
     this.reset(n);
   }
 
@@ -361,9 +581,34 @@ export class ModListPage {
 
   async select(row: ModRow) {
     this.selected.set(row);
-    this.conflicts.set(null);
+    this.details.set(null);
     const client = this.client ?? (await this.backend.ready);
-    const c = await client.modConflicts(this.session().handle, row.index);
-    if (this.selected()?.index === row.index) this.conflicts.set(c);
+    const d = await client.modDetails(this.session().handle, row.index);
+    if (this.selected()?.index === row.index) this.details.set(d);
+  }
+
+  async saveNotes(d: ModDetails, notes: string) {
+    const client = this.client ?? (await this.backend.ready);
+    await client.setModNotes(this.session().handle, d.index, notes);
+    await this.afterAnnotationChange(d.index);
+  }
+
+  async saveTags(d: ModDetails, text: string) {
+    const client = this.client ?? (await this.backend.ready);
+    const tags = text
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    await client.setModTags(this.session().handle, d.index, tags);
+    await this.afterAnnotationChange(d.index);
+  }
+
+  /** The backend re-applied the filter; reload rows, details and counts. */
+  private async afterAnnotationChange(index: number) {
+    const client = this.client ?? (await this.backend.ready);
+    const n = await client.setModFilter(this.session().handle, this.filter(), this.flags());
+    this.reset(n);
+    void this.ws.refreshCounts();
+    if (this.selected()?.index === index) this.details.set(await client.modDetails(this.session().handle, index));
   }
 }

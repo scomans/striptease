@@ -1,0 +1,156 @@
+// Project files for AI CLIs in the instance folder (PLAN 4.6.8):
+//   .mcp.json                       the striptease MCP server via the stdio bridge
+//   .claude/CLAUDE.md               rules for the assistant
+//   .claude/commands/*.md           ready-made tasks ("check after Skyrim update", …)
+//
+// Files the user edited are never overwritten: the hash of what we wrote last is kept
+// in `.claude/.striptease-files.json`; a file whose content no longer matches it is
+// left alone. In `.mcp.json` only our own `striptease` entry is replaced, other
+// servers stay. The token is not in any of these files: the bridge reads it from the
+// app's state file.
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import type { ProjectFilesResult } from '../shared/backend-api';
+import { writeAtomic } from './paths';
+
+const TRACK_FILE = join('.claude', '.striptease-files.json');
+
+const CLAUDE_MD = `# S.T.R.I.P.T.E.A.S.E. instance
+
+This folder is a Mod Organizer 2 instance for Skyrim, managed with S.T.R.I.P.T.E.A.S.E.
+The \`striptease\` MCP server gives you read access to its analysis: mods, file and record
+conflicts, plugins, the SKSE report, LOOT messages and overwrite markers.
+
+## Rules
+
+- Use the \`striptease\` MCP tools for facts. Run the deterministic checks first
+  (\`instance_summary\`, \`skse_report\`, \`list_plugins\`, \`loot_messages\`) and base your
+  conclusions on their results; say clearly when something is a guess.
+- Do not edit, move or delete files in this folder (mods, profiles, \`ModOrganizer.ini\`,
+  \`plugins.txt\`, \`modlist.txt\`). Changes go through change sets in the app, which come
+  in a later version; until then describe the change and let the user make it.
+- Do not start the game or tools; the user does that.
+- Ask when a decision depends on the user's preferences or the result is unclear.
+- Large instances have thousands of mods: use filters and paging (\`list_mods\`,
+  \`list_plugins\`) instead of listing everything.
+- Answer in the user's language.
+`;
+
+const CHECK_AFTER_UPDATE = `---
+description: Check which mods break after a Skyrim update
+argument-hint: "[game version, default: the next update]"
+---
+Check this instance for a Skyrim update. Target version: $ARGUMENTS (if empty: the
+next, still unknown update — use the target "next").
+
+1. Call \`instance_summary\` for the game version, the SKSE build and the Address Library.
+2. Call \`skse_report\` with the target. Separate:
+   - plugins that are broken **already now** (wrong SKSE build, missing Address Library),
+   - plugins that work now but **break on the target** (they list fixed game versions),
+   - version-independent plugins (Address Library / signature scanning) — usually fine
+     once the Address Library and SKSE for the new version are released.
+3. Group the affected plugins by mod and say what the user should watch for
+   (wait for an update, disable before updating, keep the game on the old version).
+4. If SKSE itself does not match the game, say so first: nothing SKSE-based runs then.
+
+Finish with a short list: "breaks now", "breaks after the update", "should survive".
+`;
+
+const CHECK_LOAD_ORDER = `---
+description: Check plugins and load order for problems
+---
+Check the plugins of this instance.
+
+1. \`instance_summary\` for an overview.
+2. \`list_plugins\` with mode \`problems\`: missing or late masters, unreadable plugins.
+3. \`loot_messages\` with minimum severity \`warning\`: LOOT warnings, errors, dirty plugins.
+4. For the most important findings, \`plugin_details\` (record conflicts, LOOT entry).
+
+Explain each problem in one or two sentences and suggest a fix (install the missing
+master, move a plugin, clean with xEdit, …). Do not change anything yourself.
+`;
+
+function sha(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+function readTrack(dir: string): Record<string, string> {
+  try {
+    return JSON.parse(readFileSync(join(dir, TRACK_FILE), 'utf8')) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+/** The `.mcp.json` entry for the bridge. */
+function mcpEntry(bridge: string, instanceDir: string) {
+  return { type: 'stdio', command: bridge, args: [], env: { STRIPTEASE_INSTANCE: instanceDir } };
+}
+
+export function writeProjectFiles(instanceDir: string, bridge: string | null): ProjectFilesResult {
+  if (!existsSync(join(instanceDir, 'ModOrganizer.ini'))) throw new Error(`not an MO2 instance: ${instanceDir}`);
+  const result: ProjectFilesResult = { written: [], unchanged: [], skipped: [] };
+  const track = readTrack(instanceDir);
+
+  // .mcp.json: merge our entry, keep everything else.
+  if (bridge) {
+    const file = join(instanceDir, '.mcp.json');
+    let config: { mcpServers?: Record<string, unknown> } = {};
+    let readable = true;
+    if (existsSync(file)) {
+      try {
+        config = JSON.parse(readFileSync(file, 'utf8')) as typeof config;
+      } catch {
+        readable = false;
+      }
+    }
+    if (!readable) {
+      result.skipped.push('.mcp.json');
+    } else {
+      const entry = mcpEntry(bridge, instanceDir);
+      if (JSON.stringify(config.mcpServers?.['striptease']) === JSON.stringify(entry)) {
+        result.unchanged.push('.mcp.json');
+      } else {
+        config.mcpServers = { ...config.mcpServers, striptease: entry };
+        writeAtomic(file, JSON.stringify(config, null, 2) + '\n');
+        result.written.push('.mcp.json');
+      }
+    }
+  }
+
+  const files: [string, string][] = [
+    [join('.claude', 'CLAUDE.md'), CLAUDE_MD],
+    [join('.claude', 'commands', 'check-after-update.md'), CHECK_AFTER_UPDATE],
+    [join('.claude', 'commands', 'check-load-order.md'), CHECK_LOAD_ORDER],
+  ];
+  for (const [rel, content] of files) {
+    const file = join(instanceDir, rel);
+    const want = sha(content);
+    if (existsSync(file)) {
+      const have = sha(readFileSync(file, 'utf8'));
+      if (have === want) {
+        result.unchanged.push(rel);
+        track[rel] = want;
+        continue;
+      }
+      if (track[rel] !== have) {
+        // Not what we wrote last time: the user changed it (or wrote it), keep it.
+        result.skipped.push(rel);
+        continue;
+      }
+    }
+    writeAtomic(file, content);
+    track[rel] = want;
+    result.written.push(rel);
+  }
+  writeAtomic(join(instanceDir, TRACK_FILE), JSON.stringify(track, null, 2) + '\n');
+  return result;
+}
+
+/** Command line that starts Claude Code with a project command. */
+export function claudeCommand(cli: string, command?: string): string {
+  const quote = (s: string) => (process.platform === 'win32' ? `& "${s}"` : `'${s.replaceAll("'", "'\\''")}'`);
+  return command ? `${quote(cli)} "${command}"` : quote(cli);
+}

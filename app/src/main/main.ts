@@ -65,7 +65,10 @@ async function createWindow() {
   win.once('ready-to-show', () => (headless ? win.showInactive() : win.show()));
 
   // Backend: utility process with a direct MessagePort to the renderer.
-  const backend = utilityProcess.fork(join(__dirname, 'utility.js'), [], { serviceName: 'striptease-backend' });
+  const backend = utilityProcess.fork(join(__dirname, 'utility.js'), [], {
+    serviceName: 'striptease-backend',
+    env: { ...process.env, STRIPTEASE_CONFIG_DIR: configDir() },
+  });
   let mcpInfo: McpInfo | undefined;
   backend.on('message', (m: { mcp?: McpInfo }) => {
     if (m.mcp) mcpInfo = m.mcp;
@@ -96,10 +99,14 @@ async function createWindow() {
   });
 
   // A fresh channel per page load, so reloading the window reconnects to the backend.
+  // The terminal gets a channel of its own, so its stream never waits behind list slices.
   win.webContents.on('did-finish-load', () => {
     const { port1, port2 } = new MessageChannelMain();
     backend.postMessage(null, [port2]);
     win.webContents.postMessage('backend-port', null, [port1]);
+    const term = new MessageChannelMain();
+    backend.postMessage({ kind: 'terminal' }, [term.port2]);
+    win.webContents.postMessage('terminal-port', null, [term.port1]);
   });
 
   const shotAfter = Number(process.env.STRIPTEASE_SCREENSHOT_AFTER_MS ?? 0);

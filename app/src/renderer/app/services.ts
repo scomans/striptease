@@ -5,7 +5,7 @@ import { ipcLink } from 'electron-trpc/renderer';
 
 import type { AppRouter } from '../../main/router';
 import type { ThemeInfo } from '../../shared/app-api';
-import type { BackendApi } from '../../shared/backend-api';
+import type { BackendApi, PtyEvent, TerminalApi, TerminalMessage } from '../../shared/backend-api';
 import { type Client, createClient } from '../../shared/rpc';
 
 @Injectable({ providedIn: 'root' })
@@ -13,27 +13,61 @@ export class Trpc {
   readonly client = createTRPCClient<AppRouter>({ links: [ipcLink()] });
 }
 
-function backendPort(): Promise<MessagePort> {
+/** Resolves with the MessagePort the preload forwards under `striptease:<name>`. */
+function windowPort(name: string): Promise<MessagePort> {
   return new Promise((resolve) => {
     window.addEventListener('message', function handler(e) {
-      if (e.data !== 'striptease:backend-port' || !e.ports[0]) return;
+      if (e.data !== `striptease:${name}` || !e.ports[0]) return;
       window.removeEventListener('message', handler);
       resolve(e.ports[0]);
     });
   });
 }
 
+// Listen right away: the ports arrive once the page has loaded, possibly before the
+// services that use them are created.
+const backendPort = windowPort('backend-port');
+const terminalPort = windowPort('terminal-port');
+
 /** Typed client for the backend in the utility process. */
 @Injectable({ providedIn: 'root' })
 export class Backend {
-  private readonly port = backendPort();
-  readonly ready: Promise<Client<BackendApi>> = this.port.then((port) => {
+  readonly ready: Promise<Client<BackendApi>> = backendPort.then((port) => {
     port.start();
     return createClient<BackendApi>({
       post: (m) => port.postMessage(m),
       onMessage: (h) => port.addEventListener('message', (e) => h(e.data)),
     });
   });
+}
+
+/** Pseudo terminals in the backend (own port) plus their output events. */
+@Injectable({ providedIn: 'root' })
+export class TerminalService {
+  private readonly listeners = new Map<number, (event: PtyEvent) => void>();
+  /** Buffered events of terminals whose listener is not registered yet. */
+  private readonly early = new Map<number, PtyEvent[]>();
+  readonly ready: Promise<Client<TerminalApi>> = terminalPort.then((port) => {
+    port.start();
+    port.addEventListener('message', (e) => {
+      const m = e.data as TerminalMessage;
+      if (m?.t !== 'pty') return;
+      const l = this.listeners.get(m.id);
+      if (l) l(m.event);
+      else this.early.set(m.id, [...(this.early.get(m.id) ?? []), m.event]);
+    });
+    return createClient<TerminalApi>({
+      post: (m) => port.postMessage(m),
+      onMessage: (h) => port.addEventListener('message', (e) => h(e.data)),
+    });
+  });
+
+  listen(id: number, listener: (event: PtyEvent) => void): () => void {
+    this.listeners.set(id, listener);
+    for (const ev of this.early.get(id) ?? []) listener(ev);
+    this.early.delete(id);
+    return () => this.listeners.delete(id);
+  }
 }
 
 const THEME_LINK_ID = 'st-theme';

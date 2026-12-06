@@ -1,7 +1,7 @@
 // tRPC router for Electron-specific, low-traffic calls (renderer ↔ main): dialogs,
 // app settings, instance list and themes. Backend work goes through the MessagePort RPC.
 import { initTRPC } from '@trpc/server';
-import { BrowserWindow, type OpenDialogOptions, app, dialog } from 'electron';
+import { BrowserWindow, type OpenDialogOptions, app, dialog, shell } from 'electron';
 import { z } from 'zod';
 
 import type { StartMode } from '../shared/app-api';
@@ -34,6 +34,14 @@ export function createRouter(deps: RouterDeps) {
       const opts: OpenDialogOptions = { title: input?.title, properties: ['openDirectory', 'createDirectory'] };
       const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
       return r.canceled ? null : (r.filePaths[0] ?? null);
+    }),
+
+    /** Opens a documentation link in the system browser (fixed list of hosts). */
+    openExternal: t.procedure.input(z.string().url()).mutation(async ({ input }) => {
+      const host = new URL(input).hostname;
+      const allowed = ['docs.anthropic.com', 'docs.claude.com', 'code.claude.com', 'github.com', 'loot.github.io', 'www.nexusmods.com'];
+      if (new URL(input).protocol !== 'https:' || !allowed.includes(host)) throw new Error(`not allowed: ${input}`);
+      await shell.openExternal(input);
     }),
 
     instances: t.router({
