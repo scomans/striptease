@@ -123,6 +123,149 @@ impl QtIniWriter {
     }
 }
 
+/// Edits QSettings INI text in place: only the touched keys change, every other line
+/// (order, comments, unknown sections, line endings) stays as it was. MO2 keeps its
+/// own settings in the same files, so rewriting them from a parsed model would lose data.
+#[derive(Debug, Clone)]
+pub struct IniEdit {
+    lines: Vec<String>,
+    crlf: bool,
+}
+
+impl IniEdit {
+    pub fn new(text: &str) -> Self {
+        let crlf = text.contains("\r\n");
+        let mut lines: Vec<String> = text
+            .split('\n')
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .collect();
+        if lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        Self { lines, crlf }
+    }
+
+    fn header(line: &str) -> Option<&str> {
+        let t = line.trim();
+        (t.starts_with('[') && t.ends_with(']')).then(|| &t[1..t.len() - 1])
+    }
+
+    /// Line range of a section's body (after the header up to the next header).
+    fn section_range(&self, section: &str) -> Option<(usize, usize)> {
+        let start = self
+            .lines
+            .iter()
+            .position(|l| Self::header(l) == Some(section))?
+            + 1;
+        let end = self.lines[start..]
+            .iter()
+            .position(|l| Self::header(l).is_some())
+            .map_or(self.lines.len(), |p| start + p);
+        Some((start, end))
+    }
+
+    fn key_of(line: &str) -> Option<&str> {
+        let t = line.trim_start();
+        if t.starts_with(';') || t.starts_with('#') {
+            return None;
+        }
+        t.split_once('=').map(|(k, _)| k.trim())
+    }
+
+    /// Sets `key` to an already escaped raw value (see [`escape_value`]), appending the
+    /// key (and the section) if missing.
+    pub fn set_raw(&mut self, section: &str, key: &str, raw: &str) -> &mut Self {
+        let line = format!("{key}={raw}");
+        match self.section_range(section) {
+            Some((start, end)) => {
+                if let Some(i) = (start..end).find(|&i| Self::key_of(&self.lines[i]) == Some(key)) {
+                    self.lines[i] = line;
+                } else {
+                    // Insert after the last non-empty line of the section.
+                    let mut at = end;
+                    while at > start && self.lines[at - 1].trim().is_empty() {
+                        at -= 1;
+                    }
+                    self.lines.insert(at, line);
+                }
+            }
+            None => {
+                if self.lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                    self.lines.push(String::new());
+                }
+                self.lines.push(format!("[{section}]"));
+                self.lines.push(line);
+            }
+        }
+        self
+    }
+
+    /// Sets a plain string value.
+    pub fn set(&mut self, section: &str, key: &str, value: &str) -> &mut Self {
+        self.set_raw(section, key, &escape_value(value))
+    }
+
+    /// Sets a value written as `@ByteArray(...)`.
+    pub fn set_byte_array(&mut self, section: &str, key: &str, value: &str) -> &mut Self {
+        let escaped = escape_value(value);
+        let inner = escaped
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or(&escaped)
+            .to_string();
+        self.set_raw(section, key, &format!("@ByteArray({inner})"))
+    }
+
+    /// Removes every key of `section` for which `pred(key)` is true.
+    pub fn remove_where(&mut self, section: &str, pred: impl Fn(&str) -> bool) -> &mut Self {
+        if let Some((start, end)) = self.section_range(section) {
+            let mut i = start;
+            let mut end = end;
+            while i < end {
+                if Self::key_of(&self.lines[i]).is_some_and(&pred) {
+                    self.lines.remove(i);
+                    end -= 1;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        self
+    }
+
+    pub fn remove(&mut self, section: &str, key: &str) -> &mut Self {
+        self.remove_where(section, |k| k == key)
+    }
+
+    /// Replaces a QSettings array (`size=N`, `i\field=value`) with `items`; each item
+    /// is a list of (field, raw value) pairs. Other keys of the section stay.
+    pub fn set_array(&mut self, section: &str, items: &[Vec<(String, String)>]) -> &mut Self {
+        self.remove_where(section, |k| {
+            k == "size"
+                || k.split_once('\\')
+                    .is_some_and(|(n, _)| n.parse::<u32>().is_ok())
+        });
+        for (i, item) in items.iter().enumerate() {
+            for (field, raw) in item {
+                self.set_raw(section, &format!("{}\\{field}", i + 1), raw);
+            }
+        }
+        self.set_raw(section, "size", &items.len().to_string())
+    }
+
+    pub fn finish(&self) -> String {
+        let nl = if self.crlf { "\r\n" } else { "\n" };
+        let mut out = self.lines.join(nl);
+        out.push_str(nl);
+        out
+    }
+}
+
+/// Escapes and, if needed, quotes a value the way QSettings writes it.
+pub fn escape(value: &str) -> String {
+    escape_value(value)
+}
+
 fn escape_value(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     let mut needs_quotes = value.starts_with(' ') || value.ends_with(' ');
@@ -257,5 +400,39 @@ quoted="a \"quoted\" value"
         let exes = ini.array("customExecutables");
         assert_eq!(exes.len(), 2);
         assert_eq!(exes[1]["title"], "SSEEdit");
+    }
+
+    #[test]
+    fn edits_in_place() {
+        let text = "[General]\r\ngameName=Skyrim\r\nselected_profile=@ByteArray(A)\r\n\r\n[Other]\r\nx=1\r\n";
+        let mut e = IniEdit::new(text);
+        e.set_byte_array("General", "selected_profile", "B")
+            .set("General", "new", "a,b")
+            .set("Fresh", "k", "v")
+            .remove("Other", "x");
+        let out = e.finish();
+        assert_eq!(
+            out,
+            "[General]\r\ngameName=Skyrim\r\nselected_profile=@ByteArray(B)\r\nnew=\"a,b\"\r\n\r\n[Other]\r\n\r\n[Fresh]\r\nk=v\r\n"
+        );
+        let ini = QtIni::parse(&out);
+        assert_eq!(ini.get("General", "selected_profile"), Some("B"));
+    }
+
+    #[test]
+    fn replaces_arrays() {
+        let mut e = IniEdit::new(SAMPLE);
+        e.set_array(
+            "customExecutables",
+            &[vec![
+                ("title".into(), "Only".into()),
+                ("binary".into(), "x.exe".into()),
+            ]],
+        );
+        let ini = QtIni::parse(&e.finish());
+        let exes = ini.array("customExecutables");
+        assert_eq!(exes.len(), 1);
+        assert_eq!(exes[0]["title"], "Only");
+        assert_eq!(ini.get("Notes", "quoted"), Some(r#"a "quoted" value"#));
     }
 }

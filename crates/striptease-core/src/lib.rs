@@ -3,10 +3,13 @@
 pub mod categories;
 pub mod fsutil;
 pub mod instance;
+pub mod layout;
+pub mod lock;
 pub mod meta;
 pub mod modlist;
 pub mod paths;
 pub mod pluginlist;
+pub mod profile;
 pub mod qtini;
 
 pub use categories::Category;

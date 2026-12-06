@@ -19,6 +19,8 @@ pub enum InstanceError {
     ProfileNotFound(String),
     #[error("{0} already contains an instance")]
     AlreadyExists(PathBuf),
+    #[error("{0}")]
+    Invalid(String),
     #[error("i/o error at {path}: {source}")]
     Io {
         path: PathBuf,
@@ -47,6 +49,12 @@ pub struct Executable {
     pub binary: PathBuf,
     pub arguments: String,
     pub working_directory: Option<PathBuf>,
+    /// Steam app id to set for the process (`SteamAppId`), empty = none.
+    pub steam_app_id: String,
+    /// Hidden in MO2's executable list.
+    pub hide: bool,
+    /// Shown in MO2's toolbar.
+    pub toolbar: bool,
 }
 
 /// Directory layout and settings of an instance.
@@ -101,6 +109,9 @@ impl Instance {
                         .get("workingDirectory")
                         .filter(|s| !s.is_empty())
                         .map(|s| from_mo2(s)),
+                    steam_app_id: e.get("steamAppID").cloned().unwrap_or_default(),
+                    hide: e.get("hide").is_some_and(|v| v == "true"),
+                    toolbar: e.get("toolbar").is_some_and(|v| v == "true"),
                 })
             })
             .collect();
@@ -154,6 +165,39 @@ impl Instance {
                 .map(|b| String::from_utf8_lossy(&b).into_owned())
         };
         (read("plugins.txt"), read("loadorder.txt"))
+    }
+
+    /// Writes the executables list (`[customExecutables]` in `ModOrganizer.ini`) the way
+    /// MO2 writes it: forward-slash Windows paths, `ownicon=true`.
+    pub fn write_executables(&mut self, exes: &[Executable]) -> Result<(), InstanceError> {
+        let path_value = |p: &Path| crate::qtini::escape(&to_mo2(p).replace('\\', "/"));
+        let b = |v: bool| if v { "true" } else { "false" }.to_string();
+        let items: Vec<Vec<(String, String)>> = exes
+            .iter()
+            .map(|e| {
+                vec![
+                    ("arguments".into(), crate::qtini::escape(&e.arguments)),
+                    ("binary".into(), path_value(&e.binary)),
+                    ("hide".into(), b(e.hide)),
+                    ("ownicon".into(), "true".into()),
+                    ("steamAppID".into(), crate::qtini::escape(&e.steam_app_id)),
+                    ("title".into(), crate::qtini::escape(&e.title)),
+                    ("toolbar".into(), b(e.toolbar)),
+                    (
+                        "workingDirectory".into(),
+                        e.working_directory
+                            .as_deref()
+                            .map(path_value)
+                            .unwrap_or_default(),
+                    ),
+                ]
+            })
+            .collect();
+        self.edit_ini(|ini| {
+            ini.set_array("customExecutables", &items);
+        })?;
+        self.executables = exes.to_vec();
+        Ok(())
     }
 
     pub fn mod_path(&self, name: &str) -> PathBuf {
@@ -256,6 +300,22 @@ mod tests {
         assert_eq!(inst.profiles().unwrap(), vec![DEFAULT_PROFILE.to_string()]);
         assert!(inst.mod_list(DEFAULT_PROFILE).unwrap().is_empty());
         assert!(inst.mods_dir.is_dir() && inst.overwrite_dir.is_dir());
+        let mut inst = inst;
+        inst.write_executables(&[Executable {
+            title: "SKSE".into(),
+            binary: game.join("skse64_loader.exe"),
+            arguments: "-a, b".into(),
+            working_directory: Some(game.clone()),
+            steam_app_id: String::new(),
+            hide: false,
+            toolbar: true,
+        }])
+        .unwrap();
+        let re = Instance::open(&inst.root).unwrap();
+        assert_eq!(re.executables.len(), 1);
+        assert_eq!(re.executables[0].binary, game.join("skse64_loader.exe"));
+        assert_eq!(re.executables[0].arguments, "-a, b");
+        assert!(re.executables[0].toolbar);
         assert!(matches!(
             Instance::create_portable(
                 &inst.root,
