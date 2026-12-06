@@ -1,11 +1,12 @@
-# skyrim-mo
+# S.T.R.I.P.T.E.A.S.E.
 
-> Working title
+> **S**kyrim **T**ool for **R**esolving **I**ncompatibilities, **P**lugins, **T**idying,
+> **E**nhancing & **A**utomatically **S**orting **E**verything
 
-A mod manager for **Skyrim SE/AE and Skyrim VR** in the style of Mod Organizer 2, with
+An AI-assisted mod manager for **Skyrim SE/AE and Skyrim VR** in the style of Mod Organizer 2, with
 an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
 
-- Reads and writes the MO2 instance format: existing instances and Wabbajack lists
+- Reads and writes the MO2 instance format: existing instances
   work without migration.
 - Windows: USVFS. Linux: hardlink staging + overlayfs, launched through Proton/Wine.
 
