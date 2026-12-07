@@ -14,6 +14,9 @@ import { Workspace } from './workspace';
  */
 const actedSets = signal<ReadonlySet<number>>(new Set());
 
+type PageTab = 'approval' | 'rules' | 'backups' | 'history';
+const pageTab = signal<PageTab>('approval');
+
 const SOURCE: Record<BackupInfo['source'], string> = {
   snapshot: 'S.T.R.I.P.T.E.A.S.E.',
   mo2: 'MO2 backup',
@@ -71,144 +74,159 @@ const KIND: Record<string, string> = {
         </button>
       </section>
 
-      <section>
-        <h2>Waiting for approval</h2>
-        @for (c of open(); track c.id) {
-          <st-change-set-card
-            [set]="c"
-            [requested]="requested().has(c.id)"
-            [working]="workingOf(c.id)"
-            [startTab]="acted().has(c.id) || applying().has(c.id) ? 'apply' : 'info'"
-            (act)="act(c, $event)"
-          />
-        } @empty {
-          <p class="muted">
-            Nothing to approve. Change sets appear here when Claude proposes changes (or you ask it to, e.g. with the buttons above).
-          </p>
-        }
-      </section>
-
-      <section>
-        <div class="head">
-          <h2>LOOT user rules</h2>
-          <span class="muted small">used by every LOOT sort of this app; stored in .striptease/loot-userlist.yaml</span>
-        </div>
-        @if (rules(); as r) {
-          @if (r.rules.length) {
-            <table class="st-card rules">
-              <thead>
-                <tr>
-                  <th>Plugin</th>
-                  <th>Loads after</th>
-                  <th>Group</th>
-                  <th>Reason</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (rule of r.rules; track rule.plugin) {
-                  <tr>
-                    <td class="mono">{{ rule.plugin }}</td>
-                    <td class="mono">{{ rule.loadAfter.join(', ') }}</td>
-                    <td>{{ rule.group }}</td>
-                    <td>
-                      {{ rule.reason }}
-                      <div class="muted small">
-                        {{ rule.source }}{{ rule.changeSet ? ' · change set #' + rule.changeSet : '' }} · {{ when(rule.addedAt) }}
-                      </div>
-                    </td>
-                    <td><button class="st-button ghost danger" (click)="removeRule(rule.plugin)">Remove</button></td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          } @else {
-            <p class="muted">No user rules. Claude adds them with a reason when it sorts plugins.</p>
-          }
-          @if (r.groupsError) {
-            <p class="muted small">LOOT groups: {{ r.groupsError }}</p>
-          }
-        }
-      </section>
-
-      <section>
-        <div class="head">
-          <h2>Backups</h2>
-          <span class="muted small">mod order, plugin order, separators, profile INIs and LOOT rules</span>
-          <span class="st-spacer"></span>
-          <button class="st-button primary" (click)="createBackup()">Create backup…</button>
-        </div>
-        @if (importOffer() > 0) {
-          <div class="st-card offer">
-            <span>MO2 Improved has {{ importOffer() }} snapshots of this profile. Import them as backups?</span>
-            <span class="st-spacer"></span>
-            <button class="st-button ghost" (click)="importSnapshots(false)">No</button>
-            <button class="st-button primary" (click)="importSnapshots(true)">Import</button>
-          </div>
-        }
-        <div class="filters">
-          @for (f of sourceFilters; track f.id) {
-            <label
-              ><input type="checkbox" [checked]="shownSources().has(f.id)" (change)="toggleSource(f.id)" /> {{ f.label }} ({{
-                sourceCount(f.id)
-              }})</label
-            >
-          }
-        </div>
-        <table class="st-card backups">
-          <tbody>
-            @for (b of shownBackups(); track b.id) {
-              <tr>
-                <td class="date" [title]="whenFull(b.createdAt)">{{ when(b.createdAt) }}</td>
-                <td>
-                  <strong>{{ b.name }}</strong>
-                  @if (b.note) {
-                    <div class="muted small">{{ b.note }}</div>
-                  }
-                </td>
-                <td class="muted small">
-                  {{ source[b.source] }}{{ b.kind ? ' · ' + kind[b.kind] : ''
-                  }}{{ b.changeSet ? ' · before change set #' + b.changeSet : '' }}
-                </td>
-                <td class="muted small">
-                  @if (b.mods !== null) {
-                    {{ b.modsActive }}/{{ b.mods }} mods
-                  }
-                  @if (b.plugins !== null) {
-                    · {{ b.pluginsActive }}/{{ b.plugins }} plugins
-                  }
-                </td>
-                <td class="actions">
-                  <button class="st-button" (click)="restore(b)">Compare / restore…</button>
-                  @if (b.editable) {
-                    <button class="st-button ghost" (click)="edit(b)">Rename</button>
-                    <button class="st-button ghost danger" (click)="remove(b)">Remove</button>
-                  }
-                </td>
-              </tr>
-            } @empty {
-              <tr>
-                <td class="muted">No backups.</td>
-              </tr>
+      <nav class="tabs" role="tablist">
+        @for (t of tabs; track t.id) {
+          <button role="tab" [class.on]="tab() === t.id" [attr.aria-selected]="tab() === t.id" (click)="tab.set(t.id)">
+            {{ t.label }}
+            @if (tabCount(t.id); as n) {
+              <span class="count" [class.hot]="t.id === 'approval' && requested().size">{{ n }}</span>
             }
-          </tbody>
-        </table>
-      </section>
-
-      <section>
-        <h2>History</h2>
-        @for (c of history(); track c.id) {
-          <st-change-set-card
-            [set]="c"
-            [working]="workingOf(c.id)"
-            [startTab]="acted().has(c.id) ? 'apply' : 'info'"
-            [expanded]="acted().has(c.id)"
-            (act)="act(c, $event)"
-          />
-        } @empty {
-          <p class="muted">No decided change sets yet.</p>
+          </button>
         }
-      </section>
+      </nav>
+
+      @if (tab() === 'approval') {
+        <section>
+          @for (c of open(); track c.id) {
+            <st-change-set-card
+              [set]="c"
+              [requested]="requested().has(c.id)"
+              [working]="workingOf(c.id)"
+              [startTab]="acted().has(c.id) || applying().has(c.id) ? 'apply' : 'info'"
+              (act)="act(c, $event)"
+            />
+          } @empty {
+            <p class="muted">
+              Nothing to approve. Change sets appear here when Claude proposes changes (or you ask it to, e.g. with the buttons above).
+            </p>
+          }
+        </section>
+      }
+
+      @if (tab() === 'rules') {
+        <section>
+          <div class="head">
+            <span class="muted small">used by every LOOT sort of this app; stored in .striptease/loot-userlist.yaml</span>
+          </div>
+          @if (rules(); as r) {
+            @if (r.rules.length) {
+              <table class="st-card rules">
+                <thead>
+                  <tr>
+                    <th>Plugin</th>
+                    <th>Loads after</th>
+                    <th>Group</th>
+                    <th>Reason</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (rule of r.rules; track rule.plugin) {
+                    <tr>
+                      <td class="mono">{{ rule.plugin }}</td>
+                      <td class="mono">{{ rule.loadAfter.join(', ') }}</td>
+                      <td>{{ rule.group }}</td>
+                      <td>
+                        {{ rule.reason }}
+                        <div class="muted small">
+                          {{ rule.source }}{{ rule.changeSet ? ' · change set #' + rule.changeSet : '' }} · {{ when(rule.addedAt) }}
+                        </div>
+                      </td>
+                      <td><button class="st-button ghost danger" (click)="removeRule(rule.plugin)">Remove</button></td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            } @else {
+              <p class="muted">No user rules. Claude adds them with a reason when it sorts plugins.</p>
+            }
+            @if (r.groupsError) {
+              <p class="muted small">LOOT groups: {{ r.groupsError }}</p>
+            }
+          }
+        </section>
+      }
+
+      @if (tab() === 'backups') {
+        <section>
+          <div class="head">
+            <span class="muted small">mod order, plugin order, separators, profile INIs and LOOT rules</span>
+            <span class="st-spacer"></span>
+            <button class="st-button primary" (click)="createBackup()">Create backup…</button>
+          </div>
+          @if (importOffer() > 0) {
+            <div class="st-card offer">
+              <span>MO2 Improved has {{ importOffer() }} snapshots of this profile. Import them as backups?</span>
+              <span class="st-spacer"></span>
+              <button class="st-button ghost" (click)="importSnapshots(false)">No</button>
+              <button class="st-button primary" (click)="importSnapshots(true)">Import</button>
+            </div>
+          }
+          <div class="filters">
+            @for (f of sourceFilters; track f.id) {
+              <label
+                ><input type="checkbox" [checked]="shownSources().has(f.id)" (change)="toggleSource(f.id)" /> {{ f.label }} ({{
+                  sourceCount(f.id)
+                }})</label
+              >
+            }
+          </div>
+          <table class="st-card backups">
+            <tbody>
+              @for (b of shownBackups(); track b.id) {
+                <tr>
+                  <td class="date" [title]="whenFull(b.createdAt)">{{ when(b.createdAt) }}</td>
+                  <td>
+                    <strong>{{ b.name }}</strong>
+                    @if (b.note) {
+                      <div class="muted small">{{ b.note }}</div>
+                    }
+                  </td>
+                  <td class="muted small">
+                    {{ source[b.source] }}{{ b.kind ? ' · ' + kind[b.kind] : ''
+                    }}{{ b.changeSet ? ' · before change set #' + b.changeSet : '' }}
+                  </td>
+                  <td class="muted small">
+                    @if (b.mods !== null) {
+                      {{ b.modsActive }}/{{ b.mods }} mods
+                    }
+                    @if (b.plugins !== null) {
+                      · {{ b.pluginsActive }}/{{ b.plugins }} plugins
+                    }
+                  </td>
+                  <td class="actions">
+                    <button class="st-button" (click)="restore(b)">Compare / restore…</button>
+                    @if (b.editable) {
+                      <button class="st-button ghost" (click)="edit(b)">Rename</button>
+                      <button class="st-button ghost danger" (click)="remove(b)">Remove</button>
+                    }
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td class="muted">No backups.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </section>
+      }
+
+      @if (tab() === 'history') {
+        <section>
+          @for (c of history(); track c.id) {
+            <st-change-set-card
+              [set]="c"
+              [working]="workingOf(c.id)"
+              [startTab]="acted().has(c.id) ? 'apply' : 'info'"
+              [expanded]="acted().has(c.id)"
+              (act)="act(c, $event)"
+            />
+          } @empty {
+            <p class="muted">No decided change sets yet.</p>
+          }
+        </section>
+      }
     </div>
   `,
   styles: `
@@ -224,6 +242,39 @@ const KIND: Record<string, string> = {
       max-width: 1100px;
       margin: 0 auto;
       padding: var(--st-space-3);
+    }
+    .tabs {
+      display: flex;
+      gap: 2px;
+      border-bottom: 1px solid var(--st-color-border);
+      margin-bottom: calc(-1 * var(--st-space-2));
+    }
+    .tabs button {
+      all: unset;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-bottom: 2px solid transparent;
+      color: var(--st-color-fg-muted);
+      cursor: pointer;
+    }
+    .tabs button:hover {
+      color: var(--st-color-fg);
+    }
+    .tabs button.on {
+      border-bottom-color: var(--st-color-accent);
+      color: var(--st-color-fg);
+    }
+    .count {
+      padding: 0 6px;
+      border-radius: 8px;
+      background: var(--st-color-surface-2);
+      font-size: 10px;
+    }
+    .count.hot {
+      background: var(--st-color-accent);
+      color: var(--st-color-accent-fg);
     }
     section {
       display: flex;
@@ -314,6 +365,13 @@ export class ChangesPage {
       untracked(() => void this.reload());
     });
     void this.loadOffer();
+    // The AI asks for a decision: show it.
+    let asked = 0;
+    effect(() => {
+      const n = this.requested().size;
+      if (n > asked) this.tab.set('approval');
+      asked = n;
+    });
     // A running apply shows its result on the Apply tab afterwards, too.
     effect(() => {
       const running = this.applying();
@@ -377,6 +435,26 @@ export class ChangesPage {
   /** Change sets with a running action (their card shows progress). */
   readonly working = signal<ReadonlyMap<number, ChangeAction>>(new Map());
   readonly acted = actedSets;
+  readonly tabs: { id: PageTab; label: string }[] = [
+    { id: 'approval', label: 'Waiting for approval' },
+    { id: 'rules', label: 'LOOT user rules' },
+    { id: 'backups', label: 'Backups' },
+    { id: 'history', label: 'History' },
+  ];
+  /** The open tab (kept when the page is left and opened again). */
+  readonly tab = pageTab;
+  tabCount(id: PageTab): number {
+    switch (id) {
+      case 'approval':
+        return this.open().length;
+      case 'rules':
+        return this.rules()?.rules.length ?? 0;
+      case 'backups':
+        return this.shownBackups().length;
+      case 'history':
+        return 0;
+    }
+  }
   /** Change sets the backend is applying (also those started elsewhere or before a page switch). */
   readonly applying = computed(() => new Set((this.ws.ai()?.applying ?? []).map((a) => a.id)));
   workingOf(id: number): ChangeAction | null {
