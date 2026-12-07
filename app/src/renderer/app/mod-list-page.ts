@@ -39,7 +39,9 @@ import type { Client } from '../../shared/rpc';
 import { Dialogs, IgnoredConflictsDialog, validateModName } from './dialogs';
 import type { DownloadDrag, DownloadsActions } from './downloads-panel';
 import { FomodReviewDialog, Installer, type Placement, ReconstructResultDialog } from './install-ui';
+import { MenuAt } from './menu-at';
 import { ModDetailsPanel } from './mod-details';
+import { ModUpdates } from './mod-updates';
 import { JumpDialog, LayoutImportDialog, ModHoverCard, MoveDialog, type MoveTarget, separatorTitle } from './mod-overlays';
 import { Backend, Themes, Trpc } from './services';
 import { type Range, VirtualList } from './virtual-list';
@@ -131,7 +133,7 @@ interface MenuState {
 @Component({
   selector: 'st-mod-list-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VirtualList, ModDetailsPanel, ModHoverCard, NgComponentOutlet],
+  imports: [VirtualList, ModDetailsPanel, ModHoverCard, NgComponentOutlet, MenuAt],
   template: `
     <div class="st-toolbar">
       <button class="st-button ghost icon" title="Collapse all separators" aria-label="Collapse all" (click)="collapseAll(true)">
@@ -468,7 +470,7 @@ interface MenuState {
     }
     @if (menu(); as m) {
       <div class="menu-backdrop" (mousedown)="menu.set(null)" (contextmenu)="$event.preventDefault(); menu.set(null)"></div>
-      <div class="menu" role="menu" [style.left.px]="m.x" [style.top.px]="m.y">
+      <div class="menu" role="menu" [stMenuAt]="m">
         @if (m.sub === 'profiles') {
           <div class="menu-head muted">Take the order of…</div>
           @for (p of otherProfiles(); track p) {
@@ -508,6 +510,16 @@ interface MenuState {
           <button role="menuitem" [disabled]="readOnly() || n !== 1" (click)="act(rename(m.row))">Rename… <kbd>F2</kbd></button>
           @if (!m.row.separator && m.row.state !== 'Unmanaged') {
             <button role="menuitem" [disabled]="readOnly() || n !== 1" (click)="act(reinstall(m.row))">Reinstall…</button>
+            @if (updatable(m.indices); as u) {
+              <button
+                role="menuitem"
+                [disabled]="readOnly() || updater.busy()"
+                title="Download the newest file from Nexus and replace the mod (undoable)"
+                (click)="act(updateMods(m.indices))"
+              >
+                Update{{ u > 1 ? ' (' + u + ')' : n === 1 ? ' to ' + m.row.newestVersion : '' }}
+              </button>
+            }
             @if (m.row.nexusId) {
               <button role="menuitem" title="Download the installed Nexus files again (Nexus Premium)" (click)="act(redownload(m.indices))">
                 Download again{{ many }}
@@ -992,6 +1004,7 @@ export class ModListPage implements AfterViewInit {
   private readonly destroyRef = inject(DestroyRef);
   readonly ws = inject(Workspace);
   readonly installer = inject(Installer);
+  readonly updater = inject(ModUpdates);
   readonly F = ModFlag;
   readonly chips = CHIPS;
   readonly columns = MOD_COLUMNS;
@@ -1689,6 +1702,34 @@ export class ModListPage implements AfterViewInit {
     if (r.queued.length && !this.downloadsOpen()) this.toggleDownloads();
   }
 
+  /** How many of the mods have an update (0: none). */
+  updatable(indices: number[]): number {
+    return indices.filter((i) => this.rowByIndex(i)?.updateAvailable).length;
+  }
+
+  /**
+   * Updates the mods from the context menu to their best candidate file. Progress shows
+   * here; when something needs attention (installer choices, no matching file, failure),
+   * the Updates page lists the results.
+   */
+  async updateMods(indices: number[]) {
+    const want = indices.filter((i) => this.rowByIndex(i)?.updateAvailable);
+    if (!want.length) return;
+    const names = want.map((i) => this.rowByIndex(i)?.name ?? '');
+    this.installer.busy.set(want.length === 1 ? `Updating ${names[0]}…` : `Updating ${want.length} mods…`);
+    let r: Awaited<ReturnType<ModUpdates['updateIndices']>> | undefined;
+    try {
+      r = await this.ws.edit(() => this.updater.updateIndices(this.session().handle, want));
+    } finally {
+      this.installer.busy.set('');
+    }
+    if (!r) return;
+    const problems = this.updater.error() || r.results.some((u) => u.skipped || u.needsChoices);
+    if (r.notUpdatable.length)
+      this.ws.editError.set(`No file on Nexus matches the installed one, update by hand on the Updates page: ${r.notUpdatable.join(', ')}`);
+    if (problems) this.ws.page.set('updates');
+  }
+
   async openNexus(modId: number) {
     await this.trpcClient.openExternal.mutate(`https://www.nexusmods.com/skyrimspecialedition/mods/${modId}`);
   }
@@ -1815,9 +1856,7 @@ export class ModListPage implements AfterViewInit {
       this.selection.set(sel);
       this.anchor = pos;
     }
-    const x = Math.min(e.clientX, window.innerWidth - 290);
-    const y = Math.min(e.clientY, window.innerHeight - 520);
-    this.menu.set({ x, y: Math.max(4, y), row, indices: [...sel].sort((a, b) => a - b) });
+    this.menu.set({ x: e.clientX, y: e.clientY, row, indices: [...sel].sort((a, b) => a - b) });
   }
 
   // ----- hover card ------------------------------------------------------------------

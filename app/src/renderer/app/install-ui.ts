@@ -2,7 +2,18 @@
 // choices (green: chosen last time, yellow: differs from last time), the list of
 // installer options to review, and the service that runs installs one after another.
 import { DialogRef, DIALOG_DATA } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, ElementRef, Injectable, afterRenderEffect, computed, effect, inject, signal, untracked } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  Injectable,
+  afterRenderEffect,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 
 import type {
   AddPluginsResult,
@@ -713,6 +724,12 @@ export class FomodWizardDialog {
         this.suggestion.set(sg);
         this.useSuggestion();
       });
+    });
+    // Images of the step being shown: also when moving to another step (Next, Back, the
+    // step list), not only after the selection was evaluated.
+    effect(() => {
+      this.current();
+      untracked(() => void this.loadImages());
     });
     for (const [s, g, p, on] of this.view.previous?.marks ?? []) this.marks.set(`${s}:${g}:${p}`, on);
     if (this.suggestion()) this.useSuggestion();

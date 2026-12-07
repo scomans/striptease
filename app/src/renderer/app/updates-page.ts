@@ -5,8 +5,10 @@
 // hands the judgement to the AI CLI (/update-mods), which proposes a change set.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
-import type { AppliedUpdate, ChangeOp, ModUpdate, UpdateCheckResult, UpdateRisk } from '../../shared/backend-api';
+import type { ModUpdate, UpdateCheckResult, UpdateRisk } from '../../shared/backend-api';
 import { Installer } from './install-ui';
+import { ModUpdates } from './mod-updates';
+import { SafeHtmlPipe } from './safe-html';
 import { Nexus } from './nexus-service';
 import { Backend, Themes, Trpc } from './services';
 import { VirtualList } from './virtual-list';
@@ -44,7 +46,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
 @Component({
   selector: 'st-updates-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VirtualList, ApplyProgress],
+  imports: [VirtualList, ApplyProgress, SafeHtmlPipe],
   template: `
     <div class="st-toolbar">
       <button class="st-button primary" [disabled]="checking() || !nexus.status()?.hasKey" (click)="check(false)">
@@ -117,6 +119,9 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
     }
     @if (error()) {
       <div class="st-banner">{{ error() }}</div>
+    }
+    @if (updater.error(); as e) {
+      <div class="st-banner">{{ e }}</div>
     }
     @if (ws.editError(); as e) {
       <div class="st-banner">{{ e }}</div>
@@ -249,6 +254,14 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
                 }
               </span>
               <span class="c-act">
+                <button
+                  class="st-button"
+                  [disabled]="!!blocked(m) || readOnly() || busy()"
+                  [title]="blocked(m) || 'Update this mod now to the file chosen in this row'"
+                  (click)="updateOne(m)"
+                >
+                  Update
+                </button>
                 <button class="st-button ghost" title="Open on Nexus" (click)="openPage(m.url)">↗</button>
                 <button class="st-button ghost" [title]="m.ignored ? 'Show this update again' : 'Ignore this version'" (click)="ignore(m)">
                   {{ m.ignored ? 'Unignore' : 'Ignore' }}
@@ -291,7 +304,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
               <strong>{{ c[0] }}</strong>
               <ul>
                 @for (l of c[1]; track $index) {
-                  <li>{{ l }}</li>
+                  <li [innerHTML]="l | stSafeHtml"></li>
                 }
               </ul>
             </div>
@@ -333,7 +346,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
     }
     .cols {
       display: grid;
-      grid-template-columns: 28px minmax(160px, 2fr) minmax(120px, 1fr) minmax(170px, 1.4fr) minmax(200px, 2fr) 130px;
+      grid-template-columns: 28px minmax(160px, 2fr) minmax(120px, 1fr) minmax(170px, 1.4fr) minmax(200px, 2fr) 200px;
       align-items: center;
       gap: var(--st-space-2);
       box-sizing: border-box;
@@ -427,6 +440,14 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
     .log ul {
       margin: 2px 0 0;
       padding-left: 1.2em;
+    }
+    .log li p,
+    .log li ul,
+    .log li ol {
+      margin: 0;
+    }
+    .log li a {
+      color: var(--st-color-accent);
     }
     .filters {
       display: flex;
@@ -600,12 +621,11 @@ export class UpdatesPage {
   readonly progress = signal('');
   readonly lastCheck = signal<UpdateCheckResult | null>(null);
   readonly error = signal('');
-  readonly busy = signal(false);
-  readonly results = signal<AppliedUpdate[]>([]);
-  /** The mod being installed by hand (installer dialogs, then the install). */
-  readonly installing = signal('');
-  /** The running or last update run: the mods with their versions (from → to). */
-  readonly run = signal<{ mods: Map<string, { modId: number; fileId: number; from: string; to: string }> } | null>(null);
+  readonly updater = inject(ModUpdates);
+  readonly busy = this.updater.busy;
+  readonly results = this.updater.results;
+  readonly installing = this.updater.installing;
+  readonly run = this.updater.run;
   /**
    * A change set being applied that this page did not start here (the Changes page, the
    * AI, or a run started before the page was left): its progress, from the backend.
@@ -683,6 +703,7 @@ export class UpdatesPage {
     effect(() => {
       this.ws.session();
       this.ws.editSeq();
+      this.updater.seq();
       untracked(() => void this.load());
     });
   }
@@ -828,69 +849,31 @@ export class UpdatesPage {
     await this.load();
   }
 
-  /**
-   * Updates the selected mods as one change set by the user: the app downloads the files
-   * (Premium; free accounts get queue items that wait for "Mod Manager Download"),
-   * replaces the mod folders (old ones to the trash) and keeps it undoable.
-   */
+  /** Updates the selected mods as one change set (see `ModUpdates`). */
   async updateSelected() {
-    const s = this.ws.session();
-    if (!s) return;
     const sel = this.selected();
-    const ops: ChangeOp[] = [];
-    for (const m of this.all()) {
-      const fileId = sel.has(m.index) ? this.chosen(m) : null;
-      if (fileId === null) continue;
-      const c = m.candidates.find((x) => x.file.fileId === fileId);
-      ops.push({
-        op: 'updateMod',
-        mod: m.name,
-        modId: m.modId,
-        fileId,
-        version: c ? c.file.version || c.file.modVersion : m.newestVersion,
-        risk: m.risk,
-      });
-    }
-    if (!ops.length) return;
-    const mods = new Map<string, { modId: number; fileId: number; from: string; to: string }>();
-    for (const o of ops) {
-      if (o.op !== 'updateMod') continue;
-      const m = this.all().find((x) => x.name === o.mod);
-      mods.set(o.mod, { modId: o.modId, fileId: o.fileId, from: m?.version ?? '', to: o.version ?? '' });
-    }
-    this.results.set([]);
-    this.run.set({ mods });
-    this.busy.set(true);
-    try {
-      const title = ops.length === 1 ? `Update ${ops[0]!.op === 'updateMod' ? ops[0]!.mod : ''}` : `Update ${ops.length} mods`;
-      const cs = await this.ws.aiAction(async () => (await this.backend.ready).userChange(s.instanceDir, s.profile, title, ops));
-      if (cs?.status === 'failed') this.error.set(cs.error ?? 'The update failed and was rolled back.');
-      this.results.set(cs?.result?.updates ?? []);
-      this.selected.set(new Set());
-      this.installer.downloadsSeq.update((n) => n + 1);
-      await this.ws.refreshCounts();
-      await this.load();
-    } finally {
-      this.busy.set(false);
-      if (!this.results().length) this.run.set(null);
-    }
+    const mods = this.all()
+      .filter((m) => sel.has(m.index))
+      .map((mod) => ({ mod, fileId: this.chosen(mod) }));
+    await this.updater.update(mods);
+    this.selected.set(new Set());
+  }
+
+  /** One click in a row: updates just this mod to the file chosen in its row. */
+  async updateOne(m: ModUpdate) {
+    await this.updater.update([{ mod: m, fileId: this.chosen(m) }]);
+    this.selected.update((s) => {
+      const n = new Set(s);
+      n.delete(m.index);
+      return n;
+    });
   }
 
   dismissRun() {
-    this.results.set([]);
-    this.run.set(null);
+    this.updater.dismiss();
   }
 
-  /** An update whose FOMOD installer needs new choices: the normal install dialog. */
-  async installByHand(r: AppliedUpdate) {
-    if (!r.file) return;
-    this.installing.set(r.mod);
-    try {
-      const done = await this.installer.installUpdate(r.file, r.mod);
-      if (done) this.results.update((l) => l.map((x) => (x === r ? { ...x, needsChoices: undefined } : x)));
-    } finally {
-      this.installing.set('');
-      await this.load();
-    }
+  installByHand(r: Parameters<ModUpdates['installByHand']>[0]) {
+    void this.updater.installByHand(r);
   }
 }

@@ -94,6 +94,17 @@ h2 {
   background: var(--st-color-accent-hover);
 }
 
+/* A disabled primary button keeps only a hint of the accent and the disabled text. */
+.st-button.primary:disabled {
+  border-color: var(--st-color-border);
+  background: color-mix(in srgb, var(--st-color-accent) 15%, var(--st-color-surface-2));
+  color: var(--st-color-fg-disabled);
+}
+
+.st-button:disabled.st-claude::before {
+  opacity: 0.45;
+}
+
 .st-button.ghost {
   border-color: transparent;
   background: transparent;
@@ -202,7 +213,8 @@ body .cdk-overlay-backdrop {
   height: 1em;
   margin-right: 0.25em;
   vertical-align: -0.15em;
-  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='2.2' fill='%23D97757'/><path fill='%23D97757' stroke='%23D97757' stroke-width='0.6' stroke-linejoin='round' d='M12.78 10.80L12.45 1.50L11.55 1.50L11.22 10.80ZM13.30 11.41L16.97 5.09L16.22 4.61L12.00 10.57ZM13.41 12.21L21.28 8.26L20.91 7.44L12.77 10.80ZM13.08 12.94L20.84 13.73L20.97 12.84L13.30 11.40ZM12.40 13.37L19.87 19.41L20.46 18.73L13.41 12.20ZM11.59 13.37L13.88 19.99L14.74 19.74L13.08 12.93ZM10.92 12.93L8.81 21.28L9.67 21.53L12.41 13.37ZM10.59 12.20L4.75 17.68L5.34 18.36L11.60 13.37ZM10.70 11.40L1.64 13.03L1.77 13.93L10.92 12.94ZM11.23 10.80L4.36 8.02L3.99 8.84L10.59 12.21ZM12.00 10.57L7.19 3.68L6.43 4.17L10.70 11.41Z'/></svg>") center / contain no-repeat;
+  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><circle cx='12' cy='12' r='2.2' fill='%23D97757'/><path fill='%23D97757' stroke='%23D97757' stroke-width='0.6' stroke-linejoin='round' d='M12.78 10.80L12.45 1.50L11.55 1.50L11.22 10.80ZM13.30 11.41L16.97 5.09L16.22 4.61L12.00 10.57ZM13.41 12.21L21.28 8.26L20.91 7.44L12.77 10.80ZM13.08 12.94L20.84 13.73L20.97 12.84L13.30 11.40ZM12.40 13.37L19.87 19.41L20.46 18.73L13.41 12.20ZM11.59 13.37L13.88 19.99L14.74 19.74L13.08 12.93ZM10.92 12.93L8.81 21.28L9.67 21.53L12.41 13.37ZM10.59 12.20L4.75 17.68L5.34 18.36L11.60 13.37ZM10.70 11.40L1.64 13.03L1.77 13.93L10.92 12.94ZM11.23 10.80L4.36 8.02L3.99 8.84L10.59 12.21ZM12.00 10.57L7.19 3.68L6.43 4.17L10.70 11.41Z'/></svg>")
+    center / contain no-repeat;
 }
 
 /* Buttons space their content with a gap already; the mark sits a bit closer to the edge. */

@@ -24,6 +24,7 @@ import { Dialogs } from './dialogs';
 import { formatSize } from './install-ui';
 import { Nexus } from './nexus-service';
 import { Backend, Themes, Trpc } from './services';
+import { MenuAt } from './menu-at';
 import { VirtualList } from './virtual-list';
 
 export interface DownloadDrag {
@@ -81,7 +82,7 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
 @Component({
   selector: 'st-downloads-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VirtualList, NgComponentOutlet],
+  imports: [VirtualList, NgComponentOutlet, MenuAt],
   host: { '[style.width.px]': 'width()' },
   template: `
     <div class="grip" title="Drag to resize, double-click to reset" (pointerdown)="startResize($event)" (dblclick)="resetWidth()"></div>
@@ -199,7 +200,7 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
     }
     @if (menu(); as m) {
       <div class="menu-backdrop" (mousedown)="menu.set(null)" (contextmenu)="$event.preventDefault(); menu.set(null)"></div>
-      <div class="menu" role="menu" [style.left.px]="m.x" [style.top.px]="m.y">
+      <div class="menu" role="menu" [stMenuAt]="m">
         @let n = m.files.length;
         @let many = n > 1 ? ' (' + n + ')' : '';
         <button role="menuitem" [disabled]="readOnly()" (click)="act(m, (m) => actions().install(m.files))">Install{{ many }}</button>
@@ -554,7 +555,7 @@ export class DownloadsPanel {
     const sel = this.selection();
     const files = sel.has(d.file) ? this.selectedFiles() : [d.file];
     if (!sel.has(d.file)) this.selection.set(new Set([d.file]));
-    this.menu.set({ x: Math.min(e.clientX, window.innerWidth - 240), y: Math.min(e.clientY, window.innerHeight - 320), row: d, files });
+    this.menu.set({ x: e.clientX, y: e.clientY, row: d, files });
   }
 
   /** Runs a menu entry with the menu's state (closes the menu first). */

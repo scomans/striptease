@@ -32,3 +32,6 @@ Thumbs.db
 
 # Helper binaries copied by app/scripts/build-native.mjs
 app/native/bin/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
