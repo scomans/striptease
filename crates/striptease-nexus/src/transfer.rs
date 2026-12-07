@@ -58,11 +58,39 @@ fn range_total(v: &str) -> Option<u64> {
     v.rsplit('/').next()?.trim().parse().ok()
 }
 
+/// Percent-encodes what a URI may not contain (spaces, brackets, non-ASCII, ...) after
+/// the host. CDN links from Nexus carry the archive name unencoded, and names like
+/// `Fair Skin Complexion [SE].7z` would otherwise fail with "invalid uri character".
+/// Existing `%XX` escapes are kept.
+pub(crate) fn escape_url(url: &str) -> std::borrow::Cow<'_, str> {
+    let path_start = url
+        .find("://")
+        .map(|i| i + 3)
+        .and_then(|i| url[i..].find('/').map(|j| i + j))
+        .unwrap_or(url.len());
+    let ok = |b: u8| b.is_ascii_alphanumeric() || b"-._~:/?#@!$&'()*+,;=%".contains(&b);
+    let tail = &url.as_bytes()[path_start..];
+    if tail.iter().all(|&b| ok(b)) {
+        return std::borrow::Cow::Borrowed(url);
+    }
+    let mut out = String::with_capacity(url.len() + 16);
+    out.push_str(&url[..path_start]);
+    for &b in tail {
+        if ok(b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// Downloads `url` into `part` (continuing it when it exists).
 pub fn fetch(agent: &Agent, url: &str, part: &Path, progress: &Progress) -> Result<Fetched> {
     check_secure(url)?;
+    let url = escape_url(url);
     let have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-    let mut req = agent.get(url);
+    let mut req = agent.get(url.as_ref());
     if have > 0 {
         req = req.header("Range", &format!("bytes={have}-"));
     }
@@ -100,7 +128,7 @@ pub fn fetch(agent: &Agent, url: &str, part: &Path, progress: &Progress) -> Resu
             }
             // A different file now: start over.
             fs::remove_file(part).map_err(NexusError::io(part))?;
-            return fetch(agent, url, part, progress);
+            return fetch(agent, &url, part, progress);
         }
         403 | 410 => {
             return Err(NexusError::Status {
@@ -171,4 +199,19 @@ pub fn md5_file(path: &Path) -> Result<String> {
     let mut h = Md5::new();
     hash_file(path, &mut h)?;
     Ok(hex(&h.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::escape_url;
+
+    #[test]
+    fn escapes_invalid_uri_characters_after_the_host() {
+        assert_eq!(
+            escape_url("https://cdn.nexus.test/1704/Fair Skin [SE] Ä.7z?md5=a%2Fb&expires=1"),
+            "https://cdn.nexus.test/1704/Fair%20Skin%20%5BSE%5D%20%C3%84.7z?md5=a%2Fb&expires=1"
+        );
+        let ok = "https://cdn.nexus.test/a/b-c_d.7z?x=1";
+        assert!(matches!(escape_url(ok), std::borrow::Cow::Borrowed(s) if s == ok));
+    }
 }
