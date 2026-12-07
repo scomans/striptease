@@ -14,7 +14,16 @@ import {
   untracked,
 } from '@angular/core';
 
-import type { AppliedUpdate, BackupInfo, BackupPreview, ChangeOp, ChangeSet, ListDiff, RestoreParts } from '../../shared/backend-api';
+import type {
+  AppliedUpdate,
+  BackupInfo,
+  FomodSuggestion,
+  BackupPreview,
+  ChangeOp,
+  ChangeSet,
+  ListDiff,
+  RestoreParts,
+} from '../../shared/backend-api';
 import { ApplyProgress } from './apply-progress';
 import { Installer } from './install-ui';
 import { Backend } from './services';
@@ -328,12 +337,26 @@ const STATUS: Record<ChangeSet['status'], string> = {
             } @else if (c.status === 'rejected') {
               <p class="muted">Rejected; nothing was applied.</p>
             } @else {
-              @if (choicesLeft().length > 1) {
+              @if (choicesLeft().length) {
                 <div class="choices-all">
-                  <span class="attn small">{{ choicesLeft().length }} updates need installer choices.</span>
-                  <button class="st-button primary" [disabled]="!!installing()" (click)="installAll()">
-                    Install them one after another…
+                  <span class="attn small">
+                    {{ choicesLeft().length === 1 ? '1 update needs' : choicesLeft().length + ' updates need' }} installer choices{{
+                      suggestedCount() ? ' · Claude picked options for ' + suggestedCount() : ''
+                    }}.
+                  </span>
+                  <span class="st-spacer"></span>
+                  <button
+                    class="st-button"
+                    title="Opens the terminal: Claude reads each installer and picks the options that fit your setup (it installs nothing; you confirm in the installer)"
+                    (click)="ws.runInTerminal('/pick-installer-options ' + c.id)"
+                  >
+                    Let Claude pick the options
                   </button>
+                  @if (choicesLeft().length > 1) {
+                    <button class="st-button primary" [disabled]="!!installing()" (click)="installAll()">
+                      Install them one after another…
+                    </button>
+                  }
                 </div>
               }
               @if (c.result?.updates?.length) {
@@ -354,6 +377,9 @@ const STATUS: Record<ChangeSet['status'], string> = {
                           <span class="tag busy">installing…</span>
                         } @else if (u.file) {
                           <button class="st-button" [disabled]="!!installing()" (click)="installByHand(u)">Install with choices…</button>
+                        }
+                        @if (suggested()[u.mod]?.file === u.file) {
+                          <span class="tag ai" [title]="suggested()[u.mod]?.summary ?? ''">Claude picked</span>
                         }
                         needs installer choices: {{ u.needsChoices }}
                       } @else if (u.byHand) {
@@ -477,6 +503,9 @@ const STATUS: Record<ChangeSet['status'], string> = {
       font-size: var(--st-font-size-small);
     }
     .tag.busy {
+      color: var(--st-color-accent);
+    }
+    .tag.ai {
       color: var(--st-color-accent);
     }
     .choices-all {
@@ -641,7 +670,13 @@ export class ChangeSetCard {
 
   private readonly installer = inject(Installer);
   private readonly backend = inject(Backend);
-  private readonly ws = inject(Workspace);
+  readonly ws = inject(Workspace);
+  /** Installer choices Claude suggested in this instance, by mod. */
+  readonly suggested = signal<Record<string, FomodSuggestion>>({});
+  readonly suggestedCount = computed(() => {
+    const sg = this.suggested();
+    return this.choicesLeft().filter((u) => sg[u.mod]?.file === u.file).length;
+  });
 
   /** Installs one update with the installer dialogs; false when it was not installed. */
   async installByHand(u: AppliedUpdate): Promise<boolean> {
@@ -664,6 +699,13 @@ export class ChangeSetCard {
   }
 
   constructor() {
+    // Suggestions arrive through the AI state's change counter; only sets that wait for choices ask.
+    effect(() => {
+      this.ws.ai();
+      const dir = this.ws.session()?.instanceDir;
+      if (!dir || !this.choicesLeft().length) return;
+      void untracked(async () => this.suggested.set(await (await this.backend.ready).fomodSuggestions(dir)));
+    });
     // Applying or undoing shows its progress (and then the result) in the Apply tab.
     effect(() => {
       const w = this.working();

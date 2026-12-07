@@ -40,6 +40,8 @@ import type {
   UpdateCheckResult,
 } from '../shared/backend-api';
 import { serve, type Endpoint } from '../shared/rpc';
+import * as fomodSuggest from './fomod-suggest';
+import * as goals from './goals';
 import * as changes from './changes';
 import { findClaude } from './cli';
 import { masterlistFiles, masterlistStatus, updateMasterlist } from './masterlist';
@@ -245,6 +247,9 @@ const api: BackendApi = {
   changeSetApply: (dir, id) => changes.apply(dir, id, 'user'),
   changeSetCancelApply: (dir, id) => changes.cancelApply(dir, id),
   changeSetUpdateByHand: (dir, id, mod) => changes.updateByHand(dir, id, mod),
+  fomodSuggestions: (dir) => fomodSuggest.suggestions(dir),
+  setupGoals: (dir) => goals.setupGoals(dir),
+  setSetupGoals: (dir, text) => goals.setSetupGoals(dir, text),
   changeSetReject: (dir, id, note) => changes.reject(dir, id, 'user', note),
   changeSetUndo: (dir, id) => changes.undo(dir, id, 'user'),
   changeSetRefresh: (dir, id) => changes.refresh(dir, id),

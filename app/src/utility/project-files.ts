@@ -40,11 +40,16 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   and the LOOT groups with \`loot_rules\`.
 - Mod priority (which files win): \`propose_mod_order\` with \`winsOver\` / \`losesTo\`,
   based on \`file_conflicts\` and what the mods are for.
+- \`instance_summary\` has the user's **setup goals** (style, focus, what to avoid) in
+  \`setupGoals\`. Follow them in every suggestion (updates, installer options, order).
+  When they are empty and a choice depends on taste, ask, and suggest writing them in
+  the app's settings.
 - When a decision depends on the user's preferences, ask with \`ask_user\` (it shows the
   question in the app) or in the terminal. If a change set is rejected, ask why before
   proposing something similar.
 - Do not start the game or tools; the user does that. Reinstalling mods (FOMOD options)
-  is done by the user in the app.
+  is done by the user in the app. For updates waiting for installer choices you can
+  suggest the options (\`/pick-installer-options\`); the app preselects them.
 - Mod updates from Nexus: \`nexus_updates\` (after \`check_updates\` when the last check
   is old) gives candidates, changelog, warning signs and risk. Propose updates as
   \`updateMod\` operations in a change set; they always wait for the user's approval.
@@ -140,6 +145,27 @@ mods (for example a patch for a newly installed mod).
    Reinstalling is done by the user in the app (Mods page, review banner).
 `;
 
+const PICK_INSTALLER_OPTIONS = `---
+description: Suggest FOMOD installer options for updates that wait for them
+argument-hint: "[change set id or mod name, or empty for all]"
+---
+Updates that applied change sets could not install because their FOMOD installer needs
+new choices. Suggest the best options for this setup. Scope: $ARGUMENTS (if empty: all).
+
+1. \`instance_summary\` for the setup goals, \`pending_installer_choices\` for the updates.
+2. For each update: \`update_installer\` shows the steps, options with descriptions, their
+   type for this profile (Required / Recommended / NotUsable come from the installed
+   files), the default and what was chosen last time.
+3. Decide per group. Prefer what was chosen last time unless something changed; take
+   compatibility patches only for mods that are installed and active (\`search\`,
+   \`list_mods\`); follow the setup goals for looks, gameplay and performance options.
+   When the choice is pure taste and the goals do not settle it, ask with \`ask_user\`.
+4. \`suggest_installer_choices\` with a reason per option and a short summary. On
+   warnings (a step not shown, a group rule), fix the choices and call it again.
+5. Report per mod what you chose. Nothing is installed: the user opens the installer in
+   the app (Changes page, Apply tab), sees your choices preselected and installs.
+`;
+
 const UPDATE_MODS = `---
 description: Plan mod updates from Nexus - assess risks, propose safe updates
 argument-hint: "[mod name, or empty for all]"
@@ -231,6 +257,7 @@ export function writeProjectFiles(instanceDir: string, bridge: string | null): P
     [join('.claude', 'commands', 'review-install-options.md'), REVIEW_INSTALL_OPTIONS],
     [join('.claude', 'commands', 'explain-mod.md'), EXPLAIN_MOD],
     [join('.claude', 'commands', 'update-mods.md'), UPDATE_MODS],
+    [join('.claude', 'commands', 'pick-installer-options.md'), PICK_INSTALLER_OPTIONS],
   ];
   for (const [rel, content] of files) {
     const file = join(instanceDir, rel);

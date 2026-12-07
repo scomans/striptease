@@ -37,6 +37,8 @@ import {
   type SkseReport,
   type Whiteout,
 } from '../shared/backend-api';
+import * as fomodSuggest from './fomod-suggest';
+import * as goals from './goals';
 import * as changes from './changes';
 import { native } from './native';
 import { mcpStateFile, writeAtomic } from './paths';
@@ -83,7 +85,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       description:
         'Overview of an instance: profile, mod counts, game and SKSE version, Address Library, ' +
         'number of mods per state (broken SKSE plugins, plugin problems, dirty plugins, ' +
-        'LOOT warnings, updates available, …), plugin statistics, LOOT summary and overwrite markers.',
+        'LOOT warnings, updates available, …), plugin statistics, LOOT summary and overwrite markers, and the ' +
+        "user's goals for this setup (style, focus) that suggestions should follow.",
       inputSchema: { instanceDir, profile },
     },
     tool(async ({ instanceDir, profile }) => {
@@ -104,6 +107,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         skse: a.skse,
         loot: a.loot,
         overwriteMarkers: a.whiteouts,
+        setupGoals: goals.setupGoals(s.instanceDir) || null,
       });
     }),
   );
@@ -696,6 +700,62 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       const list = (native.backupsList(s.handle) as BackupInfo[]).slice(0, limit);
       return text(list.map((b) => ({ ...b, createdAt: new Date(b.createdAt).toISOString() })));
     }),
+  );
+
+  server.registerTool(
+    'pending_installer_choices',
+    {
+      title: 'Updates waiting for installer choices',
+      description:
+        'Updates that applied change sets could not install because their FOMOD installer needs new choices ' +
+        '(the stored ones do not fit). Per update: change set, mod, archive, why, and whether you already ' +
+        'suggested choices. Use update_installer and suggest_installer_choices for each.',
+      inputSchema: { instanceDir },
+    },
+    tool(async ({ instanceDir }) => text(await fomodSuggest.pending(dirOf(instanceDir)))),
+  );
+
+  server.registerTool(
+    'update_installer',
+    {
+      title: "An update's FOMOD installer",
+      description:
+        'The FOMOD installer of an update archive as the user would see it: steps, groups (kind: choose one, any, …) ' +
+        'and options with descriptions, their type for this profile (Required, Recommended, NotUsable, … from the ' +
+        "installer's conditions on installed files), the installer's default and what was chosen last time. " +
+        'Steps can depend on earlier choices (shownByDefault is for the defaults).',
+      inputSchema: { instanceDir, mod: z.string(), file: z.string().describe('archive in the downloads folder') },
+    },
+    tool(async ({ instanceDir, mod, file }) => text(await fomodSuggest.installer(dirOf(instanceDir), mod, file))),
+  );
+
+  server.registerTool(
+    'suggest_installer_choices',
+    {
+      title: 'Suggest installer choices',
+      description:
+        "Stores your choices for an update's FOMOD installer. Nothing is installed: the app preselects them when the " +
+        'user opens the installer, and shows your reason next to each option. Give every group you decide on ' +
+        '(step and group numbers from update_installer, option names exactly as listed) and a reason per option, ' +
+        "based on the installed mods and the user's setup goals (instance_summary). Groups you leave out keep the " +
+        "installer's default. Returns what the installer makes of the choices; fix and call again on warnings.",
+      inputSchema: {
+        instanceDir,
+        mod: z.string(),
+        file: z.string(),
+        summary: z.string().describe('one or two sentences for the user: what you chose and why'),
+        choices: z.array(
+          z.object({
+            step: z.number().int(),
+            group: z.number().int(),
+            options: z.array(z.object({ name: z.string(), reason: z.string().optional() })),
+          }),
+        ),
+      },
+    },
+    tool(async ({ instanceDir, mod, file, summary, choices }) =>
+      text(await fomodSuggest.suggest(dirOf(instanceDir), mod, file, choices, summary)),
+    ),
   );
 
   server.registerTool(

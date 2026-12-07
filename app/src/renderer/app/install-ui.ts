@@ -6,6 +6,7 @@ import { ChangeDetectionStrategy, Component, Injectable, computed, inject, signa
 
 import type {
   AddPluginsResult,
+  FomodSuggestion,
   ArchiveInspection,
   BackendApi,
   FomodEvaluation,
@@ -314,6 +315,8 @@ export interface WizardData {
   view: FomodView;
   /** Reinstall of an existing mod: allow storing the choices without installing. */
   canSaveOnly: boolean;
+  /** Choices Claude suggested for this archive: preselected, with a reason per option. */
+  suggestion?: FomodSuggestion | null;
 }
 
 export interface WizardResult {
@@ -347,6 +350,14 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
           }
         }
       </header>
+      @if (data.suggestion; as sg) {
+        <div class="ai">
+          <strong>Claude's choices are preselected.</strong>
+          <span>{{ sg.summary }}</span>
+          <span class="st-spacer"></span>
+          <button class="st-button ghost" type="button" (click)="useSuggestion()">Use Claude's choices again</button>
+        </div>
+      }
       @if (view.previous && !view.previous.sameInstaller && view.previous.hasChoices) {
         <div class="note muted">
           The previous choices come from {{ sourceLabel(view.previous.source)
@@ -397,6 +408,9 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
                     />
                     <span class="mark" [class.prev]="prev === 1" [class.changed]="prev !== -1 && (prev === 1) !== on"></span>
                     <span class="pname">{{ p.name }}</span>
+                    @if (note(si.step, gi, pi)) {
+                      <span class="type ai-tag" [title]="note(si.step, gi, pi)">Claude</span>
+                    }
                     @if (typeHint(type); as t) {
                       <span class="type" [class]="'type ' + type">{{ t }}</span>
                     }
@@ -412,6 +426,9 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
               <img [src]="images()[p.image]" alt="" />
             }
             <h2>{{ p.name }}</h2>
+            @if (hoverNote(); as n) {
+              <p class="ai-note"><strong>Claude:</strong> {{ n }}</p>
+            }
             <p class="desc">{{ p.description }}</p>
           } @else {
             @if (view.image && images()[view.image]) {
@@ -471,6 +488,23 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
     }
     .note {
       font-size: var(--st-font-size-small);
+    }
+    .ai {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+      padding: var(--st-space-2) var(--st-space-3);
+      border-radius: 6px;
+      background: color-mix(in srgb, var(--st-color-accent) 14%, transparent);
+      font-size: var(--st-font-size-small);
+    }
+    .type.ai-tag {
+      color: var(--st-color-accent);
+    }
+    .ai-note {
+      padding: var(--st-space-2);
+      border-left: 3px solid var(--st-color-accent);
+      background: color-mix(in srgb, var(--st-color-accent) 10%, transparent);
     }
     .legend {
       display: inline-flex;
@@ -630,6 +664,25 @@ export class FomodWizardDialog {
 
   constructor() {
     for (const [s, g, p, on] of this.view.previous?.marks ?? []) this.marks.set(`${s}:${g}:${p}`, on);
+    if (this.data.suggestion) this.useSuggestion();
+    else void this.evaluate();
+  }
+
+  /** Claude's reason for an option it chose (empty: none). */
+  note(s: number, g: number, p: number): string {
+    return this.data.suggestion?.notes[`${s}:${g}:${p}`] ?? '';
+  }
+
+  /** Claude's reason for the option under the mouse. */
+  readonly hoverNote = computed(() => {
+    const h = this.hover();
+    return h ? this.note(h.step, h.group, h.plugin) : '';
+  });
+
+  useSuggestion() {
+    const m = new Map<string, number[]>();
+    for (const c of this.data.suggestion?.choices ?? []) m.set(`${c.step}:${c.group}`, c.plugins);
+    this.explicit.set(m);
     void this.evaluate();
   }
 
@@ -1211,7 +1264,13 @@ export class Installer {
     if (choice.wizard) {
       const view = await this.ws.edit(() => api.fomodOpen(h, file, choice.mode === 'new' ? undefined : choice.name));
       if (!view) return undefined;
-      const res = await this.dialogs.open<WizardResult, WizardData>(FomodWizardDialog, { view, canSaveOnly: choice.mode !== 'new' });
+      const dir = this.ws.session()?.instanceDir;
+      const suggestion = choice.mode !== 'new' && dir ? ((await api.fomodSuggestions(dir))[choice.name] ?? null) : null;
+      const res = await this.dialogs.open<WizardResult, WizardData>(FomodWizardDialog, {
+        view,
+        canSaveOnly: choice.mode !== 'new',
+        suggestion: suggestion?.file === file ? suggestion : null,
+      });
       if (!res) {
         api.fomodClose(view.id);
         return undefined;

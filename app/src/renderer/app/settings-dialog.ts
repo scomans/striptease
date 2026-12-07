@@ -1,11 +1,13 @@
-// Application settings: appearance (theme, accent color) and Nexus Mods (API key,
-// account, rate limits, downloads, nxm:// handler). Changes apply immediately and are
+// Application settings: appearance (theme, accent color), the goals of the open
+// instance's setup (read by Claude) and Nexus Mods (API key, account, rate limits,
+// downloads, nxm:// handler). Changes apply immediately and are
 // saved right away, so the dialog has no Save button.
 import { DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 
 import { Nexus } from './nexus-service';
-import { Themes, Trpc } from './services';
+import { Backend, Themes, Trpc } from './services';
+import { Workspace } from './workspace';
 
 const API_KEY_PAGE = 'https://www.nexusmods.com/settings/api-keys';
 
@@ -79,6 +81,27 @@ const ACCENTS: { color: string; name: string }[] = [
           <span class="muted hint">Some themes (High contrast) set their own selection and focus colors.</span>
         </div>
       </section>
+
+      @if (ws.session(); as ses) {
+        <section>
+          <h2>Goals of this setup</h2>
+          <label class="goals">
+            <span class="muted hint"
+              >What should the mod setup of {{ ses.instanceDir }} be? Style, focus, what to avoid, hardware limits. Claude follows this when
+              it suggests updates, installer options or an order.</span
+            >
+            <textarea
+              class="st-input"
+              rows="5"
+              placeholder="e.g. Lore-friendly Vanilla+, survival and immersion, no anime or sci-fi, 4K textures only for landscapes, keep it stable for a 300-hour playthrough"
+              [value]="goals()"
+              (input)="editGoals($any($event.target).value)"
+              (blur)="saveGoals()"
+            ></textarea>
+          </label>
+          <span class="muted hint">{{ goalsState() }}</span>
+        </section>
+      }
 
       <section>
         <h2>Nexus Mods</h2>
@@ -208,6 +231,15 @@ const ACCENTS: { color: string; name: string }[] = [
   styles: `
     h1 {
       font-size: var(--st-font-size-large);
+    }
+    .goals {
+      display: flex;
+      flex-direction: column;
+      gap: var(--st-space-2);
+    }
+    .goals textarea {
+      resize: vertical;
+      font: inherit;
     }
     section {
       display: flex;
@@ -344,7 +376,15 @@ export class SettingsDialog {
   readonly themes = inject(Themes);
   readonly nexus = inject(Nexus);
   private readonly trpc = inject(Trpc).client;
+  private readonly backend = inject(Backend);
+  readonly ws = inject(Workspace);
   readonly accents = ACCENTS;
+
+  /** The setup goals of the open instance (saved shortly after typing stops). */
+  readonly goals = signal('');
+  readonly goalsState = signal('');
+  private goalsTimer: ReturnType<typeof setTimeout> | undefined;
+  private goalsDirty = false;
 
   /** The key is only held here until it is saved; it is never shown again. */
   readonly keyInput = signal('');
@@ -352,9 +392,37 @@ export class SettingsDialog {
   readonly busy = signal(false);
 
   constructor() {
+    void this.loadGoals();
+    inject(DestroyRef).onDestroy(() => void this.saveGoals());
     this.nexus.start();
     void this.nexus.refresh();
     void this.nexus.refreshNxm();
+  }
+
+  private async loadGoals() {
+    const dir = this.ws.session()?.instanceDir;
+    if (dir) this.goals.set(await (await this.backend.ready).setupGoals(dir));
+  }
+
+  editGoals(text: string) {
+    this.goals.set(text);
+    this.goalsDirty = true;
+    this.goalsState.set('');
+    clearTimeout(this.goalsTimer);
+    this.goalsTimer = setTimeout(() => void this.saveGoals(), 800);
+  }
+
+  async saveGoals() {
+    clearTimeout(this.goalsTimer);
+    const dir = this.ws.session()?.instanceDir;
+    if (!this.goalsDirty || !dir) return;
+    this.goalsDirty = false;
+    try {
+      await (await this.backend.ready).setSetupGoals(dir, this.goals());
+      this.goalsState.set('Saved in .striptease/setup-goals.md');
+    } catch (e) {
+      this.goalsState.set(`Not saved: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   async saveKey() {

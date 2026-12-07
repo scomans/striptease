@@ -471,6 +471,26 @@ export interface FomodView {
   } | null;
 }
 
+/** Installer choices the AI suggested for an update (preselected in the wizard). */
+export interface FomodSuggestion {
+  /** The archive the choices are for. */
+  file: string;
+  choices: N.GroupChoice[];
+  /** The AI's reason per option, by `step:group:option`. */
+  notes: Record<string, string>;
+  summary: string;
+  at: number;
+}
+
+/** An update a change set left for installer choices. */
+export interface PendingChoice {
+  changeSet: number;
+  mod: string;
+  file: string;
+  reason: string;
+  suggested: boolean;
+}
+
 export interface FomodEvaluation {
   steps: { visible: boolean; groups: { types: FomodPluginType[]; selected: number[]; defaulted: boolean }[] }[];
   flags: Record<string, string>;
@@ -1060,6 +1080,11 @@ export type BackendApi = {
   changeSetCancelApply(dir: string, id: number): boolean;
   /** Records that an update which needed installer choices was installed by hand. */
   changeSetUpdateByHand(dir: string, id: number, mod: string): Promise<ChangeSet>;
+  /** Installer choices the AI suggested, by mod name. */
+  fomodSuggestions(dir: string): Record<string, FomodSuggestion>;
+  /** What this instance's mod setup should achieve (style, focus); read by the AI. */
+  setupGoals(dir: string): string;
+  setSetupGoals(dir: string, text: string): void;
   changeSetReject(dir: string, id: number, note?: string): Promise<ChangeSet>;
   changeSetUndo(dir: string, id: number): Promise<ChangeSet>;
   changeSetRefresh(dir: string, id: number): Promise<ChangeSet>;

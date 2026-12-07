@@ -76,6 +76,11 @@ function bump(): void {
   waiters.clear();
 }
 
+/** Tells the UI to reload its AI state (suggestions and other side data changed). */
+export function notifyUi(): void {
+  bump();
+}
+
 export function markEdited(dir: string): void {
   editSeq.set(key(dir), seq + 1);
   bump();
@@ -434,7 +439,9 @@ export async function state(dir: string): Promise<AiState> {
     editSeq: editSeq.get(k) ?? 0,
     open,
     requested: open.filter((c) => requested.has(csKey(dir, c.id))).map((c) => c.id),
-    applying: open.filter((c) => applying.has(csKey(dir, c.id))).map((c) => ({ id: c.id, downloads: applying.get(csKey(dir, c.id))!.downloads })),
+    applying: open
+      .filter((c) => applying.has(csKey(dir, c.id)))
+      .map((c) => ({ id: c.id, downloads: applying.get(csKey(dir, c.id))!.downloads })),
     questions: [...questions.values()].filter((q) => key(q.instanceDir) === k).map((q) => ({ ...q, resolve: undefined })),
     autonomy: autonomy(dir),
   };
