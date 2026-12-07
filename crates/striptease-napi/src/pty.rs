@@ -24,7 +24,8 @@ struct Pty {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
-    /// The shell's process id.
+    /// The shell's process id (only read where the foreground program is known).
+    #[cfg_attr(not(unix), allow(dead_code))]
     shell: Option<u32>,
 }
 
