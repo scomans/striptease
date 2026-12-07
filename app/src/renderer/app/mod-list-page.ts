@@ -540,6 +540,20 @@ interface MenuState {
               {{ has(m.row.flags, F.Fomod) ? 'Remove FOMOD mark and choices' : 'Mark as FOMOD install' }}{{ many }}
             </button>
           }
+          @if (!m.row.separator && n === 1) {
+            <hr />
+            <button role="menuitem" (click)="act(openInXedit(m.row, false))">Open plugins in xEdit</button>
+            <button role="menuitem" (click)="act(openInXedit(m.row, true))">…with conflicting plugins</button>
+            <button
+              role="menuitem"
+              [disabled]="readOnly()"
+              title="Pack the mod's loose files into BSAs named after its plugin (revertible on the Tools page)"
+              (click)="act(packBsa(m.row))"
+            >
+              Pack into BSA…
+            </button>
+            <hr />
+          }
           <button role="menuitem" class="danger" [disabled]="readOnly()" (click)="act(remove(m.indices))">
             Remove{{ many }}… <kbd>Del</kbd>
           </button>
@@ -1305,6 +1319,28 @@ export class ModListPage implements AfterViewInit {
       this.reset(r);
     }
     void this.loadPins();
+  }
+
+  // ----- tools (PLAN Phase 7) ----------------------------------------------------------
+
+  /** Opens the mod's plugins in xEdit (optionally with the plugins conflicting with them). */
+  async openInXedit(row: ModRow, withConflicts: boolean) {
+    const plugins = (await (await this.api()).modHover(this.session().handle, row.index)).plugins.map((p) => p.name);
+    if (!plugins.length) {
+      this.ws.editError.set(`${row.name} has no plugins`);
+      return;
+    }
+    await this.ws.runTool({ tool: 'xedit', action: 'open', params: { plugins, withConflicts } });
+  }
+
+  async packBsa(row: ModRow) {
+    if (
+      !confirm(
+        `Pack the loose files of ${row.name} into BSA archives?\n\nThe loose files are kept in the run's backup; the Tools page can revert it.`,
+      )
+    )
+      return;
+    await this.ws.runTool({ tool: 'autobsa', action: 'pack', params: { mod: row.name } });
   }
 
   /** Context menu actions: close the menu, then run. */

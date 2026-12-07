@@ -180,6 +180,40 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
         @if (d.info.error) {
           <p class="bad">{{ d.info.error }}</p>
         }
+        <div class="tool-row">
+          <button class="st-button" (click)="xedit(d.info.name, false)">Open in xEdit</button>
+          <button
+            class="st-button"
+            title="Also loads the plugins that change the same records differently"
+            (click)="xedit(d.info.name, true)"
+          >
+            …with conflicting plugins
+          </button>
+          @if (d.loot?.dirty?.length) {
+            <button class="st-button" [disabled]="readOnly()" (click)="clean(d.info.name)">Clean (QuickAutoClean)</button>
+          }
+          @if (d.info.eslEligible && !d.info.isLight) {
+            <button class="st-button" [disabled]="readOnly()" (click)="flagEsl(d.info.name)">Flag as ESL</button>
+          }
+          <button class="st-button ghost" [disabled]="realBusy()" (click)="showReal(d.info.name)">Real conflicts</button>
+        </div>
+        @if (real(); as r) {
+          @if (r.plugin === d.info.name) {
+            <p class="small">
+              @if (r.conflicts.length) {
+                Changes the same records differently:
+                @for (c of r.conflicts; track c.plugin) {
+                  <span class="real" [title]="c.identical + ' identical'"
+                    >{{ c.loadsAfter ? '▼' : '▲' }} {{ c.plugin }} <span class="muted">{{ c.differing }}</span></span
+                  >
+                }
+              } @else {
+                <span class="muted">No other plugin changes its records differently ({{ r.candidates }} checked).</span>
+              }
+              <span class="muted"> · {{ r.ms }} ms</span>
+            </p>
+          }
+        }
         <div class="cols3">
           <div>
             <h3>Masters ({{ d.info.masters.length }})</h3>
@@ -254,6 +288,16 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
     }
   `,
   styles: `
+    .tool-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin: var(--st-space-2) 0;
+    }
+    .real {
+      margin-right: var(--st-space-2);
+      white-space: nowrap;
+    }
     :host {
       display: flex;
       flex-direction: column;
@@ -471,6 +515,14 @@ export class PluginsPage {
   readonly text = signal('');
   readonly mode = signal<PluginFilterMode>('active');
   readonly selected = signal<PluginDetails | null>(null);
+  /** Real (content) conflicts of the selected plugin, on request. */
+  readonly real = signal<{
+    plugin: string;
+    candidates: number;
+    conflicts: { plugin: string; differing: number; identical: number; loadsAfter: boolean }[];
+    ms: number;
+  } | null>(null);
+  readonly realBusy = signal(false);
   readonly sort = signal<{ key: PluginSortKey; desc: boolean }>({ key: 'index', desc: false });
   readonly columns = PLUGIN_COLUMNS;
   readonly cache = new RowCache<PluginRow>(async (start, count, signal) => {
@@ -720,5 +772,34 @@ export class PluginsPage {
     const s = this.ws.session();
     if (!s) return;
     this.selected.set(await (await this.backend.ready).pluginDetails(s.handle, p.index));
+  }
+
+  // ----- tools (PLAN Phase 7) ----------------------------------------------------------
+
+  xedit(plugin: string, withConflicts: boolean) {
+    void this.ws.runTool({ tool: 'xedit', action: 'open', params: { plugins: [plugin], withConflicts } });
+  }
+
+  clean(plugin: string) {
+    if (!confirm(`Clean ${plugin} with xEdit QuickAutoClean?\n\nThe plugin is backed up first; the run can be reverted on the Tools page.`))
+      return;
+    void this.ws.runTool({ tool: 'xedit', action: 'quickAutoClean', params: { plugin } });
+  }
+
+  flagEsl(plugin: string) {
+    void this.ws.runTool({ tool: 'eslflag', action: 'flag', params: { plugin } });
+  }
+
+  async showReal(plugin: string) {
+    const s = this.ws.session();
+    if (!s) return;
+    this.realBusy.set(true);
+    try {
+      this.real.set(await (await this.backend.ready).recordConflicts(s.handle, plugin, 50));
+    } catch (e) {
+      this.error.set((e as Error).message);
+    } finally {
+      this.realBusy.set(false);
+    }
   }
 }

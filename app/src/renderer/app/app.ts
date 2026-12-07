@@ -39,6 +39,7 @@ const PAGES: { id: Page; label: string }[] = [
   { id: 'skse', label: 'SKSE' },
   { id: 'updates', label: 'Updates' },
   { id: 'executables', label: 'Run' },
+  { id: 'tools', label: 'Tools' },
   { id: 'overwrite', label: 'Overwrite' },
   { id: 'changes', label: 'Changes' },
 ];
@@ -186,6 +187,11 @@ const PAGES: { id: Page; label: string }[] = [
             }
             @case ('executables') {
               <st-executables-page />
+            }
+            @case ('tools') {
+              @if (toolsPage(); as c) {
+                <ng-container *ngComponentOutlet="c" />
+              }
             }
             @case ('overwrite') {
               <st-overwrite-page />
@@ -374,8 +380,9 @@ export class App {
 
   private selftest?: { t0: number; resolveFirstRows: () => void };
 
-  /** The Updates and Changes pages are loaded on first use (keeps the start bundle small). */
+  /** The Updates, Tools and Changes pages are loaded on first use (keeps the start bundle small). */
   readonly updatesPage = signal<Type<unknown> | null>(null);
+  readonly toolsPage = signal<Type<unknown> | null>(null);
   readonly changesPage = signal<Type<unknown> | null>(null);
 
   constructor() {
@@ -383,6 +390,8 @@ export class App {
     effect(() => {
       if (this.ws.page() === 'updates' && !untracked(this.updatesPage))
         void import('./updates-page').then((m) => this.updatesPage.set(m.UpdatesPage));
+      if (this.ws.page() === 'tools' && !untracked(this.toolsPage))
+        void import('./tools-page').then((m) => this.toolsPage.set(m.ToolsPage));
       if (this.ws.page() === 'changes' && !untracked(this.changesPage))
         void import('./changes-page').then((m) => this.changesPage.set(m.ChangesPage));
     });

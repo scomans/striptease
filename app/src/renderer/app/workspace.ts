@@ -3,10 +3,19 @@
 // terminal).
 import { Injectable, inject, signal } from '@angular/core';
 
-import type { AiState, AnalysisSummary, CliStatus, EditResult, OpenResult, WriteStatus } from '../../shared/backend-api';
+import type {
+  AiState,
+  AnalysisSummary,
+  CliStatus,
+  EditResult,
+  OpenResult,
+  ToolRun,
+  ToolRunRequest,
+  WriteStatus,
+} from '../../shared/backend-api';
 import { Backend } from './services';
 
-export type Page = 'overview' | 'mods' | 'plugins' | 'skse' | 'updates' | 'executables' | 'overwrite' | 'changes';
+export type Page = 'overview' | 'mods' | 'plugins' | 'skse' | 'updates' | 'executables' | 'tools' | 'overwrite' | 'changes';
 
 /** A command for the terminal panel; `seq` makes repeated requests distinct. */
 export interface TerminalRequest {
@@ -43,6 +52,8 @@ export class Workspace {
   readonly ai = signal<AiState | null>(null);
   /** Increases when the executables list was saved (the header's Run button reloads). */
   readonly executablesSeq = signal(0);
+  /** Increases when a tool run was started from another page (the Tools page reloads). */
+  readonly toolSeq = signal(0);
   private seq = 0;
   private aiLoop = 0;
   private analyzeTimer?: ReturnType<typeof setTimeout>;
@@ -67,6 +78,21 @@ export class Workspace {
       void this.pollWriteStatus();
       return undefined;
     }
+  }
+
+  /**
+   * Starts a tool action from any page and shows the Tools page with the run. Errors go
+   * to the banner.
+   */
+  async runTool(req: ToolRunRequest): Promise<ToolRun | undefined> {
+    const s = this.session();
+    if (!s) return undefined;
+    const run = await this.edit(async () => (await this.backend.ready).toolRun(s.instanceDir, s.profile, req));
+    if (run) {
+      this.toolSeq.update((n) => n + 1);
+      this.page.set('tools');
+    }
+    return run;
   }
 
   async pollWriteStatus(): Promise<void> {
