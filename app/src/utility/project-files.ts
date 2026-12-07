@@ -47,13 +47,20 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
 - When a decision depends on the user's preferences, ask with \`ask_user\` (it shows the
   question in the app) or in the terminal. If a change set is rejected, ask why before
   proposing something similar.
-- Do not start the game or tools; the user does that. Reinstalling mods (FOMOD options)
+- Do not start the game; the user does that. Modding tools (xEdit cleaning, Synthesis,
+  BodySlide, DynDOLOD, …) only through \`run_tool\` (\`list_tools\` shows what is
+  installed and how far each is automated); the user approves every run in the app and
+  can revert it. Never start them from the shell. Reinstalling mods (FOMOD options)
   is done by the user in the app. For updates waiting for installer choices you can
   suggest the options (\`/pick-installer-options\`); the app preselects them.
 - Mod updates from Nexus: \`nexus_updates\` (after \`check_updates\` when the last check
   is old) gives candidates, changelog, warning signs and risk. Propose updates as
   \`updateMod\` operations in a change set; they always wait for the user's approval.
   Never ask for, read or handle the user's Nexus API key; downloads go through the app.
+- Record conflicts: \`record_conflicts\` (which plugins really change the same records)
+  and \`record_diff\` (what differs in one record) before judging a plugin conflict.
+- Crashes and SKSE problems: \`skse_logs\`, \`read_log\`, \`crash_log_summary\`. A DLL at
+  the top of a crash's call stack is a lead, not proof; say so.
 - Large instances have thousands of mods: use filters and paging (\`list_mods\`,
   \`list_plugins\`) instead of listing everything.
 - Answer in the user's language.
@@ -203,6 +210,34 @@ whether its conflicts look intended, and anything that looks wrong. Change nothi
 something should change, propose a change set and ask for approval.
 `;
 
+const CLEAN_PLUGINS = `---
+description: Clean dirty plugins with xEdit (Quick Auto Clean), one by one
+---
+Find plugins LOOT reports as dirty (\`loot_messages\`, the \`dirty\` entries; \`list_plugins\`
+with mode \`loot\`). Leave out the game's own masters unless LOOT's cleaning info names them
+explicitly, and plugins whose cleaning info says not to clean them. Show the list with the
+ITM/UDR counts LOOT expects and ask which to clean (\`ask_user\`).
+
+Then clean them one at a time: \`run_tool\` with tool \`xedit\`, action \`quickAutoClean\`,
+params \`{"plugin": "<name>"}\`. After each run report the summary (ITMs removed, references
+undeleted, deleted navmeshes, errors). Deleted navmeshes cannot be fixed by xEdit: name
+them as manual work. Stop and ask when a run fails. At the end, run \`loot_messages\` again
+and list what is still dirty. Every run can be reverted in the app (Tools page).
+`;
+
+const ANALYZE_CRASH = `---
+description: Look at the newest crash log and find likely causes
+argument-hint: "[crash log name]"
+---
+Summarize the crash log $ARGUMENTS (default: the newest) with \`crash_log_summary\`. For the
+modules at the top of the call stack name the mod (and check it with \`skse_report\`: is
+the DLL compatible with the game version?); for the plugins mentioned near the crash, the
+mods that provide them and their record conflicts (\`record_conflicts\`). Look at the SKSE
+logs of the suspected mods (\`skse_logs\` with \`mod\`, \`read_log\` with grep "error").
+Rank the likely causes, say how sure you are, and suggest the next step (update, disable,
+reorder) as a change set only after asking.
+`;
+
 function sha(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
@@ -261,6 +296,8 @@ export function writeProjectFiles(instanceDir: string, bridge: string | null): P
     [join('.claude', 'commands', 'explain-mod.md'), EXPLAIN_MOD],
     [join('.claude', 'commands', 'update-mods.md'), UPDATE_MODS],
     [join('.claude', 'commands', 'pick-installer-options.md'), PICK_INSTALLER_OPTIONS],
+    [join('.claude', 'commands', 'clean-plugins.md'), CLEAN_PLUGINS],
+    [join('.claude', 'commands', 'analyze-crash.md'), ANALYZE_CRASH],
   ];
   for (const [rel, content] of files) {
     const file = join(instanceDir, rel);

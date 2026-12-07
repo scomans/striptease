@@ -1,0 +1,291 @@
+// End-to-end test of the tool adapters (PLAN Phase 7) on a synthetic instance built here:
+// a QuickAutoClean run through a fake launcher (no real xEdit, no overlay), the result
+// applied to the providing mod and reverted, the built-in ESL flag and Auto BSA with
+// revert, real record conflicts, and the MCP tools (list_tools, record_conflicts,
+// run_tool with the user's approval, list_tool_runs).
+//
+// Never touches a real instance. Needs STRIPTEASE_CONFIG_DIR and STRIPTEASE_TEST_ROOT (an
+// empty scratch folder); scripts/tools-e2e.mjs sets both.
+//
+//   pnpm test:tools
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+
+import type { ToolRun, ToolsInfo } from '../shared/backend-api';
+import * as changes from './changes';
+import { startMcpServer } from './mcp';
+import { native } from './native';
+import { openUiSession } from './sessions';
+import * as tools from './tools';
+
+const root = process.env.STRIPTEASE_TEST_ROOT ?? '';
+if (!root || !process.env.STRIPTEASE_CONFIG_DIR) {
+  console.error('set STRIPTEASE_TEST_ROOT (scratch folder) and STRIPTEASE_CONFIG_DIR');
+  process.exit(2);
+}
+
+const checks: { name: string; ok: boolean }[] = [];
+function check(name: string, ok: boolean, detail?: unknown) {
+  checks.push({ name, ok });
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || detail === undefined ? '' : ' ' + JSON.stringify(detail)}`);
+}
+
+function write(path: string, bytes: Uint8Array | string) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, bytes);
+}
+
+// ----- synthetic plugins ---------------------------------------------------------------
+
+function sub(kind: string, body: Buffer): Buffer {
+  const h = Buffer.alloc(6);
+  h.write(kind, 0, 'latin1');
+  h.writeUInt16LE(body.length, 4);
+  return Buffer.concat([h, body]);
+}
+
+function header(kind: string, size: number, flags: number, id: number): Buffer {
+  const h = Buffer.alloc(24);
+  h.write(kind, 0, 'latin1');
+  h.writeUInt32LE(size, 4);
+  h.writeUInt32LE(flags, 8);
+  h.writeUInt32LE(id, 12);
+  h.writeUInt16LE(44, 20);
+  return h;
+}
+
+/** A plugin with WEAP records `[formId, editorId, damage]`. */
+function plugin(masters: string[], flags: number, records: [number, string, number][]): Buffer {
+  const hedr = Buffer.alloc(12);
+  hedr.writeFloatLE(1.71, 0);
+  hedr.writeInt32LE(records.length, 4);
+  hedr.writeUInt32LE(0x900, 8);
+  const tes4 = Buffer.concat([
+    sub('HEDR', hedr),
+    sub('CNAM', Buffer.from('e2e\0')),
+    ...masters.flatMap((m) => [sub('MAST', Buffer.from(m + '\0')), sub('DATA', Buffer.alloc(8))]),
+  ]);
+  const recs = records.map(([id, edid, damage]) => {
+    const data = Buffer.alloc(10);
+    data.writeUInt32LE(25, 0);
+    data.writeFloatLE(9, 4);
+    data.writeUInt16LE(damage, 8);
+    const body = Buffer.concat([sub('EDID', Buffer.from(edid + '\0')), sub('DATA', data)]);
+    return Buffer.concat([header('WEAP', body.length, 0, id), body]);
+  });
+  const groupBody = Buffer.concat(recs);
+  const grup = Buffer.alloc(24);
+  grup.write('GRUP', 0, 'latin1');
+  grup.writeUInt32LE(24 + groupBody.length, 4);
+  grup.write('WEAP', 8, 'latin1');
+  return Buffer.concat([header('TES4', tes4.length, flags, 0), tes4, records.length ? Buffer.concat([grup, groupBody]) : Buffer.alloc(0)]);
+}
+
+// ----- the instance --------------------------------------------------------------------
+
+const game = join(root, 'game');
+const dir = join(root, 'instance');
+const mods = join(dir, 'mods');
+write(join(game, 'SkyrimSE.exe'), '');
+write(join(game, 'Data', 'Skyrim.esm'), plugin([], 1, [[0x000800, 'Iron', 7]]));
+write(
+  join(dir, 'ModOrganizer.ini'),
+  `[General]\ngameName=Skyrim Special Edition\ngamePath=@ByteArray(${game})\nselected_profile=@ByteArray(Default)\n`,
+);
+write(join(dir, 'profiles', 'Default', 'modlist.txt'), '+SSEEdit\n+Loose\n+Patch\n+Base\n');
+write(join(dir, 'profiles', 'Default', 'plugins.txt'), '# test\n*Base.esp\n*Patch.esp\n*Loose.esp\n');
+write(join(dir, 'profiles', 'Default', 'loadorder.txt'), 'Skyrim.esm\nBase.esp\nPatch.esp\nLoose.esp\n');
+mkdirSync(join(dir, 'overwrite'), { recursive: true });
+const base = plugin(['Skyrim.esm'], 0, [
+  [0x000800, 'Iron', 8],
+  [0x01000900, 'Steel', 10],
+]);
+const patch = plugin(['Skyrim.esm', 'Base.esp'], 0, [
+  [0x000800, 'Iron', 8], // same as Base: no real conflict
+  [0x01000900, 'Steel', 12], // differs from Base
+]);
+write(join(mods, 'Base', 'Base.esp'), base);
+write(join(mods, 'Patch', 'Patch.esp'), patch);
+write(join(mods, 'Loose', 'Loose.esp'), plugin(['Skyrim.esm'], 0, [[0x01000a00, 'Small', 1]]));
+write(join(mods, 'Loose', 'textures', 'loose', 'a.dds'), 'DDS a');
+write(join(mods, 'Loose', 'meshes', 'loose', 'b.nif'), 'NIF b');
+// xEdit, installed as a mod: only its name matters to the fake launcher.
+write(join(mods, 'SSEEdit', 'SSEEdit.exe'), 'MZ');
+
+// The fake launcher: writes what xEdit's QuickAutoClean would (the cleaned plugin and its
+// log) into the run's upper folder instead of starting anything.
+const launcher = join(root, 'fake-launch.mjs');
+write(
+  launcher,
+  `#!/usr/bin/env node
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+const a = process.argv.slice(2);
+const dir = a[1];
+const upper = a[a.indexOf('--upper') + 1];
+const rest = a.slice(a.indexOf('--') + 1);
+const program = rest[0];
+const args = rest.slice(1);
+if (!args.includes('-qac')) process.exit(3);
+const name = args[args.length - 1];
+const mod = readdirSync(join(dir, 'mods')).find((m) => { try { readFileSync(join(dir, 'mods', m, name)); return true; } catch { return false; } });
+const bytes = readFileSync(join(dir, 'mods', mod, name));
+mkdirSync(upper, { recursive: true });
+writeFileSync(join(upper, name), Buffer.concat([bytes, Buffer.from('cleaned')]));
+mkdirSync(join(upper, 'SSEEdit Cache'), { recursive: true });
+writeFileSync(join(upper, 'SSEEdit Cache', 'x.refcache'), 'cache');
+// A tool installed as a mod runs from the virtual Data folder: its log lands in the upper.
+const logDir = existsSync(program) ? dirname(program) : upper;
+appendFileSync(join(logDir, 'SSEEdit_log.txt'),
+  'Removing: [REFR:01000F00] (places X in "Cell")\\nUndeleting: [REFR:01000F01]\\nSaving: ' + name + '\\n');
+`,
+);
+chmodSync(launcher, 0o755);
+process.env.STRIPTEASE_TOOL_LAUNCHER = launcher;
+
+const read = (p: string) => (existsSync(p) ? readFileSync(p) : null);
+
+async function main() {
+  tools.configureTools();
+  const ui = await openUiSession(dir);
+  const profile = ui.profile;
+
+  // Detection.
+  const info = native.toolsList(ui.handle) as ToolsInfo;
+  const xedit = info.installed.find((t) => t.id === 'xedit');
+  check('xEdit detected from the mod', !!xedit && xedit.source.kind === 'mod', info.installed);
+  check(
+    'catalog lists the table tools',
+    ['loot', 'synthesis', 'dyndolod', 'pandora', 'bodyslide', 'smash'].every((id) => info.catalog.some((t) => t.id === id)),
+  );
+
+  // QuickAutoClean through the fake launcher.
+  const started = await tools.startRun(dir, profile, { tool: 'xedit', action: 'quickAutoClean', params: { plugin: 'Patch.esp' } }, 'user');
+  check('external run starts', started.status === 'running', started);
+  check('only one external run per instance', tools.activeRun(dir) === started.id);
+  const qac: ToolRun = await tools.waitRun(dir, started.id, 30_000);
+  check('run applied', qac.status === 'applied', qac);
+  check(
+    'invocation has -qac -autoexit',
+    !!qac.invocation?.args.includes('-qac') && qac.invocation.args.includes('-autoexit'),
+    qac.invocation,
+  );
+  const cleaned = read(join(mods, 'Patch', 'Patch.esp'));
+  check('cleaned plugin went back into its mod', !!cleaned && cleaned.subarray(-7).toString() === 'cleaned');
+  check('new files went to the overwrite', existsSync(join(dir, 'overwrite', 'SSEEdit Cache', 'x.refcache')));
+  const summary = (qac.summary ?? {}) as Record<string, unknown>;
+  check('clean log summarized', summary['itmRemoved'] === 1 && summary['udrFixed'] === 1 && summary['saved'] === true, summary);
+
+  const reverted = await tools.revertRun(dir, profile, qac.id);
+  check('revert', reverted.status === 'reverted', reverted);
+  check('original plugin restored', Buffer.compare(read(join(mods, 'Patch', 'Patch.esp')) ?? Buffer.alloc(0), patch) === 0);
+  check('new files removed again', !existsSync(join(dir, 'overwrite', 'SSEEdit Cache', 'x.refcache')));
+
+  // Built in: ESL flag.
+  const esl = await tools.startRun(dir, profile, { tool: 'eslflag', action: 'flag', params: { plugin: 'Loose.esp' } }, 'user');
+  const flags = (read(join(mods, 'Loose', 'Loose.esp')) ?? Buffer.alloc(12)).readUInt32LE(8);
+  check('ESL flag set', esl.status === 'applied' && (flags & 0x200) !== 0, { esl, flags });
+  await tools.revertRun(dir, profile, esl.id);
+  check('ESL flag reverted', ((read(join(mods, 'Loose', 'Loose.esp')) ?? Buffer.alloc(12)).readUInt32LE(8) & 0x200) === 0);
+
+  // Built in: Auto BSA.
+  const bsa = await tools.startRun(dir, profile, { tool: 'autobsa', action: 'pack', params: { mod: 'Loose' } }, 'user');
+  check(
+    'loose files packed into Loose.bsa',
+    bsa.status === 'applied' &&
+      existsSync(join(mods, 'Loose', 'Loose.bsa')) &&
+      !existsSync(join(mods, 'Loose', 'meshes', 'loose', 'b.nif')),
+    bsa,
+  );
+  await tools.revertRun(dir, profile, bsa.id);
+  check(
+    'Auto BSA reverted',
+    !existsSync(join(mods, 'Loose', 'Loose.bsa')) && read(join(mods, 'Loose', 'meshes', 'loose', 'b.nif'))?.toString() === 'NIF b',
+  );
+
+  // Real record conflicts.
+  const rc = (await native.recordConflicts(ui.handle, 'Base.esp', null, 10)) as {
+    conflicts: { plugin: string; differing: number; identical: number }[];
+  };
+  const p = rc.conflicts.find((c) => c.plugin === 'Patch.esp');
+  check('real conflict Base.esp ↔ Patch.esp (1 differing, 1 identical)', p?.differing === 1 && p?.identical === 1, rc);
+
+  // MCP.
+  const mcp = await startMcpServer(0);
+  const client = new Client({ name: 'striptease-tools-e2e', version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(mcp.url), {
+      requestInit: { headers: { authorization: `Bearer ${mcp.token}`, 'x-striptease-instance': dir } },
+    }),
+  );
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    const text = r.content.map((c) => c.text).join('\n');
+    try {
+      return { isError: !!r.isError, json: JSON.parse(text) as Record<string, unknown>, text };
+    } catch {
+      return { isError: !!r.isError, json: {} as Record<string, unknown>, text };
+    }
+  };
+  const names = (await client.listTools()).tools.map((t) => t.name);
+  check(
+    'MCP tool adapters registered',
+    [
+      'list_tools',
+      'run_tool',
+      'tool_run_status',
+      'list_tool_runs',
+      'record_conflicts',
+      'record_diff',
+      'skse_logs',
+      'read_log',
+      'crash_log_summary',
+    ].every((n) => names.includes(n)),
+  );
+  const lt = await call('list_tools', { instanceDir: dir });
+  check('list_tools', !lt.isError && lt.text.includes('xedit'), lt.text.slice(0, 300));
+  const rcm = await call('record_conflicts', { instanceDir: dir, plugin: 'Base.esp' });
+  check('record_conflicts over MCP', !rcm.isError && rcm.text.includes('Patch.esp'), rcm.text.slice(0, 300));
+  // A plugin's own masters are not reported: overriding them is what a patch is for.
+  const own = await call('record_conflicts', { instanceDir: dir, plugin: 'Patch.esp' });
+  check('masters of the plugin are not conflicts', !own.isError && !own.text.includes('"Base.esp"'), own.text.slice(0, 300));
+  const rd = await call('record_diff', { instanceDir: dir, formKey: '000900:Base.esp' });
+  check('record_diff over MCP (subrecord level)', !rd.isError && rd.text.includes('DATA'), rd.text.slice(0, 400));
+
+  // run_tool: the user declines, then allows.
+  const answerNext = async (text: string) => {
+    for (let i = 0; i < 200; i++) {
+      const q = (await changes.state(dir)).questions[0];
+      if (q) return changes.answer(q.id, text);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error('no question showed up');
+  };
+  const args = {
+    instanceDir: dir,
+    tool: 'xedit',
+    action: 'quickAutoClean',
+    params: { plugin: 'Patch.esp' },
+    reason: 'e2e',
+    waitSeconds: 30,
+  };
+  const [declined] = await Promise.all([call('run_tool', args), answerNext("Don't run")]);
+  check('run_tool declined by the user', declined.json['status'] === 'declined', declined.text);
+  const [ran] = await Promise.all([call('run_tool', args), answerNext('Run')]);
+  check('run_tool approved and applied', ran.json['status'] === 'applied', ran.text.slice(0, 500));
+  const lr = await call('list_tool_runs', { instanceDir: dir });
+  check('list_tool_runs', !lr.isError && Array.isArray(lr.json) && (lr.json as unknown as unknown[]).length === 4, lr.text.slice(0, 300));
+  await client.close();
+
+  const failed = checks.filter((c) => !c.ok);
+  console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);
+  process.exit(failed.length ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

@@ -38,6 +38,8 @@ import type {
   NxmHandlerStatus,
   QueueItem,
   UpdateCheckResult,
+  ToolsInfo,
+  LogFileInfo,
 } from '../shared/backend-api';
 import { serve, type Endpoint } from '../shared/rpc';
 import * as fomodSuggest from './fomod-suggest';
@@ -53,6 +55,7 @@ import { launch, launches } from './launch';
 import { initNexus, nxmCommand, nxmEvents, nxmLink } from './nexus';
 import { addPlugins, analyze, closeSession, edited, editedInstance, isVr, lootSort, openUiSession, sessionInfo } from './sessions';
 import { serveTerminal } from './terminal';
+import * as tools from './tools';
 
 function endpointFor(port: MessagePortMain): Endpoint {
   port.start();
@@ -63,6 +66,7 @@ function endpointFor(port: MessagePortMain): Endpoint {
 }
 
 initNexus();
+tools.configureTools();
 
 let mcp: McpInfo | undefined;
 const mcpReady = startMcpServer(Number(process.env.STRIPTEASE_MCP_PORT ?? 0), undefined, true).then((info) => {
@@ -176,6 +180,16 @@ const api: BackendApi = {
   saveExecutables: (dir, profile, list) => native.saveExecutables(dir, profile, list),
   launch: (dir, profile, title) => launch(dir, profile, title),
   launches: () => launches(),
+
+  toolsInfo: (h) => native.toolsList(h) as ToolsInfo,
+  toolRun: (dir, profile, request) => tools.startRun(dir, profile, request, 'user'),
+  toolRuns: (dir, limit) => tools.runs(dir, limit),
+  toolRunApply: (dir, profile, id) => tools.applyRun(dir, profile, id),
+  toolRunRevert: (dir, profile, id) => tools.revertRun(dir, profile, id),
+  recordConflicts: async (h, plugin, limit) =>
+    (await native.recordConflicts(h, plugin, null, limit)) as Awaited<ReturnType<BackendApi['recordConflicts']>>,
+  skseLogs: (h) => native.skseLogs(h) as LogFileInfo[],
+  readSkseLog: (h, name, grep, maxBytes) => native.readSkseLog(h, name, grep, maxBytes) as ReturnType<BackendApi['readSkseLog']>,
 
   overwriteEntries: (h, path) => native.overwriteEntries(h, path),
   overwriteToMod: edit(native.overwriteToMod),

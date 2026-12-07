@@ -322,6 +322,106 @@ export interface Executable {
   insideGame?: boolean;
 }
 
+// ----- tool adapters (PLAN Phase 7) -----------------------------------------------------
+
+export type ToolAutomation = 'builtin' | 'cli' | 'assisted' | 'gui';
+
+export interface ToolParamDef {
+  id: string;
+  kind: 'plugin' | 'plugins' | 'mod' | 'text' | 'flag';
+  required: boolean;
+  description: string;
+}
+
+export interface ToolActionDef {
+  id: string;
+  title: string;
+  automation: ToolAutomation;
+  description: string;
+  params: ToolParamDef[];
+  output: 'data' | 'outputFolder' | 'none';
+  outputMod: string | null;
+  modifiesTargets: boolean;
+}
+
+export interface ToolDef {
+  id: string;
+  name: string;
+  purpose: string;
+  automation: ToolAutomation;
+  actions: ToolActionDef[];
+  notes: string;
+}
+
+export interface InstalledTool {
+  id: string;
+  name: string;
+  automation: ToolAutomation;
+  source: { kind: 'executable'; title: string } | { kind: 'mod'; mod: string; path: string };
+  binary: string;
+  exists: boolean;
+  arguments: string;
+  workingDirectory: string | null;
+  steamAppId: string;
+  outputModPath: string | null;
+}
+
+export interface ToolsInfo {
+  catalog: ToolDef[];
+  installed: InstalledTool[];
+  /** Path of the Mutagen helper `striptease-records`, if found. */
+  recordsHelper: string | null;
+}
+
+export type ToolRunStatus = 'prepared' | 'running' | 'finished' | 'applied' | 'reverted' | 'failed';
+
+export interface ToolRunFile {
+  path: string;
+  change: 'new' | 'modified' | 'deleted';
+  size: number;
+  origin: string | null;
+  destination: string | null;
+}
+
+export interface ToolRun {
+  id: string;
+  tool: string;
+  action: string;
+  title: string;
+  profile: string;
+  params: Record<string, unknown>;
+  status: ToolRunStatus;
+  by: string;
+  startedAt: number;
+  finishedAt: number | null;
+  exitCode: number | null;
+  invocation: { program: string; args: string[]; cwd: string | null; steamAppId: number | null } | null;
+  outputMod: string | null;
+  files: ToolRunFile[];
+  logs: { name: string; path: string; lines: number; tail: string[] }[];
+  summary: Record<string, unknown> | null;
+  notes: string[];
+  error: string | null;
+}
+
+export interface ToolRunRequest {
+  tool: string;
+  action: string;
+  params: Record<string, unknown>;
+  /** Which installation (binary path); default: the first one found. */
+  binary?: string;
+}
+
+export interface LogFileInfo {
+  name: string;
+  path: string;
+  kind: 'skse' | 'crash';
+  size: number;
+  modified: number;
+  mod: string | null;
+  matchedBy: 'dll' | 'prefix' | 'author' | null;
+}
+
 /** A program started by the app. */
 export interface LaunchInfo {
   pid: number;
@@ -996,6 +1096,33 @@ export type BackendApi = {
   saveExecutables(dir: string, profile: string, list: Executable[]): void;
   launch(dir: string, profile: string, title: string): LaunchInfo;
   launches(): LaunchInfo[];
+
+  // Tool adapters (PLAN Phase 7).
+  toolsInfo(handle: number): ToolsInfo;
+  /** Starts a tool action (built-in ones run at once); resolves when it was started. */
+  toolRun(dir: string, profile: string, request: ToolRunRequest): Promise<ToolRun>;
+  toolRuns(dir: string, limit: number): ToolRun[];
+  toolRunApply(dir: string, profile: string, id: string): Promise<ToolRun>;
+  toolRunRevert(dir: string, profile: string, id: string): Promise<ToolRun>;
+  /** Plugins that change the same records as `plugin` with different content. */
+  recordConflicts(
+    handle: number,
+    plugin: string,
+    limit: number,
+  ): Promise<{
+    plugin: string;
+    candidates: number;
+    total: number;
+    conflicts: { plugin: string; differing: number; identical: number; loadsAfter: boolean }[];
+    ms: number;
+  }>;
+  skseLogs(handle: number): LogFileInfo[];
+  readSkseLog(
+    handle: number,
+    name: string,
+    grep: string | null,
+    maxBytes: number,
+  ): { name: string; path: string; size: number; truncated: boolean; text: string };
 
   // Overwrite folder.
   overwriteEntries(handle: number, path: string): N.OverwriteEntry[];

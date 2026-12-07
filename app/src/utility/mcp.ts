@@ -24,6 +24,7 @@ import {
   type BackupInfo,
   type ChangeEntry,
   type ChangeSet,
+  type LogFileInfo,
   type LootResult,
   type McpInfo,
   ModFlag,
@@ -43,6 +44,7 @@ import * as changes from './changes';
 import { native } from './native';
 import { mcpStateFile, writeAtomic } from './paths';
 import { analyze, mcpSession } from './sessions';
+import * as tools from './tools';
 
 const flagNames = Object.keys(ModFlag) as ModFlagName[];
 
@@ -942,6 +944,244 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         })),
         changelog: r.cache?.changelog,
       });
+    }),
+  );
+
+  // ----- tool adapters (PLAN Phase 7) ---------------------------------------------------
+
+  server.registerTool(
+    'list_tools',
+    {
+      title: 'Modding tools',
+      description:
+        'Known modding tools (xEdit, LOOT, Synthesis, Wrye Bash, Pandora, Nemesis, DynDOLOD, TexGen, xLODGen, ' +
+        'BodySlide, zEdit, Mator Smash, built-in ESL flagging and Auto BSA): their actions with parameters, how far ' +
+        'each is automated (builtin/cli = unattended; assisted = window opens with prepared arguments, the user ' +
+        'clicks through; gui = only started) and which are installed in this instance. Run them with run_tool.',
+      inputSchema: { instanceDir, profile },
+    },
+    tool(async ({ instanceDir, profile }) => {
+      const s = await open(instanceDir, profile);
+      const info = await tools.toolsInfo(s.handle);
+      return text({
+        tools: info.catalog.map((t) => ({
+          id: t.id,
+          name: t.name,
+          purpose: t.purpose,
+          automation: t.automation,
+          notes: t.notes,
+          installed: info.installed.filter((i) => i.id === t.id).map((i) => ({ binary: i.binary, exists: i.exists, source: i.source })),
+          actions: t.actions.map((a) => ({
+            id: a.id,
+            title: a.title,
+            automation: a.automation,
+            description: a.description,
+            params: a.params,
+          })),
+        })),
+        recordsHelper: info.recordsHelper ? 'installed (field-level record diffs)' : 'not installed (subrecord-level diffs)',
+        activeRun: tools.activeRun(s.instanceDir) ?? null,
+      });
+    }),
+  );
+
+  server.registerTool(
+    'run_tool',
+    {
+      title: 'Run a modding tool',
+      description:
+        'Runs a tool action with the deployment (virtual Data folder). The user is asked in the app first. Everything ' +
+        "the tool writes lands in the run's own folder and is applied afterwards: changed files go back into the mod " +
+        "they came from, new files to the executable's output mod or the overwrite folder, LOD output to its own mod. " +
+        'Every run can be reverted by the user. xEdit quickAutoClean reports removed ITMs/undeleted references. ' +
+        'Waits up to waitSeconds; then call tool_run_status. Built-in actions (eslflag/flag, autobsa/pack) finish at once.',
+      inputSchema: {
+        instanceDir,
+        profile,
+        tool: z.string().describe('Tool id from list_tools, e.g. "xedit"'),
+        action: z.string().describe('Action id, e.g. "quickAutoClean"'),
+        params: z.record(z.string(), z.unknown()).default({}).describe('Action parameters, e.g. {"plugin": "Dawnguard.esm"}'),
+        binary: z.string().optional().describe('Which installation (binary path from list_tools); default: the first'),
+        reason: z.string().min(1).describe('Why, shown to the user when asking'),
+        waitSeconds: z.number().int().min(0).max(changes.MAX_WAIT_S).default(300),
+      },
+    },
+    tool(async ({ instanceDir, profile, tool: id, action, params, binary, reason, waitSeconds }) => {
+      const s = await open(instanceDir, profile);
+      const info = await tools.toolsInfo(s.handle);
+      const def = info.catalog.find((t) => t.id === id);
+      const act = def?.actions.find((a) => a.id === action);
+      if (!def || !act) throw new Error(`unknown tool action ${id}/${action}; see list_tools`);
+      const shown = Object.entries(params)
+        .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`)
+        .join('; ');
+      const q = await changes.ask(
+        s.instanceDir,
+        `Claude wants to run ${def.name}: ${act.title}${shown ? ` (${shown})` : ''}`,
+        ['Run', "Don't run"],
+        false,
+        Math.min(waitSeconds || 120, changes.MAX_WAIT_S),
+        `${reason}\n\n${act.description}`,
+      );
+      if (q.status !== 'answered' || q.answer !== 'Run')
+        return text({ status: 'declined', answer: q.answer ?? q.status, next: 'The user did not allow the run. Ask before trying again.' });
+      const started = Date.now();
+      const run = await tools.startRun(s.instanceDir, s.profile, { tool: id, action, params, binary }, 'ai');
+      const left = Math.max(0, waitSeconds * 1000 - (Date.now() - started));
+      const r = run.status === 'running' ? await tools.waitRun(s.instanceDir, run.id, left) : run;
+      return text({
+        ...tools.brief(r),
+        next:
+          r.status === 'running'
+            ? act.automation === 'cli'
+              ? 'Still running; call tool_run_status to wait for the result.'
+              : 'The window is open; the user works in it. Call tool_run_status to wait until it is closed.'
+            : r.status === 'finished'
+              ? 'Finished but not applied (the instance is locked, e.g. MO2 is open); the user can apply it in the app.'
+              : undefined,
+      });
+    }),
+  );
+
+  server.registerTool(
+    'tool_run_status',
+    {
+      title: 'Tool run result',
+      description: 'Waits up to waitSeconds for a tool run to finish and returns its result (files, parsed summary, log tails).',
+      inputSchema: {
+        instanceDir,
+        id: z.string(),
+        waitSeconds: z.number().int().min(0).max(changes.MAX_WAIT_S).default(300),
+      },
+    },
+    tool(async ({ instanceDir, id, waitSeconds }) => text(tools.brief(await tools.waitRun(dirOf(instanceDir), id, waitSeconds * 1000)))),
+  );
+
+  server.registerTool(
+    'list_tool_runs',
+    {
+      title: 'Tool run history',
+      description: 'Tool runs of the instance, newest first (status, counts, summary). Reverting is done by the user in the app.',
+      inputSchema: { instanceDir, limit: z.number().int().min(1).max(30).default(10) },
+    },
+    tool(async ({ instanceDir, limit }) =>
+      text(
+        tools.runs(dirOf(instanceDir), limit).map((r) => {
+          const b = tools.brief(r, 0);
+          delete b.fileList;
+          delete b.logs;
+          return { ...b, startedAt: new Date(r.startedAt).toISOString() };
+        }),
+      ),
+    ),
+  );
+
+  server.registerTool(
+    'record_conflicts',
+    {
+      title: 'Real record conflicts of a plugin',
+      description:
+        'Plugins that change the same records as `plugin` with different content (identical overrides and masters ' +
+        'are left out; FormIDs compared independent of master order; noisy subrecords such as model texture hashes ' +
+        'ignored). With `other`: the records both change differently (FormKey, type, EditorID). Use record_diff for ' +
+        'what exactly differs.',
+      inputSchema: {
+        instanceDir,
+        profile,
+        plugin: z.string(),
+        other: z.string().optional(),
+        limit: z.number().int().min(1).max(500).default(50),
+      },
+    },
+    tool(async ({ instanceDir, profile, plugin, other, limit }) => {
+      const s = await open(instanceDir, profile);
+      return text(await native.recordConflicts(s.handle, plugin, other ?? null, limit));
+    }),
+  );
+
+  server.registerTool(
+    'record_diff',
+    {
+      title: 'What differs in a record',
+      description:
+        'How one record differs between plugins. formKey like "012EB7:Skyrim.esm" (object id and the file that ' +
+        'defines it). plugins: which to compare (default: the defining file and the plugins that have it as master, ' +
+        'up to 64). Field level ("fields") when the Mutagen helper striptease-records is installed, always subrecord ' +
+        'level ("subrecords": type, size, text or hex preview per plugin).',
+      inputSchema: { instanceDir, profile, formKey: z.string(), plugins: z.array(z.string()).optional() },
+    },
+    tool(async ({ instanceDir, profile, formKey, plugins }) => {
+      const s = await open(instanceDir, profile);
+      return text(await native.recordDiff(s.handle, formKey, plugins ?? null));
+    }),
+  );
+
+  server.registerTool(
+    'skse_logs',
+    {
+      title: 'SKSE plugin logs and crash logs',
+      description:
+        'Logs in My Games/<game>/SKSE (plugin logs, Crash Logger, Trainwreck) and .NET Script Framework crash logs, ' +
+        'newest first, with the mod each SKSE log belongs to (by DLL name or author). Read one with read_log; ' +
+        'crash_log_summary explains crash logs.',
+      inputSchema: {
+        instanceDir,
+        profile,
+        kind: z.enum(['all', 'skse', 'crash']).default('all'),
+        mod: z.string().optional().describe('Only logs of this mod'),
+        limit: z.number().int().min(1).max(500).default(100),
+      },
+    },
+    tool(async ({ instanceDir, profile, kind, mod, limit }) => {
+      const s = await open(instanceDir, profile);
+      const list = (native.skseLogs(s.handle) as LogFileInfo[])
+        .filter((l) => kind === 'all' || l.kind === kind)
+        .filter((l) => !mod || l.mod?.toLowerCase() === mod.toLowerCase());
+      return text({
+        total: list.length,
+        logs: list.slice(0, limit).map((l) => ({
+          name: l.name,
+          kind: l.kind,
+          mod: l.mod ?? undefined,
+          size: l.size,
+          modified: new Date(l.modified).toISOString(),
+        })),
+      });
+    }),
+  );
+
+  server.registerTool(
+    'read_log',
+    {
+      title: 'Read a log',
+      description: 'The end of an SKSE or crash log (maxBytes), or only the lines containing grep.',
+      inputSchema: {
+        instanceDir,
+        profile,
+        name: z.string(),
+        grep: z.string().optional(),
+        maxBytes: z.number().int().min(1024).max(200_000).default(16_000),
+      },
+    },
+    tool(async ({ instanceDir, profile, name, grep, maxBytes }) => {
+      const s = await open(instanceDir, profile);
+      return text(native.readSkseLog(s.handle, name, grep ?? null, maxBytes));
+    }),
+  );
+
+  server.registerTool(
+    'crash_log_summary',
+    {
+      title: 'Crash log summary',
+      description:
+        'Summary of a crash log (default: the newest): exception, modules in the probable call stack with the mod ' +
+        'that provides each DLL (game/system modules last), plugins mentioned near the crash with their mods, and ' +
+        'the first call stack lines.',
+      inputSchema: { instanceDir, profile, name: z.string().optional() },
+    },
+    tool(async ({ instanceDir, profile, name }) => {
+      const s = await open(instanceDir, profile);
+      return text(native.crashSummary(s.handle, name ?? null));
     }),
   );
 
