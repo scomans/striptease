@@ -107,7 +107,7 @@ const TILES: StateTile[] = [
             </dl>
             <div class="actions">
               <button class="st-button" (click)="ws.page.set('plugins')">Plugin list</button>
-              <button class="st-button" (click)="ws.runInTerminal('/check-load-order')">Check with Claude</button>
+              <button class="st-button st-claude" (click)="ws.runInTerminal('/check-load-order')">Check with Claude</button>
             </div>
           </div>
 
@@ -186,7 +186,7 @@ const TILES: StateTile[] = [
           }
 
           <div class="st-card card">
-            <h2>Claude Code</h2>
+            <h2 class="st-claude">Claude Code</h2>
             @if (ws.cli(); as cli) {
               @if (cli.found) {
                 <p class="muted small">
@@ -203,7 +203,7 @@ const TILES: StateTile[] = [
             }
             <div class="actions">
               <button class="st-button" (click)="ws.runInTerminal()">Open terminal</button>
-              <button class="st-button" [disabled]="!ws.cli()?.found" (click)="ws.runInTerminal('')">Start Claude Code</button>
+              <button class="st-button st-claude" [disabled]="!ws.cli()?.found" (click)="ws.runInTerminal('')">Start Claude Code</button>
             </div>
           </div>
         </section>

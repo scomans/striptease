@@ -25,7 +25,7 @@ const PAGE = 300;
         <button class="tab" [class.active]="tab() === 'fomod'" [disabled]="!isFomod(sel)" (click)="showFomod()">FOMOD</button>
       </nav>
       <button
-        class="st-button ghost"
+        class="st-button ghost st-claude"
         title="Opens the terminal: Claude Code explains what this mod does and how it fits into the list (/explain-mod)"
         (click)="ws.runInTerminal('/explain-mod ' + sel.name)"
       >

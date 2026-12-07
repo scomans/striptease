@@ -92,7 +92,7 @@ const ACCENTS: { color: string; name: string }[] = [
             >
             <textarea
               class="st-input"
-              rows="5"
+              rows="8"
               placeholder="e.g. Lore-friendly Vanilla+, survival and immersion, no anime or sci-fi, 4K textures only for landscapes, keep it stable for a 300-hour playthrough"
               [value]="goals()"
               (input)="editGoals($any($event.target).value)"
@@ -238,6 +238,7 @@ const ACCENTS: { color: string; name: string }[] = [
       gap: var(--st-space-2);
     }
     .goals textarea {
+      min-height: 10em;
       resize: vertical;
       font: inherit;
     }

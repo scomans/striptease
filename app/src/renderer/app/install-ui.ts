@@ -352,7 +352,7 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
       </header>
       @if (data.suggestion; as sg) {
         <div class="ai">
-          <strong>Claude's choices are preselected.</strong>
+          <strong class="st-claude">Claude's choices are preselected.</strong>
           <span>{{ sg.summary }}</span>
           <span class="st-spacer"></span>
           <button class="st-button ghost" type="button" (click)="useSuggestion()">Use Claude's choices again</button>
@@ -409,7 +409,7 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
                     <span class="mark" [class.prev]="prev === 1" [class.changed]="prev !== -1 && (prev === 1) !== on"></span>
                     <span class="pname">{{ p.name }}</span>
                     @if (note(si.step, gi, pi)) {
-                      <span class="type ai-tag" [title]="note(si.step, gi, pi)">Claude</span>
+                      <span class="type ai-tag st-claude" [title]="note(si.step, gi, pi)">Claude</span>
                     }
                     @if (typeHint(type); as t) {
                       <span class="type" [class]="'type ' + type">{{ t }}</span>
@@ -427,7 +427,7 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
             }
             <h2>{{ p.name }}</h2>
             @if (hoverNote(); as n) {
-              <p class="ai-note"><strong>Claude:</strong> {{ n }}</p>
+              <p class="ai-note"><strong class="st-claude">Claude:</strong> {{ n }}</p>
             }
             <p class="desc">{{ p.description }}</p>
           } @else {
@@ -849,7 +849,7 @@ const REVIEW_LABEL: Record<ReviewKind, string> = {
       <div class="buttons">
         @if (entries().length) {
           <button
-            class="st-button"
+            class="st-button st-claude"
             title="Opens the terminal: Claude Code goes through these options and recommends what to do (/review-install-options)"
             (click)="askClaude()"
           >

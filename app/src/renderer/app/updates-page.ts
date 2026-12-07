@@ -60,7 +60,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       </button>
       <span class="muted small">{{ summary() }}</span>
       <span class="st-spacer"></span>
-      <button class="st-button" [disabled]="!mods().length" (click)="ws.runInTerminal('/update-mods')">Plan with Claude</button>
+      <button class="st-button st-claude" [disabled]="!mods().length" (click)="ws.runInTerminal('/update-mods')">Plan with Claude</button>
       <button class="st-button primary" [disabled]="!selected().size || readOnly() || busy()" (click)="updateSelected()">
         Update {{ selected().size || '' }} selected
       </button>

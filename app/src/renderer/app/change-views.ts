@@ -346,7 +346,7 @@ const STATUS: Record<ChangeSet['status'], string> = {
                   </span>
                   <span class="st-spacer"></span>
                   <button
-                    class="st-button"
+                    class="st-button st-claude"
                     title="Opens the terminal: Claude reads each installer and picks the options that fit your setup (it installs nothing; you confirm in the installer)"
                     (click)="ws.runInTerminal('/pick-installer-options ' + c.id)"
                   >
@@ -379,7 +379,7 @@ const STATUS: Record<ChangeSet['status'], string> = {
                           <button class="st-button" [disabled]="!!installing()" (click)="installByHand(u)">Install with choices…</button>
                         }
                         @if (suggested()[u.mod]?.file === u.file) {
-                          <span class="tag ai" [title]="suggested()[u.mod]?.summary ?? ''">Claude picked</span>
+                          <span class="tag ai st-claude" [title]="suggested()[u.mod]?.summary ?? ''">Claude picked</span>
                         }
                         needs installer choices: {{ u.needsChoices }}
                       } @else if (u.byHand) {

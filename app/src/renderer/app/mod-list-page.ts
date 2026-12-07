@@ -146,7 +146,7 @@ interface MenuState {
       <span class="muted count">{{ visibleLabel() }}</span>
       <span class="st-spacer"></span>
       <button
-        class="st-button ghost"
+        class="st-button ghost st-claude"
         title="Opens the terminal: Claude Code proposes a better mod priority as a change set (/sort-mods). You approve it on the Changes page."
         (click)="ws.runInTerminal('/sort-mods')"
       >

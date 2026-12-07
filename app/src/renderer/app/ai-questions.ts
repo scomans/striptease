@@ -32,7 +32,7 @@ interface QuestionData {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <form class="st-dialog question" role="dialog" aria-label="Claude asks" (submit)="$event.preventDefault(); send(text())">
-      <span class="who">Claude asks</span>
+      <span class="who st-claude">Claude asks</span>
       <p class="text">{{ q.question }}</p>
       @if (q.context) {
         <p class="muted small">{{ q.context }}</p>
@@ -146,7 +146,7 @@ export class QuestionDialog {
   template: `
     @for (q of later(); track q.id) {
       <div class="st-banner ask">
-        <strong class="who">Claude asks</strong>
+        <strong class="who st-claude">Claude asks</strong>
         <span class="text" [title]="q.question">{{ q.question }}</span>
         <button class="st-button primary" (click)="show(q)">Answer…</button>
       </div>

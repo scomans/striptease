@@ -160,7 +160,7 @@ const PAGES: { id: Page; label: string }[] = [
       }
       <st-ai-questions />
       @if (ws.ai()?.requested?.length && ws.page() !== 'changes') {
-        <div class="st-banner waiting">
+        <div class="st-banner waiting st-claude">
           Claude is waiting for your approval of {{ ws.ai()?.requested?.length === 1 ? 'a change set' : 'change sets' }}.
           <span class="st-spacer"></span>
           <button class="st-button primary" (click)="ws.page.set('changes')">Review</button>
