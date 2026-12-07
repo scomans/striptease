@@ -191,6 +191,13 @@ const STATUS: Record<ChangeSet['status'], string> = {
         </button>
         <span class="st-badge">#{{ c.id }}</span>
         <strong>{{ c.title }}</strong>
+        @if (choicesLeft().length; as n) {
+          <span
+            class="count warn"
+            [title]="n === 1 ? '1 update needs installer choices (Apply tab)' : n + ' updates need installer choices (Apply tab)'"
+            >!</span
+          >
+        }
         <span class="st-spacer"></span>
         <span class="muted small">{{ c.actor === 'ai' ? 'AI' : c.actor }} · {{ when(c.createdAt) }} · {{ c.profile }}</span>
       </header>
