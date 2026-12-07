@@ -4,7 +4,10 @@ import { DialogRef, DIALOG_DATA } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 
 import type { BackupInfo, BackupPreview, ChangeOp, ChangeSet, ListDiff, RestoreParts } from '../../shared/backend-api';
+import { ApplyProgress } from './apply-progress';
 import { Backend } from './services';
+
+export type ChangeAction = 'apply' | 'reject' | 'undo' | 'refresh';
 
 /** Entries shown per list before "… n more". */
 const SHOWN = 40;
@@ -153,7 +156,7 @@ const STATUS: Record<ChangeSet['status'], string> = {
 @Component({
   selector: 'st-change-set-card',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ListDiffView],
+  imports: [ListDiffView, ApplyProgress],
   template: `
     @let c = set();
     <article class="st-card card" [class.requested]="requested()">
@@ -263,22 +266,44 @@ const STATUS: Record<ChangeSet['status'], string> = {
           }}{{ p.lootSorted ? ' · sorted with LOOT' : '' }} · preview from {{ when(p.computedAt) }}
         </p>
       }
+      @if (working(); as w) {
+        <st-apply-progress
+          class="progress"
+          [title]="workingText[w]"
+          [files]="updateFiles()"
+          [idleText]="w === 'apply' ? 'writing the lists' + (c.preview?.lootSorted ? ', sorting with LOOT' : '') + '…' : 'working…'"
+        />
+      }
       <footer>
         @if (!detailed() && c.preview) {
           <button class="st-button ghost" (click)="expanded.set(true)">Show preview</button>
         }
         <span class="st-spacer"></span>
         @if (c.status === 'pending' || c.status === 'queued') {
-          <button class="st-button ghost" title="Compute the preview again against the current lists" (click)="act.emit('refresh')">
-            Refresh preview
+          <button
+            class="st-button ghost"
+            title="Compute the preview again against the current lists"
+            [disabled]="!!working()"
+            (click)="act.emit('refresh')"
+          >
+            {{ working() === 'refresh' ? 'Refreshing…' : 'Refresh preview' }}
           </button>
-          <button class="st-button danger" (click)="act.emit('reject')">Reject…</button>
+          <button class="st-button danger" [disabled]="!!working()" (click)="act.emit('reject')">Reject…</button>
           @if (c.status === 'pending') {
-            <button class="st-button primary" [disabled]="!!c.preview?.error" (click)="act.emit('apply')">Apply</button>
+            <button class="st-button primary" [disabled]="!!c.preview?.error || !!working()" (click)="act.emit('apply')">
+              {{ working() === 'apply' ? 'Applying…' : 'Apply' }}
+            </button>
           }
         }
         @if (c.status === 'applied' && c.snapshotId) {
-          <button class="st-button" title="Restore the lists as they were before this change set" (click)="act.emit('undo')">Undo…</button>
+          <button
+            class="st-button"
+            title="Restore the lists as they were before this change set"
+            [disabled]="!!working()"
+            (click)="act.emit('undo')"
+          >
+            {{ working() === 'undo' ? 'Undoing…' : 'Undo…' }}
+          </button>
         }
       </footer>
     </article>
@@ -289,6 +314,9 @@ const STATUS: Record<ChangeSet['status'], string> = {
       flex-direction: column;
       gap: var(--st-space-2);
       padding: var(--st-space-3);
+    }
+    .progress {
+      padding: var(--st-space-2) 0;
     }
     .card.requested {
       border-color: var(--st-color-accent);
@@ -338,7 +366,18 @@ export class ChangeSetCard {
   readonly requested = input(false);
   /** Open sets show their preview right away, history entries on request. */
   readonly open = input(false);
-  readonly act = output<'apply' | 'reject' | 'undo' | 'refresh'>();
+  readonly act = output<ChangeAction>();
+  /** The action running on this set (buttons disabled, progress shown). */
+  readonly working = input<ChangeAction | null>(null);
+  readonly workingText: Record<ChangeAction, string> = {
+    apply: 'Applying…',
+    refresh: 'Refreshing the preview…',
+    reject: 'Rejecting…',
+    undo: 'Undoing…',
+  };
+  readonly updateFiles = computed(() =>
+    this.set().ops.flatMap((o) => (o.op === 'updateMod' ? [{ modId: o.modId, fileId: o.fileId }] : [])),
+  );
   readonly expanded = signal(false);
   readonly detailed = computed(() => this.open() || this.expanded());
   readonly status = STATUS;

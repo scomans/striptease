@@ -3,7 +3,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
 import type { Autonomy, BackupInfo, ChangeSet, LootRules, RestoreParts } from '../../shared/backend-api';
-import { ChangeSetCard, RestoreDialog, type RestoreDialogData, when } from './change-views';
+import { type ChangeAction, ChangeSetCard, RestoreDialog, type RestoreDialogData, when } from './change-views';
 import { Dialogs } from './dialogs';
 import { Backend } from './services';
 import { Workspace } from './workspace';
@@ -68,7 +68,13 @@ const KIND: Record<string, string> = {
       <section>
         <h2>Waiting for approval</h2>
         @for (c of open(); track c.id) {
-          <st-change-set-card [set]="c" [open]="true" [requested]="requested().has(c.id)" (act)="act(c, $event)" />
+          <st-change-set-card
+            [set]="c"
+            [open]="true"
+            [requested]="requested().has(c.id)"
+            [working]="working().get(c.id) ?? null"
+            (act)="act(c, $event)"
+          />
         } @empty {
           <p class="muted">
             Nothing to approve. Change sets appear here when Claude proposes changes (or you ask it to, e.g. with the buttons above).
@@ -186,7 +192,7 @@ const KIND: Record<string, string> = {
       <section>
         <h2>History</h2>
         @for (c of history(); track c.id) {
-          <st-change-set-card [set]="c" (act)="act(c, $event)" />
+          <st-change-set-card [set]="c" [working]="working().get(c.id) ?? null" (act)="act(c, $event)" />
         } @empty {
           <p class="muted">No decided change sets yet.</p>
         }
@@ -350,17 +356,38 @@ export class ChangesPage {
     await this.ws.aiAction(async () => (await this.backend.ready).setAutonomy(s.instanceDir, value));
   }
 
-  async act(c: ChangeSet, action: 'apply' | 'reject' | 'undo' | 'refresh') {
+  /** Change sets with a running action (their card shows progress). */
+  readonly working = signal<ReadonlyMap<number, ChangeAction>>(new Map());
+
+  async act(c: ChangeSet, action: ChangeAction) {
+    if (!this.working().has(c.id)) await this.run(c, action);
+  }
+
+  /** Runs the backend call of an action with the card showing its progress. */
+  private async during<T>(c: ChangeSet, action: ChangeAction, f: () => Promise<T>): Promise<T | undefined> {
+    this.working.update((m) => new Map(m).set(c.id, action));
+    try {
+      return await this.ws.aiAction(f);
+    } finally {
+      this.working.update((m) => {
+        const n = new Map(m);
+        n.delete(c.id);
+        return n;
+      });
+    }
+  }
+
+  private async run(c: ChangeSet, action: ChangeAction) {
     const s = this.ws.session();
     if (!s) return;
     const backend = await this.backend.ready;
     const dir = s.instanceDir;
     switch (action) {
       case 'apply':
-        await this.ws.aiAction(() => backend.changeSetApply(dir, c.id));
+        await this.during(c, action, () => backend.changeSetApply(dir, c.id));
         break;
       case 'refresh':
-        await this.ws.aiAction(() => backend.changeSetRefresh(dir, c.id));
+        await this.during(c, action, () => backend.changeSetRefresh(dir, c.id));
         break;
       case 'reject': {
         const note = await this.dialogs.prompt({
@@ -370,7 +397,7 @@ export class ChangesPage {
           ok: 'Reject',
         });
         if (note === undefined) return;
-        await this.ws.aiAction(() => backend.changeSetReject(dir, c.id, note));
+        await this.during(c, action, () => backend.changeSetReject(dir, c.id, note));
         break;
       }
       case 'undo': {
@@ -382,7 +409,7 @@ export class ChangesPage {
           undo: true,
         });
         if (!ok) return;
-        const r = await this.ws.aiAction(() => backend.changeSetUndo(dir, c.id));
+        const r = await this.during(c, action, () => backend.changeSetUndo(dir, c.id));
         const missing = [...(r?.restore?.missingMods ?? []), ...(r?.restore?.missingPlugins ?? [])];
         if (missing.length) this.ws.editError.set(`Undone; not available any more and skipped: ${missing.join(', ')}`);
         break;

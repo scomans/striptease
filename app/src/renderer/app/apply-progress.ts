@@ -1,0 +1,176 @@
+// Progress of a change set being applied (Updates page, change set cards): the update
+// downloads from the queue (overall and per file, files waiting for "Mod Manager
+// Download"), then the native install of the updates; without updates an indeterminate
+// bar. Polls the backend only while it is shown.
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, signal } from '@angular/core';
+
+import type { QueueItem } from '../../shared/backend-api';
+import { formatSize } from './install-ui';
+import { Nexus } from './nexus-service';
+import { Backend, Trpc } from './services';
+
+export interface ProgressFile {
+  modId: number;
+  fileId: number;
+}
+
+@Component({
+  selector: 'st-apply-progress',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="head">
+      <strong>{{ title() }}</strong>
+      <span class="muted small">{{ phaseText() }}</span>
+    </div>
+    @if (install(); as ap) {
+      <div class="bar"><div [style.width.%]="ap.total ? (100 * ap.done) / ap.total : 0"></div></div>
+      @if (ap.current) {
+        <div class="muted small">Installing {{ ap.current }}…</div>
+      }
+    } @else if (downloads(); as d) {
+      <div class="bar"><div [style.width.%]="d.size ? (100 * d.bytes) / d.size : (100 * d.done) / d.total"></div></div>
+      @for (q of d.active; track q.id) {
+        <div class="dl small">
+          <span class="name">{{ q.info.modName || q.fileName }}</span>
+          <div class="bar"><div [style.width.%]="q.total ? (100 * q.bytes) / q.total : 0"></div></div>
+          <span class="muted">{{ q.total ? size(q.bytes) + ' / ' + size(q.total) : 'starting…' }}</span>
+        </div>
+      }
+      @for (q of d.waiting; track q.id) {
+        <div class="dl small">
+          <span class="name">{{ q.info.modName || q.fileName }}</span>
+          <span class="warn">needs "Mod Manager Download" on Nexus</span>
+          <button class="st-button ghost" (click)="openPage(q.pageUrl)">Open page ↗</button>
+        </div>
+      }
+    } @else {
+      <div class="bar busy"><div></div></div>
+    }
+  `,
+  styles: `
+    :host {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .head {
+      display: flex;
+      align-items: baseline;
+      gap: var(--st-space-2);
+    }
+    .small {
+      font-size: var(--st-font-size-small);
+    }
+    .warn {
+      color: var(--st-color-warning);
+    }
+    .bar {
+      height: 6px;
+      border-radius: 3px;
+      background: var(--st-color-surface-2);
+      overflow: hidden;
+    }
+    .bar div {
+      height: 100%;
+      background: var(--st-color-accent);
+      transition: width 0.3s;
+    }
+    .bar.busy div {
+      width: 30%;
+      animation: slide 1.2s ease-in-out infinite;
+    }
+    @keyframes slide {
+      from {
+        transform: translateX(-100%);
+      }
+      to {
+        transform: translateX(340%);
+      }
+    }
+    .dl {
+      display: grid;
+      grid-template-columns: minmax(120px, 1fr) minmax(100px, 2fr) auto;
+      align-items: center;
+      gap: var(--st-space-2);
+    }
+    .dl .bar {
+      height: 4px;
+    }
+    .name {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+  `,
+})
+export class ApplyProgress {
+  private readonly nexus = inject(Nexus);
+  private readonly backend = inject(Backend);
+  private readonly trpc = inject(Trpc).client;
+
+  readonly title = input('Applying…');
+  /** Update files of the change set (empty: no downloads or installs to follow). */
+  readonly files = input<ProgressFile[]>([]);
+  /** What is shown without updates (or before they start). */
+  readonly idleText = input('working…');
+
+  /** Native install progress of the updates; null until that step runs. */
+  readonly install = signal<{ done: number; total: number; current: string } | null>(null);
+
+  /** The queue items of these files (newest per file); null when there are none. */
+  readonly downloads = computed(() => {
+    const want = new Set(this.files().map((m) => `${m.modId}:${m.fileId}`));
+    if (!want.size) return null;
+    const byFile = new Map<string, QueueItem>();
+    for (const q of this.nexus.queue()) {
+      const k = `${q.info.modId}:${q.info.fileId}`;
+      if (q.purpose === 'update' && want.has(k) && (byFile.get(k)?.id ?? -1) < q.id) byFile.set(k, q);
+    }
+    const items = [...byFile.values()];
+    if (!items.length) return null;
+    return {
+      total: items.length,
+      done: items.filter((q) => q.status === 'done').length,
+      bytes: items.reduce((n, q) => n + (q.status === 'done' ? q.total || q.bytes : q.bytes), 0),
+      size: items.every((q) => q.total > 0) ? items.reduce((n, q) => n + q.total, 0) : 0,
+      speed: items.reduce((n, q) => n + (q.status === 'downloading' ? q.speed : 0), 0),
+      active: items.filter((q) => q.status === 'downloading' || q.status === 'queued'),
+      waiting: items.filter((q) => q.status === 'waitingForNxm'),
+    };
+  });
+
+  readonly phaseText = computed(() => {
+    const ap = this.install();
+    if (ap) return `installing ${Math.min(ap.done + 1, ap.total)} of ${ap.total}`;
+    const d = this.downloads();
+    if (!d) return this.idleText();
+    const speed = d.speed ? ` · ${this.size(d.speed)}/s` : '';
+    return d.done < d.total ? `downloading ${d.done} of ${d.total} files${speed}` : 'downloads complete, preparing install…';
+  });
+
+  constructor() {
+    this.nexus.start();
+    let alive = true;
+    inject(DestroyRef).onDestroy(() => (alive = false));
+    void (async () => {
+      const api = await this.backend.ready;
+      while (alive) {
+        try {
+          const p = await api.updateApplyProgress();
+          if (alive) this.install.set(p.running && p.total ? { done: p.done, total: p.total, current: p.current } : null);
+        } catch {
+          // backend restarting: try again
+        }
+        await new Promise((r) => setTimeout(r, 400));
+      }
+    })();
+  }
+
+  size(bytes: number) {
+    return formatSize(bytes);
+  }
+
+  openPage(url: string) {
+    void this.trpc.openExternal.mutate(url);
+  }
+}
