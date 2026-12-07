@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Mutagen helper for striptease (PLAN 4.6.3 / Phase 7): field-level record differences.
+    Not part of the Cargo workspace or the pnpm build; needs the .NET SDK (see README.md).
+    Publish into ./publish, where the app looks for it during development:
+      dotnet publish -c Release -o publish
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>striptease-records</AssemblyName>
+    <RootNamespace>Striptease.Records</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TieredPGO>true</TieredPGO>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Pinned: the reflection over the record getters depends on Mutagen's generated API. -->
+    <PackageReference Include="Mutagen.Bethesda.Skyrim" Version="0.54.4" />
+  </ItemGroup>
+</Project>
