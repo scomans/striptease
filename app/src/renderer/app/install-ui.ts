@@ -1159,14 +1159,10 @@ export class Installer {
 
   /** Installs a downloaded update over a mod by hand (installer choices needed). */
   async installUpdate(file: string, modName: string): Promise<InstallResult | undefined> {
-    try {
-      this.busy.set(`Updating ${modName}…`);
-      const r = await this.installOne(file, {}, modName);
-      if (r) void this.refreshReview();
-      return r;
-    } finally {
-      this.busy.set('');
-    }
+    // `installOne` shows the busy text while it installs (not while the dialogs are open).
+    const r = await this.installOne(file, {}, modName);
+    if (r) void this.refreshReview();
+    return r;
   }
 
   /** Activates the plugins of an installed mod (if it is enabled) and places them. */
@@ -1174,12 +1170,13 @@ export class Installer {
     const h = this.handle();
     if (h === undefined) return;
     const api = await this.api();
+    const before = this.busy();
     this.busy.set(place ? 'Activating the plugins and sorting them in with LOOT…' : 'Activating the plugins…');
     const res = await this.ws.edit(() => api.addPlugins(h, names, place));
+    this.busy.set(before);
     if (res?.error) this.ws.editError.set(`The plugins are active, but LOOT could not place them: ${res.error}`);
     this.ws.afterEdit(undefined, 0);
-    if (res?.plugins.length) {
-      this.busy.set('');
+    if (res?.plugins?.length) {
       const show = await this.dialogs.open<'show', PluginPlacementData>(PluginPlacementDialog, { mod, result: res });
       if (show) {
         this.ws.pluginFocus.set({ names: res.plugins.map((p) => p.name) });
@@ -1223,6 +1220,8 @@ export class Installer {
       choices = res.choices;
       saveOnly = res.saveOnly;
     }
+    const before = this.busy();
+    this.busy.set(`${choice.mode === 'new' ? 'Installing' : 'Updating'} ${choice.name}…`);
     const r = await this.ws.edit(() =>
       api.installArchive(h, {
         file,
@@ -1238,6 +1237,7 @@ export class Installer {
         enable: choice.enable || tagEnable,
       }),
     );
+    this.busy.set(before);
     if (wizard !== undefined && !r) api.fomodClose(wizard);
     if (!r) return undefined;
     this.ws.afterEdit(r.edit);

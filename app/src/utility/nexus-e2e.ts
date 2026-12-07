@@ -274,6 +274,12 @@ async function main() {
     error: undone.error,
   });
 
+  // A manual install of the update file (as after "Install with choices…") clears the entry.
+  const before = ((await native.nexusUpdates(s.handle, false)) as { mods: ModUpdate[] }).mods.map((m) => m.name);
+  await native.installArchive(s.handle, { file: 'TestMod-1234-2-0.zip', name: 'TestMod', mode: 'replace', enable: true });
+  const after = ((await native.nexusUpdates(s.handle, false)) as { mods: ModUpdate[] }).mods.map((m) => m.name);
+  check('manual install of the update clears the entry', before.includes('TestMod') && !after.includes('TestMod'), { before, after });
+
   // NXM link (with a key, as from "Mod Manager Download").
   const expires = Math.floor(Date.now() / 1000) + 3600;
   nxmLink(`nxm://skyrimspecialedition/mods/1234/files/3?key=abc&expires=${expires}&user_id=7`);

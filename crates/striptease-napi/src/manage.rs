@@ -296,9 +296,12 @@ pub fn add_plugins(
             }
         }
         if new.is_empty() {
-            return Ok(Json(
-                json!({ "activated": 0, "placed": false, "error": null }),
-            ));
+            // Same shape as below (the UI reads `plugins`): e.g. an update whose plugins
+            // are already active.
+            return Ok(Json(json!({
+                "activated": 0, "placed": false, "error": null,
+                "total": order.len(), "plugins": [],
+            })));
         }
         let mut error: Option<String> = None;
         let mut placed = false;

@@ -51,6 +51,17 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
     @if (error()) {
       <div class="st-banner">{{ error() }}</div>
     }
+    @if (ws.editError(); as e) {
+      <div class="st-banner">{{ e }}</div>
+    }
+    @if (installer.busy(); as b) {
+      <div class="st-card run">
+        <div class="run-head">
+          <strong>{{ b }}</strong>
+        </div>
+        <div class="bar busy"><div></div></div>
+      </div>
+    }
     @if (run(); as r) {
       <div class="st-card run">
         @if (busy()) {
@@ -108,8 +119,12 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
                   }
                 </span>
                 <span class="act">
-                  @if (u.needsChoices && u.file) {
-                    <button class="st-button" [disabled]="readOnly()" (click)="installByHand(u)">Install with choices…</button>
+                  @if (installing() === u.mod) {
+                    <span class="muted small">installing…</span>
+                  } @else if (u.needsChoices && u.file) {
+                    <button class="st-button" [disabled]="readOnly() || !!installing()" (click)="installByHand(u)">
+                      Install with choices…
+                    </button>
                   }
                 </span>
               </div>
@@ -457,7 +472,7 @@ export class UpdatesPage {
   private readonly backend = inject(Backend);
   private readonly trpc = inject(Trpc).client;
   private readonly dialogs = inject(Dialogs);
-  private readonly installer = inject(Installer);
+  readonly installer = inject(Installer);
   private readonly themes = inject(Themes);
 
   readonly all = signal<ModUpdate[]>([]);
@@ -473,6 +488,8 @@ export class UpdatesPage {
   readonly error = signal('');
   readonly busy = signal(false);
   readonly results = signal<AppliedUpdate[]>([]);
+  /** The mod being installed by hand (installer dialogs, then the install). */
+  readonly installing = signal('');
   /** The running or last update run: the mods with their versions (from → to). */
   readonly run = signal<{ mods: Map<string, { modId: number; fileId: number; from: string; to: string }> } | null>(null);
   /** Native install progress; null until the change set's install step starts. */
@@ -732,8 +749,13 @@ export class UpdatesPage {
   /** An update whose FOMOD installer needs new choices: the normal install dialog. */
   async installByHand(r: AppliedUpdate) {
     if (!r.file) return;
-    const done = await this.installer.installUpdate(r.file, r.mod);
-    if (done) this.results.update((l) => l.map((x) => (x === r ? { ...x, needsChoices: undefined } : x)));
-    await this.load();
+    this.installing.set(r.mod);
+    try {
+      const done = await this.installer.installUpdate(r.file, r.mod);
+      if (done) this.results.update((l) => l.map((x) => (x === r ? { ...x, needsChoices: undefined } : x)));
+    } finally {
+      this.installing.set('');
+      await this.load();
+    }
   }
 }
