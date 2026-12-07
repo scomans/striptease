@@ -8,7 +8,8 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 import type { AppliedUpdate, ChangeOp, ModUpdate, UpdateCheckResult, UpdateRisk } from '../../shared/backend-api';
 import { Installer } from './install-ui';
 import { Nexus } from './nexus-service';
-import { Backend, Trpc } from './services';
+import { Backend, Themes, Trpc } from './services';
+import { VirtualList } from './virtual-list';
 import { Dialogs } from './dialogs';
 import { Workspace } from './workspace';
 
@@ -17,6 +18,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
 @Component({
   selector: 'st-updates-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [VirtualList],
   template: `
     <div class="st-toolbar">
       <button class="st-button primary" [disabled]="checking() || !nexus.status()?.hasKey" (click)="check(false)">
@@ -70,119 +72,133 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
         <button class="st-button ghost" (click)="results.set([])">Dismiss</button>
       </div>
     }
-    <div class="table">
-      <div class="row head">
-        <span class="c-check"><input type="checkbox" [checked]="allSelected()" (change)="selectAll($any($event.target).checked)" /></span>
-        <span class="c-name">Mod</span>
-        <span class="c-ver">Installed → Nexus</span>
-        <span class="c-risk">Assessment</span>
-        <span class="c-file">File to install</span>
-        <span class="c-act"></span>
-      </div>
-      @for (m of mods(); track m.index) {
-        <div class="row" [class.ignored]="m.ignored" [class.open]="open() === m.index">
-          <span class="c-check">
-            <input
-              type="checkbox"
-              [disabled]="!chosen(m)"
-              [checked]="selected().has(m.index)"
-              (change)="toggle(m.index, $any($event.target).checked)"
-            />
-          </span>
-          <span class="c-name" [title]="m.nexus?.summary ?? ''">
-            <button class="link" (click)="open.set(open() === m.index ? -1 : m.index)">{{ m.name }}</button>
-            @if (!m.enabled) {
-              <span class="muted small">disabled</span>
-            }
-          </span>
-          <span class="c-ver"
-            >{{ m.version || '?' }} → <strong>{{ m.newestVersion }}</strong></span
-          >
-          <span class="c-risk">
-            <span [class]="'risk ' + m.risk">{{ riskText(m.risk) }}</span>
-            @if (m.skse.updateMayFix) {
-              <span class="badge good" title="The mod has SKSE plugins that do not load with your game version; this update may fix that"
-                >may fix SKSE</span
+    <div class="head-row cols">
+      <span class="c-check"><input type="checkbox" [checked]="allSelected()" (change)="selectAll($any($event.target).checked)" /></span>
+      <span class="c-name">Mod</span>
+      <span class="c-ver">Installed → Nexus</span>
+      <span class="c-risk">Assessment</span>
+      <span class="c-file">File to install</span>
+      <span class="c-act"></span>
+    </div>
+    @if (mods().length) {
+      <st-virtual-list class="list" [count]="mods().length" [rowHeight]="rowHeight()">
+        <ng-template let-i>
+          @let m = mods()[i];
+          @if (m) {
+            <div class="cols" [class.ignored]="m.ignored" [class.open]="openMod() === m">
+              <span class="c-check">
+                <input
+                  type="checkbox"
+                  [disabled]="!chosen(m)"
+                  [checked]="selected().has(m.index)"
+                  (change)="toggle(m.index, $any($event.target).checked)"
+                />
+              </span>
+              <span class="c-name" [title]="m.nexus?.summary ?? ''">
+                <button class="link" (click)="open.set(open() === m.index ? -1 : m.index)">{{ m.name }}</button>
+                @if (!m.enabled) {
+                  <span class="muted small">disabled</span>
+                }
+              </span>
+              <span class="c-ver"
+                >{{ m.version || '?' }} → <strong>{{ m.newestVersion }}</strong></span
               >
-            }
-            @if (m.hints.savegame) {
-              <span class="badge warn" title="The changelog mentions savegames / a new game">save</span>
-            }
-            @if (m.hints.requirements) {
-              <span class="badge warn" title="The changelog mentions new requirements">requires</span>
-            }
-            @if (m.hints.skse) {
-              <span class="badge" title="The changelog mentions SKSE / Address Library / game versions">SKSE</span>
-            }
-            @if (m.fomod) {
-              <span class="badge" title="Installed with a FOMOD installer: the stored choices are reused when they still fit">FOMOD</span>
-            }
-          </span>
-          <span class="c-file">
-            @if (m.candidates.length) {
-              <select class="st-select" (change)="choose(m, $any($event.target).value)">
-                @for (c of m.candidates; track c.file.fileId) {
-                  <option [value]="c.file.fileId" [selected]="c.file.fileId === chosen(m)">
-                    {{ c.file.name }} {{ c.file.version || c.file.modVersion }} ({{ via(c.via) }}, {{ pct(c.confidence) }})
-                  </option>
+              <span class="c-risk">
+                <span [class]="'risk ' + m.risk">{{ riskText(m.risk) }}</span>
+                @if (m.skse.updateMayFix) {
+                  <span
+                    class="badge good"
+                    title="The mod has SKSE plugins that do not load with your game version; this update may fix that"
+                    >may fix SKSE</span
+                  >
                 }
-              </select>
-            } @else if (!m.filesKnown) {
-              <span class="muted small">file list not loaded</span>
-            } @else {
-              <span class="muted small">no matching file</span>
-            }
-          </span>
-          <span class="c-act">
-            <button class="st-button ghost" title="Open on Nexus" (click)="openPage(m.url)">↗</button>
-            <button class="st-button ghost" [title]="m.ignored ? 'Show this update again' : 'Ignore this version'" (click)="ignore(m)">
-              {{ m.ignored ? 'Unignore' : 'Ignore' }}
-            </button>
-          </span>
-        </div>
-        @if (open() === m.index) {
-          <div class="details">
-            @if (m.installedFile; as f) {
-              <div class="muted small">
-                Installed file: {{ f.name }} {{ f.version || f.modVersion
-                }}{{ m.installedFileRemoved ? ' (no longer current on Nexus)' : '' }}
-                @if ((f.version || f.modVersion) && (f.version || f.modVersion) !== m.version) {
-                  · <button class="link" (click)="fixVersion(m)">set the installed version to {{ f.version || f.modVersion }}</button>
+                @if (m.hints.savegame) {
+                  <span class="badge warn" title="The changelog mentions savegames / a new game">save</span>
                 }
-              </div>
-            }
-            @if (m.changelog.length) {
-              @for (c of m.changelog; track c[0]) {
-                <div class="log">
-                  <strong>{{ c[0] }}</strong>
-                  <ul>
-                    @for (l of c[1]; track $index) {
-                      <li>{{ l }}</li>
+                @if (m.hints.requirements) {
+                  <span class="badge warn" title="The changelog mentions new requirements">requires</span>
+                }
+                @if (m.hints.skse) {
+                  <span class="badge" title="The changelog mentions SKSE / Address Library / game versions">SKSE</span>
+                }
+                @if (m.fomod) {
+                  <span class="badge" title="Installed with a FOMOD installer: the stored choices are reused when they still fit"
+                    >FOMOD</span
+                  >
+                }
+              </span>
+              <span class="c-file">
+                @if (m.candidates.length) {
+                  <select class="st-select" (change)="choose(m, $any($event.target).value)">
+                    @for (c of m.candidates; track c.file.fileId) {
+                      <option [value]="c.file.fileId" [selected]="c.file.fileId === chosen(m)">
+                        {{ c.file.name }} {{ c.file.version || c.file.modVersion }} ({{ via(c.via) }}, {{ pct(c.confidence) }})
+                      </option>
                     }
-                  </ul>
-                </div>
-              }
-            } @else {
-              <div class="muted small">No changelog on Nexus{{ m.filesKnown ? '' : ' (not loaded yet)' }}.</div>
-            }
-            @if (m.skse.dlls) {
-              <div class="muted small">
-                SKSE plugins: {{ m.skse.dlls
-                }}{{ m.skse.broken ? ', ' + m.skse.broken + ' do not load with ' + (m.skse.gameRuntime || 'this game version') : '' }}
-              </div>
+                  </select>
+                } @else if (!m.filesKnown) {
+                  <span class="muted small">file list not loaded</span>
+                } @else {
+                  <span class="muted small">no matching file</span>
+                }
+              </span>
+              <span class="c-act">
+                <button class="st-button ghost" title="Open on Nexus" (click)="openPage(m.url)">↗</button>
+                <button class="st-button ghost" [title]="m.ignored ? 'Show this update again' : 'Ignore this version'" (click)="ignore(m)">
+                  {{ m.ignored ? 'Unignore' : 'Ignore' }}
+                </button>
+              </span>
+            </div>
+          }
+        </ng-template>
+      </st-virtual-list>
+    } @else {
+      <div class="muted empty">
+        @if (loaded()) {
+          No updates known.{{ lastCheck() ? '' : ' Check for updates to compare your mods with Nexus.' }}
+        } @else {
+          Loading…
+        }
+      </div>
+    }
+    @if (openMod(); as m) {
+      <div class="details">
+        <div class="details-head">
+          <strong>{{ m.name }}</strong>
+          <span class="muted small">{{ m.version || '?' }} → {{ m.newestVersion }}</span>
+          <span class="st-spacer"></span>
+          <button class="st-button ghost" title="Close" (click)="open.set(-1)">✕</button>
+        </div>
+        @if (m.installedFile; as f) {
+          <div class="muted small">
+            Installed file: {{ f.name }} {{ f.version || f.modVersion }}{{ m.installedFileRemoved ? ' (no longer current on Nexus)' : '' }}
+            @if ((f.version || f.modVersion) && (f.version || f.modVersion) !== m.version) {
+              · <button class="link" (click)="fixVersion(m)">set the installed version to {{ f.version || f.modVersion }}</button>
             }
           </div>
         }
-      } @empty {
-        <div class="muted empty">
-          @if (loaded()) {
-            No updates known.{{ lastCheck() ? '' : ' Check for updates to compare your mods with Nexus.' }}
-          } @else {
-            Loading…
+        @if (m.changelog.length) {
+          @for (c of m.changelog; track c[0]) {
+            <div class="log">
+              <strong>{{ c[0] }}</strong>
+              <ul>
+                @for (l of c[1]; track $index) {
+                  <li>{{ l }}</li>
+                }
+              </ul>
+            </div>
           }
-        </div>
-      }
-    </div>
+        } @else {
+          <div class="muted small">No changelog on Nexus{{ m.filesKnown ? '' : ' (not loaded yet)' }}.</div>
+        }
+        @if (m.skse.dlls) {
+          <div class="muted small">
+            SKSE plugins: {{ m.skse.dlls
+            }}{{ m.skse.broken ? ', ' + m.skse.broken + ' do not load with ' + (m.skse.gameRuntime || 'this game version') : '' }}
+          </div>
+        }
+      </div>
+    }
   `,
   styles: `
     :host {
@@ -194,40 +210,48 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
     .small {
       font-size: var(--st-font-size-small);
     }
-    .table {
-      flex: 1;
-      overflow: auto;
-      padding: 0 var(--st-space-3) var(--st-space-3);
+    .head-row {
+      flex: none;
+      overflow: hidden;
+      /* Same width as the list below, which has a vertical scrollbar. */
+      scrollbar-gutter: stable;
+      padding: 4px var(--st-space-3);
+      border-bottom: 1px solid var(--st-color-border);
+      color: var(--st-color-fg-muted);
+      font-size: var(--st-font-size-small);
     }
-    .row {
+    .list {
+      flex: 1;
+    }
+    .cols {
       display: grid;
       grid-template-columns: 28px minmax(160px, 2fr) minmax(120px, 1fr) minmax(170px, 1.4fr) minmax(200px, 2fr) 130px;
       align-items: center;
       gap: var(--st-space-2);
-      padding: 4px 0;
-      border-bottom: 1px solid var(--st-color-border);
+      box-sizing: border-box;
+      height: 100%;
+      padding: 0 var(--st-space-3);
     }
-    .row.head {
-      position: sticky;
-      top: 0;
-      z-index: 1;
-      background: var(--st-color-bg);
-      color: var(--st-color-fg-muted);
-      font-size: var(--st-font-size-small);
+    .head-row.cols {
+      height: auto;
     }
-    .row.ignored {
+    .cols.ignored {
       opacity: 0.55;
     }
-    .row.open {
-      border-bottom-color: transparent;
+    .cols.open {
+      background: var(--st-color-selection);
+    }
+    .cols > span {
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
     }
     .c-name,
     .c-risk {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       gap: 4px;
-      min-width: 0;
     }
     .c-file select {
       width: 100%;
@@ -277,11 +301,20 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       color: var(--st-color-warning);
     }
     .details {
+      flex: none;
+      max-height: 40%;
+      overflow: auto;
       display: flex;
       flex-direction: column;
       gap: var(--st-space-2);
-      padding: var(--st-space-2) var(--st-space-3) var(--st-space-3) 36px;
-      border-bottom: 1px solid var(--st-color-border);
+      padding: var(--st-space-2) var(--st-space-3) var(--st-space-3);
+      border-top: 1px solid var(--st-color-border);
+      background: var(--st-color-surface);
+    }
+    .details-head {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
     }
     .log ul {
       margin: 2px 0 0;
@@ -299,7 +332,8 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       gap: var(--st-space-2);
     }
     .empty {
-      padding: var(--st-space-4) 0;
+      flex: 1;
+      padding: var(--st-space-4) var(--st-space-3);
     }
   `,
 })
@@ -310,6 +344,7 @@ export class UpdatesPage {
   private readonly trpc = inject(Trpc).client;
   private readonly dialogs = inject(Dialogs);
   private readonly installer = inject(Installer);
+  private readonly themes = inject(Themes);
 
   readonly all = signal<ModUpdate[]>([]);
   readonly loaded = signal(false);
@@ -325,6 +360,10 @@ export class UpdatesPage {
   readonly busy = signal(false);
   readonly results = signal<AppliedUpdate[]>([]);
 
+  /** Fixed row height for the virtual list: room for the file dropdown. */
+  readonly rowHeight = computed(() => Math.max(30, this.themes.rowHeight() + 6));
+  /** The mod whose details (changelog, installed file) are shown below the list. */
+  readonly openMod = computed(() => this.all().find((m) => m.index === this.open()) ?? null);
   readonly readOnly = computed(() => !!this.ws.writeStatus()?.readOnly);
   readonly mods = computed(() => this.all().filter((m) => this.showIgnored() || !m.ignored));
   readonly allSelected = computed(() => {
