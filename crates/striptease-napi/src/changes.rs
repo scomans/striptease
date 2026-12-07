@@ -794,6 +794,37 @@ pub fn change_set_get(handle: u32, id: i64) -> napi::Result<Json> {
     record_json(&rec)
 }
 
+/// Records that an update the apply left for installer choices was installed by hand
+/// (its result entry loses `needsChoices` and gets `byHand`). Returns the updated record.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn change_set_update_by_hand(handle: u32, id: i64, mod_name: String) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let mut kb = knowledge(&s)?;
+    let rec = kb
+        .change_set(id)
+        .map_err(err)?
+        .ok_or_else(|| err(format!("no change set {id}")))?;
+    let mut result = rec.result.clone().unwrap_or_else(|| json!({}));
+    let entry = result
+        .get_mut("updates")
+        .and_then(Value::as_array_mut)
+        .and_then(|l| {
+            l.iter_mut()
+                .find(|u| u.get("mod").and_then(Value::as_str) == Some(mod_name.as_str()))
+        })
+        .ok_or_else(|| err(format!("change set {id} has no update of {mod_name}")))?;
+    if let Some(o) = entry.as_object_mut() {
+        o.remove("needsChoices");
+        o.insert("byHand".into(), json!(true));
+    }
+    kb.set_change_result(id, Some(&result)).map_err(err)?;
+    let rec = kb
+        .change_set(id)
+        .map_err(err)?
+        .ok_or_else(|| err("lost the change set"))?;
+    record_json(&rec)
+}
+
 #[napi(catch_unwind, ts_return_type = "unknown")]
 pub fn change_set_reject(
     handle: u32,

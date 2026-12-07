@@ -244,6 +244,7 @@ const api: BackendApi = {
   changeSets: (dir, openOnly, limit) => changes.list(dir, openOnly, limit),
   changeSetApply: (dir, id) => changes.apply(dir, id, 'user'),
   changeSetCancelApply: (dir, id) => changes.cancelApply(dir, id),
+  changeSetUpdateByHand: (dir, id, mod) => changes.updateByHand(dir, id, mod),
   changeSetReject: (dir, id, note) => changes.reject(dir, id, 'user', note),
   changeSetUndo: (dir, id) => changes.undo(dir, id, 'user'),
   changeSetRefresh: (dir, id) => changes.refresh(dir, id),

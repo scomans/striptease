@@ -11,6 +11,9 @@ import { Nexus } from './nexus-service';
 import { Backend, Trpc } from './services';
 import { Workspace } from './workspace';
 
+/** Queued files listed before "… n more queued". */
+const QUEUED_SHOWN = 5;
+
 export interface ProgressFile {
   modId: number;
   fileId: number;
@@ -53,7 +56,7 @@ export interface ProgressFile {
       <div class="bar"><div [style.width.%]="d.size ? (100 * d.bytes) / d.size : (100 * d.done) / d.total"></div></div>
       @if (d.active.length || d.waiting.length) {
         <div class="files small">
-          @for (q of d.active; track q.id) {
+          @for (q of d.shown; track q.id) {
             <span class="name" [title]="label(q)">{{ label(q) }}</span>
             <div class="bar thin"><div [style.width.%]="q.total ? (100 * q.bytes) / q.total : 0"></div></div>
             <span class="muted num">{{
@@ -70,6 +73,9 @@ export interface ProgressFile {
             <span class="name" [title]="label(q)">{{ label(q) }}</span>
             <span class="warn">needs "Mod Manager Download" on Nexus</span>
             <button class="st-button ghost num" (click)="openPage(q.pageUrl)">Open page ↗</button>
+          }
+          @if (d.moreQueued) {
+            <span class="muted more">… {{ d.moreQueued }} more queued</span>
           }
         </div>
       }
@@ -124,8 +130,9 @@ export interface ProgressFile {
       align-items: center;
       column-gap: var(--st-space-3);
       row-gap: 4px;
-      max-height: 45vh;
-      overflow: auto;
+    }
+    .more {
+      grid-column: 1 / -1;
     }
     .bar.thin {
       height: 4px;
@@ -191,6 +198,12 @@ export class ApplyProgress {
       size: items.every((q) => q.total > 0) ? items.reduce((n, q) => n + q.total, 0) : 0,
       speed: items.reduce((n, q) => n + (q.status === 'downloading' ? q.speed : 0), 0),
       active: items.filter((q) => q.status === 'downloading' || q.status === 'queued' || q.status === 'paused'),
+      // Running and paused files, then the first few queued ones (no list in a list).
+      shown: [
+        ...items.filter((q) => q.status === 'downloading' || q.status === 'paused'),
+        ...items.filter((q) => q.status === 'queued').slice(0, QUEUED_SHOWN),
+      ],
+      moreQueued: Math.max(0, items.filter((q) => q.status === 'queued').length - QUEUED_SHOWN),
       paused: items.filter((q) => q.status === 'paused'),
       running: items.some((q) => q.status === 'downloading' || q.status === 'queued'),
       waiting: items.filter((q) => q.status === 'waitingForNxm'),

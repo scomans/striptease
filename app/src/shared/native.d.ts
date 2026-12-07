@@ -79,6 +79,12 @@ export declare function changeSets(handle: number, openOnly: boolean, limit: num
  */
 export declare function changeSetUndo(handle: number, id: number, by: string, masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<unknown>
 
+/**
+ * Records that an update the apply left for installer choices was installed by hand
+ * (its result entry loses `needsChoices` and gets `byHand`). Returns the updated record.
+ */
+export declare function changeSetUpdateByHand(handle: number, id: number, modName: string): unknown
+
 export declare function closeSession(handle: number): void
 
 export interface ConflictFile {

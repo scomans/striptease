@@ -275,6 +275,14 @@ async function cancelled(dir: string, id: number): Promise<ChangeSet> {
   return cs;
 }
 
+/** An update the apply left for installer choices was installed by hand. */
+export async function updateByHand(dir: string, id: number, mod: string): Promise<ChangeSet> {
+  const s = await mcpSession(dir);
+  const cs = native.changeSetUpdateByHand(s.handle, id, mod) as ChangeSet;
+  bump();
+  return cs;
+}
+
 export async function reject(dir: string, id: number, by: string, note?: string): Promise<ChangeSet> {
   const s = await mcpSession(dir);
   const cs = native.changeSetReject(s.handle, id, by, note) as ChangeSet;

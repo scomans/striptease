@@ -776,6 +776,8 @@ export interface AppliedUpdate {
   file?: string;
   /** Installer choices were needed; nothing was installed for this mod. */
   needsChoices?: string;
+  /** Installed afterwards with the installer dialogs (it needed choices). */
+  byHand?: boolean;
   skipped?: string;
   trashed?: string | null;
   files?: number;
@@ -1056,6 +1058,8 @@ export type BackendApi = {
   changeSetApply(dir: string, id: number): Promise<ChangeSet>;
   /** Stops a running apply (downloads cancelled, installs rolled back; the set stays pending). */
   changeSetCancelApply(dir: string, id: number): boolean;
+  /** Records that an update which needed installer choices was installed by hand. */
+  changeSetUpdateByHand(dir: string, id: number, mod: string): Promise<ChangeSet>;
   changeSetReject(dir: string, id: number, note?: string): Promise<ChangeSet>;
   changeSetUndo(dir: string, id: number): Promise<ChangeSet>;
   changeSetRefresh(dir: string, id: number): Promise<ChangeSet>;

@@ -202,6 +202,7 @@ const KIND: Record<string, string> = {
             [set]="c"
             [working]="workingOf(c.id)"
             [startTab]="acted().has(c.id) ? 'apply' : 'info'"
+            [expanded]="acted().has(c.id)"
             (act)="act(c, $event)"
           />
         } @empty {

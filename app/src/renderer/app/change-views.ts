@@ -14,9 +14,11 @@ import {
   untracked,
 } from '@angular/core';
 
-import type { BackupInfo, BackupPreview, ChangeOp, ChangeSet, ListDiff, RestoreParts } from '../../shared/backend-api';
+import type { AppliedUpdate, BackupInfo, BackupPreview, ChangeOp, ChangeSet, ListDiff, RestoreParts } from '../../shared/backend-api';
 import { ApplyProgress } from './apply-progress';
+import { Installer } from './install-ui';
 import { Backend } from './services';
+import { Workspace } from './workspace';
 
 export type ChangeAction = 'apply' | 'reject' | 'undo' | 'refresh';
 
@@ -90,8 +92,6 @@ const SHOWN = 40;
       margin: 0;
       padding: 0;
       list-style: none;
-      max-height: 240px;
-      overflow: auto;
     }
     li {
       display: flex;
@@ -177,6 +177,9 @@ const STATUS: Record<ChangeSet['status'], string> = {
     @let c = set();
     <article class="st-card card" [class.requested]="requested()">
       <header>
+        <button class="toggle" [attr.aria-expanded]="open()" [title]="open() ? 'Collapse' : 'Show details'" (click)="open.set(!open())">
+          {{ open() ? '▾' : '▸' }}
+        </button>
         <span class="st-badge">#{{ c.id }}</span>
         <strong>{{ c.title }}</strong>
         <span class="st-spacer"></span>
@@ -196,201 +199,223 @@ const STATUS: Record<ChangeSet['status'], string> = {
       } @else if (c.error) {
         <div class="st-banner">{{ c.error }}</div>
       }
-      <nav class="tabs" role="tablist">
-        <button role="tab" [class.on]="tab() === 'info'" [attr.aria-selected]="tab() === 'info'" (click)="tab.set('info')">Info</button>
-        <button role="tab" [class.on]="tab() === 'changes'" [attr.aria-selected]="tab() === 'changes'" (click)="tab.set('changes')">
-          Changes
-          @if (c.preview; as p) {
-            <span class="count">{{ p.size }}</span>
-            @if (p.warnings.length || p.error) {
-              <span class="count warn" title="Warnings in the preview">{{ p.warnings.length || '!' }}</span>
+      @if (open()) {
+        <nav class="tabs" role="tablist">
+          <button role="tab" [class.on]="tab() === 'info'" [attr.aria-selected]="tab() === 'info'" (click)="tab.set('info')">Info</button>
+          <button role="tab" [class.on]="tab() === 'changes'" [attr.aria-selected]="tab() === 'changes'" (click)="tab.set('changes')">
+            Changes
+            @if (c.preview; as p) {
+              <span class="count">{{ p.size }}</span>
+              @if (p.warnings.length || p.error) {
+                <span class="count warn" title="Warnings in the preview">{{ p.warnings.length || '!' }}</span>
+              }
             }
-          }
-        </button>
-        <button role="tab" [class.on]="tab() === 'apply'" [attr.aria-selected]="tab() === 'apply'" (click)="tab.set('apply')">
-          Apply
-          @if (working()) {
-            <span class="spin" title="Running"></span>
-          } @else if (applyBad()) {
-            <span class="count warn" title="Not everything was applied">!</span>
-          } @else if (c.status === 'applied') {
-            <span class="ok" title="Applied">✓</span>
-          }
-        </button>
-      </nav>
-      @if (tab() === 'info') {
-        <div class="pane">
-          @if (c.reason) {
-            <p class="reason">{{ c.reason }}</p>
-          }
-          <ol class="ops">
-            @for (op of c.ops; track $index) {
-              <li>
-                {{ summary(op) }}
-                @if (op.reason) {
-                  <span class="muted"> — {{ op.reason }}</span>
-                }
-              </li>
+          </button>
+          <button role="tab" [class.on]="tab() === 'apply'" [attr.aria-selected]="tab() === 'apply'" (click)="tab.set('apply')">
+            Apply
+            @if (working()) {
+              <span class="spin" title="Running"></span>
+            } @else if (applyBad()) {
+              <span class="count warn" title="Not everything was applied">!</span>
+            } @else if (c.status === 'applied') {
+              <span class="ok" title="Applied">✓</span>
             }
-          </ol>
-        </div>
-      } @else if (tab() === 'changes') {
-        <div class="pane">
-          @if (c.preview; as p) {
-            @if (p.error) {
-              <div class="st-banner">Preview: {{ p.error }}</div>
+          </button>
+        </nav>
+        @if (tab() === 'info') {
+          <div class="pane">
+            @if (c.reason) {
+              <p class="reason">{{ c.reason }}</p>
             }
-            @if (p.warnings.length) {
-              <ul class="warnings">
-                @for (w of p.warnings; track $index) {
-                  <li>{{ w }}</li>
-                }
-              </ul>
+            <ol class="ops">
+              @for (op of c.ops; track $index) {
+                <li>
+                  {{ summary(op) }}
+                  @if (op.reason) {
+                    <span class="muted"> — {{ op.reason }}</span>
+                  }
+                </li>
+              }
+            </ol>
+          </div>
+        } @else if (tab() === 'changes') {
+          <div class="pane">
+            @if (c.preview; as p) {
+              @if (p.error) {
+                <div class="st-banner">Preview: {{ p.error }}</div>
+              }
+              @if (p.warnings.length) {
+                <ul class="warnings">
+                  @for (w of p.warnings; track $index) {
+                    <li>{{ w }}</li>
+                  }
+                </ul>
+              }
+              @if (p.updates?.length) {
+                <div>
+                  <strong>Updates</strong>
+                  <div class="utable small">
+                    <span class="h">Mod</span><span class="h">Version</span><span class="h">Assessment</span><span class="h">Archive</span>
+                    @for (u of p.updates; track u.mod) {
+                      <span [title]="u.mod">{{ u.mod }}</span>
+                      <span>{{ u.from || '?' }} ➔ {{ u.to || 'newest' }}</span>
+                      <span [class]="'risk ' + (u.risk ?? '')">{{ u.risk ? riskText[u.risk] : '–' }}</span>
+                      <span class="muted">{{ u.downloaded ? 'downloaded' : 'downloaded when applied' }}</span>
+                    }
+                  </div>
+                  <p class="muted small">The old mod folders go to the trash folder; undo puts them back.</p>
+                </div>
+              }
+              <st-list-diff label="Mods" [diff]="p.mods" />
+              <st-list-diff label="Plugins" [diff]="p.plugins" />
+              @if (p.rules.added.length || p.rules.removed.length) {
+                <div>
+                  <strong>LOOT rules</strong>
+                  <ul class="plain">
+                    @for (r of p.rules.added; track r.plugin) {
+                      <li>
+                        <span class="mono">{{ r.plugin }}</span>
+                        @if (r.loadAfter.length) {
+                          after <span class="mono">{{ r.loadAfter.join(', ') }}</span>
+                        }
+                        @if (r.group) {
+                          in group <span class="mono">{{ r.group }}</span>
+                        }
+                      </li>
+                    }
+                    @for (r of p.rules.removed; track r) {
+                      <li>
+                        <span class="mono">{{ r }}</span>: rule removed
+                      </li>
+                    }
+                  </ul>
+                </div>
+              }
+              @if (p.layoutChanges.length) {
+                <div>
+                  <strong>Separators</strong>
+                  <ul class="plain">
+                    @for (l of p.layoutChanges; track $index) {
+                      <li>{{ l }}</li>
+                    }
+                  </ul>
+                </div>
+              }
+              <p class="muted small">
+                {{ p.size }} entries touched{{ p.deactivates ? ' · disables or deactivates something' : ''
+                }}{{ p.lootSorted ? ' · sorted with LOOT' : '' }} · preview from {{ when(p.computedAt) }}
+              </p>
+            } @else {
+              <p class="muted small">No preview.</p>
             }
-            @if (p.updates?.length) {
-              <div>
-                <strong>Updates</strong>
-                <div class="utable small">
-                  <span class="h">Mod</span><span class="h">Version</span><span class="h">Assessment</span><span class="h">Archive</span>
-                  @for (u of p.updates; track u.mod) {
+          </div>
+        }
+        @if (tab() === 'apply') {
+          <div class="pane">
+            @if (working(); as w) {
+              <st-apply-progress
+                [title]="workingText[w]"
+                [files]="updateFiles()"
+                [changeSet]="c.id"
+                [idleText]="w === 'apply' ? 'writing the lists' + (c.preview?.lootSorted ? ', sorting with LOOT' : '') + '…' : 'working…'"
+              />
+            } @else if (c.status === 'pending') {
+              <p class="muted">
+                Not applied yet. Applying takes a snapshot first, so it can be undone{{
+                  updateFiles().length ? '; update archives that are not downloaded yet are fetched first' : ''
+                }}.
+              </p>
+            } @else if (c.status === 'rejected') {
+              <p class="muted">Rejected; nothing was applied.</p>
+            } @else {
+              @if (choicesLeft().length > 1) {
+                <div class="choices-all">
+                  <span class="attn small">{{ choicesLeft().length }} updates need installer choices.</span>
+                  <button class="st-button primary" [disabled]="!!installing()" (click)="installAll()">
+                    Install them one after another…
+                  </button>
+                </div>
+              }
+              @if (c.result?.updates?.length) {
+                <div class="rtable small">
+                  @for (u of c.result!.updates!; track u.mod) {
+                    <span class="icon" [class.bad]="!!u.skipped" [class.attn]="!!u.needsChoices">{{
+                      u.skipped ? '✕' : u.needsChoices ? '!' : '✓'
+                    }}</span>
                     <span [title]="u.mod">{{ u.mod }}</span>
-                    <span>{{ u.from || '?' }} ➔ {{ u.to || 'newest' }}</span>
-                    <span [class]="'risk ' + (u.risk ?? '')">{{ u.risk ? riskText[u.risk] : '–' }}</span>
-                    <span class="muted">{{ u.downloaded ? 'downloaded' : 'downloaded when applied' }}</span>
+                    <span
+                      class="what"
+                      [class.bad]="!!u.skipped"
+                      [class.attn]="!!u.needsChoices"
+                      [title]="u.skipped || u.needsChoices || ''"
+                    >
+                      @if (u.needsChoices) {
+                        @if (installing() === u.mod) {
+                          <span class="tag busy">installing…</span>
+                        } @else if (u.file) {
+                          <button class="st-button" [disabled]="!!installing()" (click)="installByHand(u)">Install with choices…</button>
+                        }
+                        needs installer choices: {{ u.needsChoices }}
+                      } @else if (u.byHand) {
+                        installed with installer choices
+                      } @else if (u.skipped) {
+                        {{ u.skipped }}
+                      } @else {
+                        updated{{ u.files ? ' · ' + u.files + ' files' : '' }}
+                      }
+                    </span>
                   }
                 </div>
-                <p class="muted small">The old mod folders go to the trash folder; undo puts them back.</p>
-              </div>
-            }
-            <st-list-diff label="Mods" [diff]="p.mods" />
-            <st-list-diff label="Plugins" [diff]="p.plugins" />
-            @if (p.rules.added.length || p.rules.removed.length) {
-              <div>
-                <strong>LOOT rules</strong>
-                <ul class="plain">
-                  @for (r of p.rules.added; track r.plugin) {
-                    <li>
-                      <span class="mono">{{ r.plugin }}</span>
-                      @if (r.loadAfter.length) {
-                        after <span class="mono">{{ r.loadAfter.join(', ') }}</span>
-                      }
-                      @if (r.group) {
-                        in group <span class="mono">{{ r.group }}</span>
-                      }
-                    </li>
-                  }
-                  @for (r of p.rules.removed; track r) {
-                    <li>
-                      <span class="mono">{{ r }}</span>: rule removed
-                    </li>
-                  }
-                </ul>
-              </div>
-            }
-            @if (p.layoutChanges.length) {
-              <div>
-                <strong>Separators</strong>
-                <ul class="plain">
-                  @for (l of p.layoutChanges; track $index) {
-                    <li>{{ l }}</li>
-                  }
-                </ul>
-              </div>
-            }
-            <p class="muted small">
-              {{ p.size }} entries touched{{ p.deactivates ? ' · disables or deactivates something' : ''
-              }}{{ p.lootSorted ? ' · sorted with LOOT' : '' }} · preview from {{ when(p.computedAt) }}
-            </p>
-          } @else {
-            <p class="muted small">No preview.</p>
-          }
-        </div>
-      }
-      @if (tab() === 'apply') {
-        <div class="pane">
-          @if (working(); as w) {
-            <st-apply-progress
-              [title]="workingText[w]"
-              [files]="updateFiles()"
-              [changeSet]="c.id"
-              [idleText]="w === 'apply' ? 'writing the lists' + (c.preview?.lootSorted ? ', sorting with LOOT' : '') + '…' : 'working…'"
-            />
-          } @else if (c.status === 'pending') {
-            <p class="muted">
-              Not applied yet. Applying takes a snapshot first, so it can be undone{{
-                updateFiles().length ? '; update archives that are not downloaded yet are fetched first' : ''
-              }}.
-            </p>
-          } @else if (c.status === 'rejected') {
-            <p class="muted">Rejected; nothing was applied.</p>
-          } @else {
-            @if (c.result?.updates?.length) {
-              <div class="rtable small">
-                @for (u of c.result!.updates!; track u.mod) {
-                  <span class="icon" [class.bad]="!!u.skipped" [class.attn]="!!u.needsChoices">{{
-                    u.skipped ? '✕' : u.needsChoices ? '!' : '✓'
-                  }}</span>
-                  <span [title]="u.mod">{{ u.mod }}</span>
-                  <span class="what" [class.bad]="!!u.skipped" [class.attn]="!!u.needsChoices" [title]="u.skipped || u.needsChoices || ''">
-                    @if (u.needsChoices) {
-                      needs installer choices: {{ u.needsChoices }} (install it from the Updates page)
-                    } @else if (u.skipped) {
-                      {{ u.skipped }}
-                    } @else {
-                      updated{{ u.files ? ' · ' + u.files + ' files' : '' }}
-                    }
-                  </span>
-                }
-              </div>
-            }
-            <p class="muted small">
-              @switch (c.status) {
-                @case ('failed') {
-                  Applying failed and was rolled back; the lists are as before.
-                }
-                @case ('queued') {
-                  Approved; MO2 has the instance open, so it is applied as soon as MO2 is closed.
-                }
-                @case ('undone') {
-                  Applied and undone later.
-                }
-                @default {
-                  Applied. A snapshot was taken first; Undo puts the lists back.
-                }
               }
-            </p>
+              <p class="muted small">
+                @switch (c.status) {
+                  @case ('failed') {
+                    Applying failed and was rolled back; the lists are as before.
+                  }
+                  @case ('queued') {
+                    Approved; MO2 has the instance open, so it is applied as soon as MO2 is closed.
+                  }
+                  @case ('undone') {
+                    Applied and undone later.
+                  }
+                  @default {
+                    Applied. A snapshot was taken first; Undo puts the lists back.
+                  }
+                }
+              </p>
+            }
+          </div>
+        }
+        <footer>
+          <span class="st-spacer"></span>
+          @if (c.status === 'pending' || c.status === 'queued') {
+            <button
+              class="st-button ghost"
+              title="Compute the preview again against the current lists"
+              [disabled]="!!working()"
+              (click)="act.emit('refresh')"
+            >
+              {{ working() === 'refresh' ? 'Refreshing…' : 'Refresh preview' }}
+            </button>
+            <button class="st-button danger" [disabled]="!!working()" (click)="act.emit('reject')">Reject…</button>
+            @if (c.status === 'pending') {
+              <button class="st-button primary" [disabled]="!!c.preview?.error || !!working()" (click)="act.emit('apply')">
+                {{ working() === 'apply' ? 'Applying…' : 'Apply' }}
+              </button>
+            }
           }
-        </div>
-      }
-      <footer>
-        <span class="st-spacer"></span>
-        @if (c.status === 'pending' || c.status === 'queued') {
-          <button
-            class="st-button ghost"
-            title="Compute the preview again against the current lists"
-            [disabled]="!!working()"
-            (click)="act.emit('refresh')"
-          >
-            {{ working() === 'refresh' ? 'Refreshing…' : 'Refresh preview' }}
-          </button>
-          <button class="st-button danger" [disabled]="!!working()" (click)="act.emit('reject')">Reject…</button>
-          @if (c.status === 'pending') {
-            <button class="st-button primary" [disabled]="!!c.preview?.error || !!working()" (click)="act.emit('apply')">
-              {{ working() === 'apply' ? 'Applying…' : 'Apply' }}
+          @if (c.status === 'applied' && c.snapshotId) {
+            <button
+              class="st-button"
+              title="Restore the lists as they were before this change set"
+              [disabled]="!!working()"
+              (click)="act.emit('undo')"
+            >
+              {{ working() === 'undo' ? 'Undoing…' : 'Undo…' }}
             </button>
           }
-        }
-        @if (c.status === 'applied' && c.snapshotId) {
-          <button
-            class="st-button"
-            title="Restore the lists as they were before this change set"
-            [disabled]="!!working()"
-            (click)="act.emit('undo')"
-          >
-            {{ working() === 'undo' ? 'Undoing…' : 'Undo…' }}
-          </button>
-        }
-      </footer>
+        </footer>
+      }
     </article>
   `,
   styles: `
@@ -437,11 +462,44 @@ const STATUS: Record<ChangeSet['status'], string> = {
       white-space: nowrap;
       text-overflow: ellipsis;
     }
+    .rtable {
+      align-items: center;
+    }
+    .rtable .what .st-button {
+      margin-right: var(--st-space-2);
+      padding: 0 var(--st-space-2);
+    }
+    .tag {
+      padding: 1px 8px;
+      margin-right: var(--st-space-2);
+      border-radius: 8px;
+      background: var(--st-color-surface-2);
+      font-size: var(--st-font-size-small);
+    }
+    .tag.busy {
+      color: var(--st-color-accent);
+    }
+    .choices-all {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+    }
+    .toggle {
+      border: 0;
+      background: none;
+      color: var(--st-color-fg-muted);
+      cursor: pointer;
+      padding: 0 2px;
+      width: 1.2em;
+    }
     .rtable .icon {
       text-align: center;
       color: var(--st-color-success);
     }
     .attn {
+      color: var(--st-color-warning);
+    }
+    .rtable .icon.attn {
       color: var(--st-color-warning);
     }
     .rtable .icon.bad,
@@ -499,8 +557,6 @@ const STATUS: Record<ChangeSet['status'], string> = {
       display: flex;
       flex-direction: column;
       gap: var(--st-space-2);
-      max-height: 55vh;
-      overflow: auto;
     }
     .progress {
       padding: var(--st-space-2) 0;
@@ -566,6 +622,13 @@ export class ChangeSetCard {
   /** Info: the reason and the operations; Changes: the preview of what applying does. */
   /** Tab to start on (the Changes page opens the Apply tab of sets applied from here). */
   readonly startTab = input<'info' | 'changes' | 'apply'>('info');
+  /** Whether the details (tabs, actions) start shown; a running action shows them. */
+  readonly expanded = input(true);
+  readonly open = linkedSignal(() => this.expanded() || !!this.working());
+  /** The mod whose update is being installed with installer choices. */
+  readonly installing = signal('');
+  /** Updates the apply left for installer choices that have an archive. */
+  readonly choicesLeft = computed(() => (this.set().result?.updates ?? []).filter((u) => u.needsChoices && u.file));
   readonly tab = linkedSignal(() => this.startTab());
   /** Some updates were not installed (skipped or need installer choices). */
   readonly applyBad = computed(
@@ -575,6 +638,30 @@ export class ChangeSetCard {
   readonly status = STATUS;
   readonly summary = opSummary;
   readonly when = when;
+
+  private readonly installer = inject(Installer);
+  private readonly backend = inject(Backend);
+  private readonly ws = inject(Workspace);
+
+  /** Installs one update with the installer dialogs; false when it was not installed. */
+  async installByHand(u: AppliedUpdate): Promise<boolean> {
+    const dir = this.ws.session()?.instanceDir;
+    if (!u.file || !dir) return false;
+    this.installing.set(u.mod);
+    try {
+      const done = await this.installer.installUpdate(u.file, u.mod);
+      if (!done) return false;
+      await this.ws.aiAction(async () => (await this.backend.ready).changeSetUpdateByHand(dir, this.set().id, u.mod));
+      return true;
+    } finally {
+      this.installing.set('');
+    }
+  }
+
+  /** Goes through every update that needs choices; stops when one is cancelled. */
+  async installAll() {
+    for (const u of this.choicesLeft()) if (!(await this.installByHand(u))) break;
+  }
 
   constructor() {
     // Applying or undoing shows its progress (and then the result) in the Apply tab.
