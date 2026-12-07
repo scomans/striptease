@@ -18,7 +18,6 @@ import type { StartMode } from '../../shared/app-api';
 import type { Executable, LaunchInfo, OpenResult } from '../../shared/backend-api';
 import { AiQuestions } from './ai-questions';
 import { type BenchResult, BenchPage } from './bench-page';
-import { ChangesPage } from './changes-page';
 import { Dialogs } from './dialogs';
 import { ExecutablesPage } from './executables-page';
 import { InstancesPage } from './instances-page';
@@ -56,7 +55,6 @@ const PAGES: { id: Page; label: string }[] = [
     SksePage,
     ExecutablesPage,
     OverwritePage,
-    ChangesPage,
     NgComponentOutlet,
     AiQuestions,
     TerminalPanel,
@@ -204,7 +202,9 @@ const PAGES: { id: Page; label: string }[] = [
               <st-overwrite-page />
             }
             @case ('changes') {
-              <st-changes-page />
+              @if (changesPage(); as c) {
+                <ng-container *ngComponentOutlet="c" />
+              }
             }
           }
         </div>
@@ -397,14 +397,17 @@ export class App {
 
   private selftest?: { t0: number; resolveFirstRows: () => void };
 
-  /** The Updates page is loaded on first use (keeps the start bundle small). */
+  /** The Updates and Changes pages are loaded on first use (keeps the start bundle small). */
   readonly updatesPage = signal<Type<unknown> | null>(null);
+  readonly changesPage = signal<Type<unknown> | null>(null);
 
   constructor() {
     this.nexus.start();
     effect(() => {
       if (this.ws.page() === 'updates' && !untracked(this.updatesPage))
         void import('./updates-page').then((m) => this.updatesPage.set(m.UpdatesPage));
+      if (this.ws.page() === 'changes' && !untracked(this.changesPage))
+        void import('./changes-page').then((m) => this.changesPage.set(m.ChangesPage));
     });
     effect(() => {
       if (this.ws.terminalOpen()) this.terminalWasOpen.set(true);
