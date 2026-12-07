@@ -625,6 +625,11 @@ fn compute_preview(
         }
     }
     let mut updates: Vec<Value> = Vec::new();
+    let downloads = if ops.iter().any(Operation::is_update_op) {
+        crate::install::download_index(&s.profile.instance.downloads_dir)
+    } else {
+        HashMap::new()
+    };
     for op in ops {
         if let Operation::UpdateMod {
             mod_name,
@@ -646,8 +651,7 @@ fn compute_preview(
                     m.meta.mod_id.unwrap_or_default()
                 ));
             }
-            let downloaded =
-                crate::install::find_download(&s.profile.instance.downloads_dir, *mod_id, *file_id);
+            let downloaded = downloads.get(&(*mod_id, *file_id)).cloned();
             updates.push(json!({
                 "mod": mod_name,
                 "modId": mod_id,
@@ -911,6 +915,12 @@ fn apply_ops(
     updates: &mut Vec<Value>,
 ) -> napi::Result<()> {
     // Updates first: the list operations and a LOOT sort then see the new files.
+    let downloads = if ops.iter().any(Operation::is_update_op) {
+        let s = session(handle)?;
+        crate::install::download_index(&s.profile.instance.downloads_dir)
+    } else {
+        HashMap::new()
+    };
     for op in ops {
         let Operation::UpdateMod {
             mod_name,
@@ -921,10 +931,7 @@ fn apply_ops(
         else {
             continue;
         };
-        let s = session(handle)?;
-        let Some(file) =
-            crate::install::find_download(&s.profile.instance.downloads_dir, *mod_id, *file_id)
-        else {
+        let Some(file) = downloads.get(&(*mod_id, *file_id)).cloned() else {
             updates.push(json!({
                 "mod": mod_name, "modId": mod_id, "fileId": file_id,
                 "skipped": "the file is not in the downloads folder",

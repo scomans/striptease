@@ -1491,14 +1491,29 @@ pub fn fomod_import(handle: u32, accept: bool) -> AsyncTask<Job<u32>> {
 
 // ----- updates (PLAN 4.6.9) ---------------------------------------------------------------
 
-/// A download in the instance's downloads folder for a Nexus file (by its `.meta`).
-pub(crate) fn find_download(dir: &Path, mod_id: i64, file_id: i64) -> Option<String> {
-    let rd = fs::read_dir(dir).ok()?;
-    rd.flatten()
+/// Archives in the downloads folder by Nexus (mod id, file id), from their `.meta`
+/// files. Reads the folder once (the `.meta` files in parallel); callers that look up
+/// many files build this once instead of scanning per file.
+pub(crate) fn download_index(dir: &Path) -> HashMap<(i64, i64), String> {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return HashMap::new();
+    };
+    let archives: Vec<PathBuf> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file() || t.is_symlink()))
         .map(|e| e.path())
-        .filter(|p| is_archive(p) && p.is_file())
-        .find(|p| DownloadMeta::read(p).is_some_and(|m| m.mod_id == mod_id && m.file_id == file_id))
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .filter(|p| is_archive(p))
+        .collect();
+    archives
+        .par_iter()
+        .filter_map(|p| {
+            let m = DownloadMeta::read(p)?;
+            (m.mod_id > 0 && m.file_id > 0).then(|| {
+                let name = p.file_name()?.to_string_lossy().into_owned();
+                Some(((m.mod_id, m.file_id), name))
+            })?
+        })
+        .collect()
 }
 
 /// Why an update cannot be installed without the user.

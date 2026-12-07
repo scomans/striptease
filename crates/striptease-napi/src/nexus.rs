@@ -611,10 +611,17 @@ pub fn nexus_updates(handle: u32, all: bool) -> AsyncTask<Job<Json>> {
             .into_iter()
             .map(|(n, _)| n)
             .collect();
-        let dl_dir = &s.profile.instance.downloads_dir;
+        // One pass over the downloads folder instead of one per candidate file.
+        let downloads = crate::install::download_index(&s.profile.instance.downloads_dir);
+        let mut caches: HashMap<i64, striptease_knowledge::NexusCache> = kb
+            .nexus_all(game)
+            .map_err(err)?
+            .into_iter()
+            .map(|c| (c.mod_id, c))
+            .collect();
         let mut out = Vec::new();
         for (id, idx) in nexus_mods(&s, game) {
-            let cache = kb.nexus(game, id).map_err(err)?;
+            let cache = caches.remove(&id);
             for i in idx {
                 let m = &s.profile.mods[i];
                 let available = m.meta.update_available();
@@ -662,7 +669,8 @@ pub fn nexus_updates(handle: u32, all: bool) -> AsyncTask<Job<Json>> {
                 let downloaded: Vec<Value> = cands
                     .iter()
                     .filter_map(|c| {
-                        crate::install::find_download(dl_dir, id, c.file.file_id)
+                        downloads
+                            .get(&(id, c.file.file_id))
                             .map(|f| json!({ "fileId": c.file.file_id, "file": f }))
                     })
                     .collect();
