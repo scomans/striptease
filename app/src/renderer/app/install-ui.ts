@@ -2,7 +2,7 @@
 // choices (green: chosen last time, yellow: differs from last time), the list of
 // installer options to review, and the service that runs installs one after another.
 import { DialogRef, DIALOG_DATA } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, Injectable, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injectable, afterRenderEffect, computed, inject, signal } from '@angular/core';
 
 import type {
   AddPluginsResult,
@@ -403,8 +403,9 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
                       [type]="single(g.kind) ? 'radio' : 'checkbox'"
                       [name]="'g' + si.step + '-' + gi"
                       [checked]="on"
+                      [attr.data-on]="on ? 1 : 0"
                       [disabled]="type === 'NotUsable' || type === 'Required' || g.kind === 'SelectAll'"
-                      (click)="$event.preventDefault(); pick(si.step, gi, pi)"
+                      (click)="pick(si.step, gi, pi)"
                     />
                     <span class="mark" [class.prev]="prev === 1" [class.changed]="prev !== -1 && (prev === 1) !== on"></span>
                     <span class="pname">{{ p.name }}</span>
@@ -662,7 +663,22 @@ export class FomodWizardDialog {
     return null;
   });
 
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
   constructor() {
+    // The boxes always show the evaluated selection. The browser toggles a box on click;
+    // a `[checked]` binding only writes when its value changes, so whenever the result
+    // differs from what the click did (rules of the group, required options), the boxes
+    // are set here after rendering. (Preventing the click instead let the browser undo
+    // the box afterwards, and an option could look unselected while it was selected.)
+    afterRenderEffect(() => {
+      this.evaluation();
+      this.current();
+      for (const box of this.host.nativeElement.querySelectorAll<HTMLInputElement>('input[data-on]')) {
+        const on = box.dataset['on'] === '1';
+        if (box.checked !== on) box.checked = on;
+      }
+    });
     for (const [s, g, p, on] of this.view.previous?.marks ?? []) this.marks.set(`${s}:${g}:${p}`, on);
     if (this.data.suggestion) this.useSuggestion();
     else void this.evaluate();
@@ -737,10 +753,12 @@ export class FomodWizardDialog {
   pick(step: number, group: number, plugin: number) {
     const g = this.view.steps[step]?.groups[group];
     const ge = this.evaluation()?.steps[step]?.groups[group];
-    if (!g || !ge) return;
+    if (!g || !ge) return this.resync();
     const type = ge.types[plugin];
-    if (type === 'NotUsable' || type === 'Required' || g.kind === 'SelectAll') return;
+    if (type === 'NotUsable' || type === 'Required' || g.kind === 'SelectAll') return this.resync();
     const cur = ge.selected;
+    // Already selected in a choose-one group: the click checked the box again; done.
+    if (this.single(g.kind) && g.kind !== 'SelectAtMostOne' && cur.includes(plugin)) return;
     let next: number[];
     if (this.single(g.kind)) next = g.kind === 'SelectAtMostOne' && cur.includes(plugin) ? [] : [plugin];
     else next = cur.includes(plugin) ? cur.filter((x) => x !== plugin) : [...cur, plugin].sort((a, b) => a - b);
@@ -748,6 +766,11 @@ export class FomodWizardDialog {
     m.set(`${step}:${group}`, next);
     this.explicit.set(m);
     void this.evaluate();
+  }
+
+  /** Puts the boxes back to the evaluated selection after a click that changed nothing. */
+  private resync() {
+    setTimeout(() => this.evaluation.update((e) => e && { ...e }));
   }
 
   usePrevious() {
