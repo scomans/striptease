@@ -292,6 +292,7 @@ pub fn tool_run_prepare(
         // Logs next to the program (xEdit writes `<Name>_log.txt` there).
         if let Some(dir) = inv.program.parent().filter(|_| inv.program.is_file()) {
             rec.watched_logs = run::watch_logs(dir);
+            rec.log_dir = Some(dir.to_path_buf());
         }
         rec.invocation = Some(inv.clone());
         run.save(&rec).map_err(terr)?;

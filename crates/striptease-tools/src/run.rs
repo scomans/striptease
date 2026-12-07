@@ -151,6 +151,9 @@ pub struct RunRecord {
     pub output_mod: Option<String>,
     pub targets: Vec<Target>,
     pub watched_logs: Vec<WatchedLog>,
+    /// Folder whose logs are watched: logs that appear there during the run count too.
+    #[serde(default)]
+    pub log_dir: Option<PathBuf>,
     pub files: Vec<FileResult>,
     pub logs: Vec<LogExcerpt>,
     /// Parsed result (e.g. xEdit cleaning counts).
@@ -478,6 +481,24 @@ pub fn collect(run: &RunDir, rec: &mut RunRecord, provider: &dyn Fn(&str) -> Opt
             && let Some(x) = excerpt(run, &name, &text)
         {
             logs.push(x);
+        }
+    }
+    // Logs the tool created during the run (e.g. the first xEdit run writes a new one).
+    if let Some(dir) = &rec.log_dir {
+        for w in watch_logs(dir) {
+            if rec.watched_logs.iter().any(|o| o.path == w.path) {
+                continue;
+            }
+            let name = w
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if let Some(text) = read_new(&w.path, 0)
+                && let Some(x) = excerpt(run, &name, &text)
+            {
+                logs.push(x);
+            }
         }
     }
     for f in &rec.files {
@@ -816,6 +837,7 @@ pub fn new_record(
         output_mod: None,
         targets: Vec::new(),
         watched_logs: Vec::new(),
+        log_dir: None,
         files: Vec::new(),
         logs: Vec::new(),
         summary: None,
@@ -879,7 +901,9 @@ mod tests {
         let tool_dir = tmp.path().join("xedit");
         write(&tool_dir.join("SSEEdit_log.txt"), "earlier\n");
         rec.watched_logs = watch_logs(&tool_dir);
+        rec.log_dir = Some(tool_dir.clone());
         write(&tool_dir.join("SSEEdit_log.txt"), "earlier\nRemoving: x\n");
+        write(&tool_dir.join("Other.log"), "appeared during the run\n");
         let mods2 = mods.clone();
         let ow2 = overwrite.clone();
         let provider = move |rel: &str| match rel {
@@ -906,7 +930,7 @@ mod tests {
             ]
         );
         let names: Vec<_> = rec.logs.iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, ["SSEEdit_log.txt", "tool_log.txt"]);
+        assert_eq!(names, ["SSEEdit_log.txt", "Other.log", "tool_log.txt"]);
         assert_eq!(rec.logs[0].tail, ["Removing: x"]);
 
         let out_mod = mods.join("Output");
