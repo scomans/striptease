@@ -506,6 +506,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       display: flex;
       flex-direction: column;
       gap: 6px;
+      padding: var(--st-space-2) var(--st-space-3);
       margin: 0 var(--st-space-3) var(--st-space-2);
     }
     .run-head {
