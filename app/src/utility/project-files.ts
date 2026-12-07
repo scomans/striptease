@@ -146,16 +146,18 @@ mods (for example a patch for a newly installed mod).
 `;
 
 const PICK_INSTALLER_OPTIONS = `---
-description: Suggest FOMOD installer options for updates that wait for them
-argument-hint: "[change set id or mod name, or empty for all]"
+description: Suggest FOMOD installer options for updates that wait for them, or for one archive
+argument-hint: "[change set id, mod name, or mod name with archive; empty for all]"
 ---
 Updates that applied change sets could not install because their FOMOD installer needs
 new choices. Suggest the best options for this setup. Scope: $ARGUMENTS (if empty: all).
+When the scope names a mod with its archive (the user opened its installer to install or
+reinstall it), suggest for that one only, even if it is not a pending update.
 
 1. \`instance_summary\` for the setup goals, \`pending_installer_choices\` for the updates.
-2. For each update: \`update_installer\` shows the steps, options with descriptions, their
-   type for this profile (Required / Recommended / NotUsable come from the installed
-   files), the default and what was chosen last time.
+2. For each update (or the named archive): \`update_installer\` shows the steps, options
+   with descriptions, their type for this profile (Required / Recommended / NotUsable
+   come from the installed files), the default and what was chosen last time.
 3. Decide per group. Prefer what was chosen last time unless something changed; take
    compatibility patches only for mods that are installed and active (\`search\`,
    \`list_mods\`); follow the setup goals for looks, gameplay and performance options.
@@ -163,7 +165,8 @@ new choices. Suggest the best options for this setup. Scope: $ARGUMENTS (if empt
 4. \`suggest_installer_choices\` with a reason per option and a short summary. On
    warnings (a step not shown, a group rule), fix the choices and call it again.
 5. Report per mod what you chose. Nothing is installed: the user opens the installer in
-   the app (Changes page, Apply tab), sees your choices preselected and installs.
+   the app (Changes page, Apply tab, or where they started it), sees your choices
+   preselected and installs.
 `;
 
 const UPDATE_MODS = `---

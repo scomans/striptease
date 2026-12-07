@@ -718,9 +718,10 @@ function buildServer(defaultInstance: string | undefined): McpServer {
   server.registerTool(
     'update_installer',
     {
-      title: "An update's FOMOD installer",
+      title: "An archive's FOMOD installer",
       description:
-        'The FOMOD installer of an update archive as the user would see it: steps, groups (kind: choose one, any, …) ' +
+        'The FOMOD installer of an archive (an update, or a mod the user installs or reinstalls; `mod` is the ' +
+        'name it is installed as) as the user would see it: steps, groups (kind: choose one, any, …) ' +
         'and options with descriptions, their type for this profile (Required, Recommended, NotUsable, … from the ' +
         "installer's conditions on installed files), the installer's default and what was chosen last time. " +
         'Steps can depend on earlier choices (shownByDefault is for the defaults).',
@@ -734,7 +735,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     {
       title: 'Suggest installer choices',
       description:
-        "Stores your choices for an update's FOMOD installer. Nothing is installed: the app preselects them when the " +
+        "Stores your choices for an archive's FOMOD installer (an update or an install). Nothing is installed: the app preselects them when the " +
         'user opens the installer, and shows your reason next to each option. Give every group you decide on ' +
         '(step and group numbers from update_installer, option names exactly as listed) and a reason per option, ' +
         "based on the installed mods and the user's setup goals (instance_summary). Groups you leave out keep the " +

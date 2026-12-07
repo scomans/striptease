@@ -2,7 +2,7 @@
 // choices (green: chosen last time, yellow: differs from last time), the list of
 // installer options to review, and the service that runs installs one after another.
 import { DialogRef, DIALOG_DATA } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, ElementRef, Injectable, afterRenderEffect, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injectable, afterRenderEffect, computed, effect, inject, signal, untracked } from '@angular/core';
 
 import type {
   AddPluginsResult,
@@ -317,6 +317,8 @@ export interface WizardData {
   canSaveOnly: boolean;
   /** Choices Claude suggested for this archive: preselected, with a reason per option. */
   suggestion?: FomodSuggestion | null;
+  /** Instance, mod name and archive Claude can be asked to pick the options for. */
+  claude?: { dir: string; mod: string; file: string };
 }
 
 export interface WizardResult {
@@ -349,8 +351,23 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
             <button class="st-button" type="button" [title]="previousTitle()" (click)="usePrevious()">Use previous choices</button>
           }
         }
+        @if (!suggestion() && data.claude) {
+          <button
+            class="st-button st-claude"
+            type="button"
+            [disabled]="asking()"
+            [title]="
+              asking()
+                ? 'Claude works in the terminal below; its choices appear here when it is done'
+                : 'Opens the terminal: Claude reads this installer and picks the options that fit your setup (it installs nothing). Its choices are preselected here.'
+            "
+            (click)="askClaude()"
+          >
+            {{ asking() ? 'Claude is picking…' : 'Let Claude pick the options' }}
+          </button>
+        }
       </header>
-      @if (data.suggestion; as sg) {
+      @if (suggestion(); as sg) {
         <div class="ai">
           <strong class="st-claude">Claude's choices are preselected.</strong>
           <span>{{ sg.summary }}</span>
@@ -470,7 +487,7 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
   styles: `
     .wizard {
       width: min(1100px, 94vw);
-      height: min(760px, 90vh);
+      height: min(760px, calc((100vh - var(--st-terminal-h, 0px)) * 0.92));
       max-height: none;
       overflow: hidden;
     }
@@ -630,7 +647,12 @@ export class FomodWizardDialog {
   readonly ref = inject<DialogRef<WizardResult>>(DialogRef);
   readonly data = inject<WizardData>(DIALOG_DATA);
   private readonly backend = inject(Backend);
+  private readonly ws = inject(Workspace);
   readonly view = this.data.view;
+  /** Claude's choices for this archive (preselected), also when they arrive while open. */
+  readonly suggestion = signal(this.data.suggestion ?? null);
+  /** Claude was asked in the terminal and its choices have not arrived yet. */
+  readonly asking = signal(false);
   /** Explicit choices by `step:group` (groups without one get the installer's defaults). */
   private readonly explicit = signal(new Map<string, number[]>());
   readonly evaluation = signal<FomodEvaluation | null>(null);
@@ -679,14 +701,27 @@ export class FomodWizardDialog {
         if (box.checked !== on) box.checked = on;
       }
     });
+    // Stored suggestions announce themselves through the AI state's change counter.
+    effect(() => {
+      const c = this.data.claude;
+      if (!this.asking() || !c) return;
+      this.ws.ai();
+      void untracked(async () => {
+        const sg = (await (await this.backend.ready).fomodSuggestions(c.dir))[c.mod];
+        if (sg?.file !== c.file || !this.asking()) return;
+        this.asking.set(false);
+        this.suggestion.set(sg);
+        this.useSuggestion();
+      });
+    });
     for (const [s, g, p, on] of this.view.previous?.marks ?? []) this.marks.set(`${s}:${g}:${p}`, on);
-    if (this.data.suggestion) this.useSuggestion();
+    if (this.suggestion()) this.useSuggestion();
     else void this.evaluate();
   }
 
   /** Claude's reason for an option it chose (empty: none). */
   note(s: number, g: number, p: number): string {
-    return this.data.suggestion?.notes[`${s}:${g}:${p}`] ?? '';
+    return this.suggestion()?.notes[`${s}:${g}:${p}`] ?? '';
   }
 
   /** Claude's reason for the option under the mouse. */
@@ -695,9 +730,17 @@ export class FomodWizardDialog {
     return h ? this.note(h.step, h.group, h.plugin) : '';
   });
 
+  /** Has Claude pick the options in the terminal; they are preselected when stored. */
+  askClaude() {
+    const c = this.data.claude;
+    if (!c) return;
+    this.asking.set(true);
+    void this.ws.runInTerminal(`/pick-installer-options ${c.mod} (archive: ${c.file})`);
+  }
+
   useSuggestion() {
     const m = new Map<string, number[]>();
-    for (const c of this.data.suggestion?.choices ?? []) m.set(`${c.step}:${c.group}`, c.plugins);
+    for (const c of this.suggestion()?.choices ?? []) m.set(`${c.step}:${c.group}`, c.plugins);
     this.explicit.set(m);
     void this.evaluate();
   }
@@ -1288,11 +1331,12 @@ export class Installer {
       const view = await this.ws.edit(() => api.fomodOpen(h, file, choice.mode === 'new' ? undefined : choice.name));
       if (!view) return undefined;
       const dir = this.ws.session()?.instanceDir;
-      const suggestion = choice.mode !== 'new' && dir ? ((await api.fomodSuggestions(dir))[choice.name] ?? null) : null;
+      const suggestion = dir ? ((await api.fomodSuggestions(dir))[choice.name] ?? null) : null;
       const res = await this.dialogs.open<WizardResult, WizardData>(FomodWizardDialog, {
         view,
         canSaveOnly: choice.mode !== 'new',
         suggestion: suggestion?.file === file ? suggestion : null,
+        claude: dir && !/[\\/]/.test(file) ? { dir, mod: choice.name, file } : undefined,
       });
       if (!res) {
         api.fomodClose(view.id);
