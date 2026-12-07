@@ -35,7 +35,6 @@ import { Workspace } from './workspace';
          its keyboard access. -->
     <div #bar class="bar" [title]="open() ? 'Hide terminal' : 'Show terminal'">
       <button class="toggle" type="button" [attr.aria-expanded]="open()" (click)="$event.stopPropagation(); toggle()">
-        <span class="chevron" aria-hidden="true">{{ open() ? '▾' : '▸' }}</span>
         <span class="st-icon" style="--icon: var(--st-icon-terminal)" aria-hidden="true"></span>
         <strong>Terminal</strong>
       </button>
@@ -50,6 +49,7 @@ import { Workspace } from './workspace';
       @if (exited()) {
         <button class="st-button" (click)="$event.stopPropagation(); restart()">New shell</button>
       }
+      <span class="chevron" aria-hidden="true">{{ open() ? '▾' : '▴' }}</span>
     </div>
     <div class="term" #host></div>
   `,
