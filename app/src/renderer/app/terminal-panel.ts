@@ -4,7 +4,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
-  type ElementRef,
+  ElementRef,
   effect,
   inject,
   input,
@@ -25,11 +25,21 @@ import { Workspace } from './workspace';
 @Component({
   selector: 'st-terminal-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '[style.height.px]': 'height()' },
+  host: { '[style.height.px]': 'open() ? height() : null', '[class.closed]': '!open()' },
   template: `
-    <div class="grip" title="Drag to resize" (pointerdown)="startResize($event)" (dblclick)="height.set(null)"></div>
+    @if (open()) {
+      <div class="grip" title="Drag to resize" (pointerdown)="startResize($event)" (dblclick)="height.set(null)"></div>
+    }
     <div class="bar">
-      <strong>Terminal</strong>
+      <button
+        class="st-button ghost toggle"
+        [attr.aria-expanded]="open()"
+        [title]="open() ? 'Hide terminal' : 'Show terminal'"
+        (click)="ws.terminalOpen.set(!open())"
+      >
+        <span class="chevron" aria-hidden="true">{{ open() ? '▾' : '▸' }}</span>
+        <strong>Terminal</strong>
+      </button>
       <span class="muted mono">{{ cwd() }}</span>
       <span class="st-spacer"></span>
       @if (ws.cli(); as cli) {
@@ -41,7 +51,6 @@ import { Workspace } from './workspace';
       @if (exited()) {
         <button class="st-button" (click)="restart()">New shell</button>
       }
-      <button class="st-button ghost" title="Hide terminal" (click)="ws.terminalOpen.set(false)">Hide</button>
     </div>
     <div class="term" #host></div>
   `,
@@ -49,7 +58,9 @@ import { Workspace } from './workspace';
     :host {
       display: flex;
       flex-direction: column;
+      flex: none;
       min-height: 0;
+      height: 38%;
       max-height: calc(100vh - 160px);
       border-top: 1px solid var(--st-color-border);
       background: #0e0f12;
@@ -75,6 +86,20 @@ import { Workspace } from './workspace';
       flex: none;
       font-size: var(--st-font-size-small);
     }
+    :host(.closed) {
+      height: auto;
+    }
+    :host(.closed) .term {
+      display: none;
+    }
+    .toggle {
+      gap: 6px;
+      margin-left: calc(-1 * var(--st-space-2));
+    }
+    .chevron {
+      width: 1em;
+      text-align: center;
+    }
     .warn {
       color: var(--st-color-warning);
     }
@@ -93,6 +118,7 @@ export class TerminalPanel {
   private readonly host = viewChild.required<ElementRef<HTMLDivElement>>('host');
 
   readonly exited = signal(false);
+  readonly open = this.ws.terminalOpen;
   /** Height set by dragging the top edge (`null`: the default share of the window). */
   readonly height = signal<number | null>(loadHeight());
   private term?: Terminal;
@@ -104,19 +130,29 @@ export class TerminalPanel {
 
   constructor() {
     const resize = new ResizeObserver(() => this.resize());
+    // The bar is always there; the shell starts when the terminal is first opened.
     effect(() => {
       const req = this.ws.terminalRequest();
+      if (!this.open()) return;
       untracked(() => {
         void this.ensure().then(async () => {
           if (req && req.seq !== this.lastSeq) {
             this.lastSeq = req.seq;
             if (req.command) await this.send(req.command + '\r');
           }
+          this.term?.focus();
         });
       });
     });
     effect(() => resize.observe(this.host().nativeElement));
+    // Dialogs leave the open terminal free (the overlay ends above it; styles.css), so
+    // the user can work with Claude in it while an installer stays open.
+    const root = document.documentElement.style;
+    const panel = new ResizeObserver(([e]) => root.setProperty('--st-terminal-h', `${e?.borderBoxSize[0]?.blockSize ?? 0}px`));
+    panel.observe(inject<ElementRef<HTMLElement>>(ElementRef).nativeElement);
     inject(DestroyRef).onDestroy(() => {
+      panel.disconnect();
+      root.removeProperty('--st-terminal-h');
       resize.disconnect();
       void this.kill();
       this.term?.dispose();

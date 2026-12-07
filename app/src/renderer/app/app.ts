@@ -208,9 +208,7 @@ const PAGES: { id: Page; label: string }[] = [
             }
           }
         </div>
-        @if (terminalUsed()) {
-          <st-terminal-panel class="terminal" [class.hidden]="!ws.terminalOpen()" [cwd]="s.instanceDir" />
-        }
+        <st-terminal-panel [cwd]="s.instanceDir" />
       } @else if (opening()) {
         <div class="center muted">Opening {{ opening() }}…</div>
       } @else if (mode() === 'normal') {
@@ -303,13 +301,6 @@ const PAGES: { id: Page; label: string }[] = [
       flex: 1;
       min-height: 0;
     }
-    .terminal {
-      height: 38%;
-      flex: none;
-    }
-    .terminal.hidden {
-      display: none;
-    }
     .tabs {
       display: flex;
       align-items: flex-end;
@@ -366,9 +357,6 @@ export class App {
   readonly pages = PAGES;
   readonly mode = signal<StartMode | null>(null);
   readonly session = this.ws.session;
-  /** The terminal panel stays alive (hidden) once opened, so its shell survives. */
-  private readonly terminalWasOpen = signal(false);
-  readonly terminalUsed = computed(() => this.ws.terminalOpen() || this.terminalWasOpen());
   readonly opening = signal('');
   readonly error = signal('');
   private readonly modList = viewChild(ModListPage);
@@ -408,9 +396,6 @@ export class App {
         void import('./updates-page').then((m) => this.updatesPage.set(m.UpdatesPage));
       if (this.ws.page() === 'changes' && !untracked(this.changesPage))
         void import('./changes-page').then((m) => this.changesPage.set(m.ChangesPage));
-    });
-    effect(() => {
-      if (this.ws.terminalOpen()) this.terminalWasOpen.set(true);
     });
     effect(() => {
       const s = this.session();
@@ -517,7 +502,6 @@ export class App {
   }
 
   toggleTerminal() {
-    this.terminalWasOpen.set(true);
     this.ws.terminalOpen.update((o) => !o);
   }
 
@@ -526,7 +510,6 @@ export class App {
     this.session.set(null);
     this.ws.reset();
     this.ws.terminalOpen.set(false);
-    this.terminalWasOpen.set(false);
     if (s) (await this.backend.ready).closeSession(s.handle);
   }
 

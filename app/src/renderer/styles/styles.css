@@ -169,13 +169,24 @@ h2 {
   flex-direction: column;
   gap: var(--st-space-3);
   width: min(640px, 90vw);
-  max-height: 85vh;
+  /* The space above the terminal panel (see below). */
+  max-height: calc((100vh - var(--st-terminal-h, 0px)) * 0.9);
   padding: var(--st-space-4);
   overflow: auto;
   border: 1px solid var(--st-color-border);
   border-radius: var(--st-radius-large);
   background: var(--st-color-surface);
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+}
+
+/* Dialogs end above the open terminal panel, which stays usable (the panel sets the
+   height). The wrapper is a popover in the top layer, so it is the one to shorten. */
+body .cdk-global-overlay-wrapper {
+  height: auto;
+  bottom: var(--st-terminal-h, 0px);
+}
+body .cdk-overlay-backdrop {
+  bottom: var(--st-terminal-h, 0px);
 }
 
 .cdk-overlay-dark-backdrop {

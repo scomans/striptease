@@ -146,9 +146,27 @@ export class Dialogs {
 
   /** Opens a component as a modal dialog and resolves with its result. */
   open<R, D = unknown>(component: new (...args: never[]) => unknown, data?: D): Promise<R | undefined> {
-    const ref = this.dialog.open<R, D>(component as never, { data, hasBackdrop: true, backdropClass: 'cdk-overlay-dark-backdrop' });
+    const ref = this.dialog.open<R, D>(component as never, {
+      data,
+      hasBackdrop: true,
+      backdropClass: 'cdk-overlay-dark-backdrop',
+      disableClose: true,
+    });
+    // Escape and a click on the backdrop close it, but not Escape in the terminal, which
+    // stays usable below dialogs (Claude Code takes Escape to interrupt).
+    ref.keydownEvents.subscribe((e) => {
+      if (e.key === 'Escape' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !inTerminal(e.target)) {
+        e.preventDefault();
+        ref.close();
+      }
+    });
+    ref.backdropClick.subscribe(() => ref.close());
     return firstValueFrom(ref.closed);
   }
+}
+
+function inTerminal(target: EventTarget | null): boolean {
+  return target instanceof Element && !!target.closest('st-terminal-panel');
 }
 
 /** Separator titles: MO2 forbids characters that are invalid in folder names. */
