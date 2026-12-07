@@ -209,6 +209,7 @@ const api: BackendApi = {
   nexusSetDownloadOptions: (cdn, parallel) => native.nexusSetDownloadOptions(cdn, parallel),
   nexusCheckUpdates: async (h, force) => (await native.nexusCheckUpdates(h, force)) as UpdateCheckResult,
   nexusCheckProgress: () => native.nexusCheckProgress(),
+  updateApplyProgress: () => native.updateApplyProgress(),
   nexusUpdates: async (h, all) => (await native.nexusUpdates(h, all)) as { game: string; mods: ModUpdate[] },
   nexusIgnoreUpdate: (h, indices, ignore) => native.nexusIgnoreUpdate(h, indices, ignore),
   nexusFixVersions: async (h, indices) =>

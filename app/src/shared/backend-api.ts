@@ -1005,6 +1005,8 @@ export type BackendApi = {
   nexusSetDownloadOptions(cdn: string, parallel: number): void;
   nexusCheckUpdates(handle: number, force: boolean): Promise<UpdateCheckResult>;
   nexusCheckProgress(): { running: boolean; done: number; total: number };
+  /** Installing the `updateMod` operations of the change set being applied. */
+  updateApplyProgress(): { running: boolean; done: number; total: number; current: string };
   nexusUpdates(handle: number, all: boolean): Promise<{ game: string; mods: ModUpdate[] }>;
   nexusIgnoreUpdate(handle: number, indices: number[], ignore: boolean): Promise<number>;
   nexusFixVersions(handle: number, indices: number[]): Promise<{ changed: { mod: string; from: string; to: string }[]; unknown: string[] }>;

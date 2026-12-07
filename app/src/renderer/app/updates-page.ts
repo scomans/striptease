@@ -5,8 +5,8 @@
 // hands the judgement to the AI CLI (/update-mods), which proposes a change set.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
-import type { AppliedUpdate, ChangeOp, ModUpdate, UpdateCheckResult, UpdateRisk } from '../../shared/backend-api';
-import { Installer } from './install-ui';
+import type { AppliedUpdate, ChangeOp, ModUpdate, QueueItem, UpdateCheckResult, UpdateRisk } from '../../shared/backend-api';
+import { Installer, formatSize } from './install-ui';
 import { Nexus } from './nexus-service';
 import { Backend, Themes, Trpc } from './services';
 import { VirtualList } from './virtual-list';
@@ -51,25 +51,71 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
     @if (error()) {
       <div class="st-banner">{{ error() }}</div>
     }
-    @if (results().length) {
-      <div class="st-card results">
-        <strong>Last update run</strong>
-        @for (r of results(); track r.mod) {
-          <div class="line">
-            <span>{{ r.mod }}</span>
-            @if (r.needsChoices) {
-              <span class="warn">needs installer choices: {{ r.needsChoices }}</span>
-              @if (r.file) {
-                <button class="st-button" [disabled]="readOnly()" (click)="installByHand(r)">Install with choices…</button>
+    @if (run(); as r) {
+      <div class="st-card run">
+        @if (busy()) {
+          <div class="run-head">
+            <strong>Updating {{ r.mods.size }} mod(s)</strong>
+            <span class="muted small">{{ phaseText() }}</span>
+          </div>
+          @if (applyProgress(); as ap) {
+            <div class="bar"><div [style.width.%]="ap.total ? (100 * ap.done) / ap.total : 0"></div></div>
+            @if (ap.current) {
+              <div class="muted small">Installing {{ ap.current }}…</div>
+            }
+          } @else if (downloads(); as d) {
+            @if (d.total) {
+              <div class="bar"><div [style.width.%]="d.size ? (100 * d.bytes) / d.size : (100 * d.done) / d.total"></div></div>
+              @for (q of d.active; track q.id) {
+                <div class="dl small">
+                  <span class="name">{{ q.info.modName || q.fileName }}</span>
+                  <div class="bar"><div [style.width.%]="q.total ? (100 * q.bytes) / q.total : 0"></div></div>
+                  <span class="muted">{{ q.total ? size(q.bytes) + ' / ' + size(q.total) : 'starting…' }}</span>
+                </div>
               }
-            } @else if (r.skipped) {
-              <span class="warn">{{ r.skipped }}</span>
+              @for (q of d.waiting; track q.id) {
+                <div class="dl small">
+                  <span class="name">{{ q.info.modName || q.fileName }}</span>
+                  <span class="warn">needs "Mod Manager Download" on Nexus</span>
+                  <button class="st-button ghost" (click)="openPage(q.pageUrl)">Open page ↗</button>
+                </div>
+              }
             } @else {
-              <span class="good">updated{{ r.files ? ' · ' + r.files + ' files' : '' }}</span>
+              <div class="bar busy"><div></div></div>
+            }
+          }
+        } @else {
+          <div class="run-head">
+            <strong>Update finished</strong>
+            <span class="muted small">{{ resultSummary() }}</span>
+            <span class="st-spacer"></span>
+            <button class="st-button ghost" (click)="dismissRun()">Dismiss</button>
+          </div>
+          <div class="res-list">
+            @for (u of results(); track u.mod) {
+              <div class="res" [class.bad]="!!u.skipped" [class.attn]="!!u.needsChoices">
+                <span class="icon">{{ u.skipped ? '✕' : u.needsChoices ? '!' : '✓' }}</span>
+                <span class="name" [title]="u.mod">{{ u.mod }}</span>
+                <span class="muted ver">{{ r.mods.get(u.mod)?.from || '?' }} → {{ r.mods.get(u.mod)?.to || '?' }}</span>
+                <span class="what" [title]="u.skipped || u.needsChoices || ''">
+                  @if (u.needsChoices) {
+                    needs installer choices: {{ u.needsChoices }}
+                  } @else if (u.skipped) {
+                    {{ u.skipped }}
+                  } @else {
+                    updated{{ u.files ? ' · ' + u.files + ' files' : ''
+                    }}{{ u.plugins?.length ? ' · ' + u.plugins!.length + ' plugin(s)' : '' }}
+                  }
+                </span>
+                <span class="act">
+                  @if (u.needsChoices && u.file) {
+                    <button class="st-button" [disabled]="readOnly()" (click)="installByHand(u)">Install with choices…</button>
+                  }
+                </span>
+              </div>
             }
           </div>
         }
-        <button class="st-button ghost" (click)="results.set([])">Dismiss</button>
       </div>
     }
     <div class="head-row cols">
@@ -320,16 +366,84 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       margin: 2px 0 0;
       padding-left: 1.2em;
     }
-    .results {
+    .run {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 6px;
       margin: 0 var(--st-space-3) var(--st-space-2);
     }
-    .results .line {
+    .run-head {
       display: flex;
+      align-items: baseline;
+      gap: var(--st-space-2);
+    }
+    .bar {
+      height: 6px;
+      border-radius: 3px;
+      background: var(--st-color-surface-2);
+      overflow: hidden;
+    }
+    .bar div {
+      height: 100%;
+      background: var(--st-color-accent);
+      transition: width 0.3s;
+    }
+    .bar.busy div {
+      width: 30%;
+      animation: slide 1.2s ease-in-out infinite;
+    }
+    @keyframes slide {
+      from {
+        transform: translateX(-100%);
+      }
+      to {
+        transform: translateX(340%);
+      }
+    }
+    .dl {
+      display: grid;
+      grid-template-columns: minmax(120px, 1fr) minmax(100px, 2fr) auto;
       align-items: center;
       gap: var(--st-space-2);
+    }
+    .dl .bar {
+      height: 4px;
+    }
+    .name {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .res-list {
+      max-height: 30vh;
+      overflow: auto;
+    }
+    .res {
+      display: grid;
+      grid-template-columns: 18px minmax(140px, 1.5fr) minmax(90px, auto) minmax(160px, 3fr) auto;
+      align-items: center;
+      gap: var(--st-space-2);
+      padding: 2px 0;
+      border-bottom: 1px solid var(--st-color-border);
+    }
+    .res .icon {
+      text-align: center;
+      font-weight: 600;
+      color: var(--st-color-success);
+    }
+    .res.attn .icon,
+    .res.attn .what {
+      color: var(--st-color-warning);
+    }
+    .res.bad .icon,
+    .res.bad .what {
+      color: var(--st-color-danger);
+    }
+    .res .what {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      font-size: var(--st-font-size-small);
     }
     .empty {
       flex: 1;
@@ -359,6 +473,48 @@ export class UpdatesPage {
   readonly error = signal('');
   readonly busy = signal(false);
   readonly results = signal<AppliedUpdate[]>([]);
+  /** The running or last update run: the mods with their versions (from → to). */
+  readonly run = signal<{ mods: Map<string, { modId: number; fileId: number; from: string; to: string }> } | null>(null);
+  /** Native install progress; null until the change set's install step starts. */
+  readonly applyProgress = signal<{ done: number; total: number; current: string } | null>(null);
+  /** The queue items of this run (newest per file). */
+  readonly downloads = computed(() => {
+    const r = this.run();
+    if (!r) return null;
+    const want = new Set([...r.mods.values()].map((m) => `${m.modId}:${m.fileId}`));
+    const byFile = new Map<string, QueueItem>();
+    for (const q of this.nexus.queue()) {
+      const k = `${q.info.modId}:${q.info.fileId}`;
+      if (q.purpose === 'update' && want.has(k) && (byFile.get(k)?.id ?? -1) < q.id) byFile.set(k, q);
+    }
+    const items = [...byFile.values()];
+    return {
+      total: items.length,
+      done: items.filter((q) => q.status === 'done').length,
+      bytes: items.reduce((n, q) => n + (q.status === 'done' ? q.total || q.bytes : q.bytes), 0),
+      size: items.every((q) => q.total > 0) ? items.reduce((n, q) => n + q.total, 0) : 0,
+      speed: items.reduce((n, q) => n + (q.status === 'downloading' ? q.speed : 0), 0),
+      active: items.filter((q) => q.status === 'downloading' || q.status === 'queued'),
+      waiting: items.filter((q) => q.status === 'waitingForNxm'),
+    };
+  });
+  readonly phaseText = computed(() => {
+    const ap = this.applyProgress();
+    if (ap) return `installing ${Math.min(ap.done + 1, ap.total)} of ${ap.total}`;
+    const d = this.downloads();
+    if (!d?.total) return 'preparing…';
+    const speed = d.speed ? ` · ${this.size(d.speed)}/s` : '';
+    return d.done < d.total ? `downloading ${d.done} of ${d.total} files${speed}` : 'downloads complete, preparing install…';
+  });
+  readonly resultSummary = computed(() => {
+    const r = this.results();
+    const ok = r.filter((u) => !u.skipped && !u.needsChoices).length;
+    const choices = r.filter((u) => u.needsChoices).length;
+    const skipped = r.filter((u) => u.skipped).length;
+    return [`${ok} updated`, choices ? `${choices} need installer choices` : '', skipped ? `${skipped} not updated` : '']
+      .filter(Boolean)
+      .join(' · ');
+  });
 
   /** Fixed row height for the virtual list: room for the file dropdown. */
   readonly rowHeight = computed(() => Math.max(30, this.themes.rowHeight() + 6));
@@ -530,7 +686,23 @@ export class UpdatesPage {
       });
     }
     if (!ops.length) return;
+    const mods = new Map<string, { modId: number; fileId: number; from: string; to: string }>();
+    for (const o of ops) {
+      if (o.op !== 'updateMod') continue;
+      const m = this.all().find((x) => x.name === o.mod);
+      mods.set(o.mod, { modId: o.modId, fileId: o.fileId, from: m?.version ?? '', to: o.version ?? '' });
+    }
+    this.results.set([]);
+    this.applyProgress.set(null);
+    this.run.set({ mods });
     this.busy.set(true);
+    const api = await this.backend.ready;
+    const timer = setInterval(() => {
+      const p = api.updateApplyProgress();
+      void Promise.resolve(p).then((p) => {
+        if (p.running && this.busy()) this.applyProgress.set({ done: p.done, total: p.total, current: p.current });
+      });
+    }, 400);
     try {
       const title = ops.length === 1 ? `Update ${ops[0]!.op === 'updateMod' ? ops[0]!.mod : ''}` : `Update ${ops.length} mods`;
       const cs = await this.ws.aiAction(async () => (await this.backend.ready).userChange(s.instanceDir, s.profile, title, ops));
@@ -541,15 +713,27 @@ export class UpdatesPage {
       await this.ws.refreshCounts();
       await this.load();
     } finally {
+      clearInterval(timer);
+      this.applyProgress.set(null);
       this.busy.set(false);
+      if (!this.results().length) this.run.set(null);
     }
+  }
+
+  dismissRun() {
+    this.results.set([]);
+    this.run.set(null);
+  }
+
+  size(bytes: number) {
+    return formatSize(bytes);
   }
 
   /** An update whose FOMOD installer needs new choices: the normal install dialog. */
   async installByHand(r: AppliedUpdate) {
     if (!r.file) return;
     const done = await this.installer.installUpdate(r.file, r.mod);
-    if (done) this.results.update((l) => l.filter((x) => x !== r));
+    if (done) this.results.update((l) => l.map((x) => (x === r ? { ...x, needsChoices: undefined } : x)));
     await this.load();
   }
 }

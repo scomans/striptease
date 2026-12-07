@@ -189,11 +189,17 @@ export async function apply(dir: string, id: number, by: string): Promise<Change
   const s = await mcpSession(dir, rec.profile);
   const [ml, pl] = masterlist(s);
   // Update archives are fetched first (the native apply installs from the downloads folder).
+  let failed = new Map<string, string>();
   if (rec.status === 'pending' && rec.preview?.updates?.some((u) => !u.downloaded)) {
-    await fetchUpdates(s.handle, rec);
+    failed = await fetchUpdates(s.handle, rec);
     await native.changeSetRefresh(s.handle, id, ml, pl);
   }
   const cs = (await native.changeSetApply(s.handle, id, by, ml, pl)) as ChangeSet;
+  // Updates whose download failed were skipped by the native apply: name the real reason.
+  for (const u of cs.result?.updates ?? []) {
+    const why = failed.get(u.mod);
+    if (why && u.skipped) u.skipped = why;
+  }
   edited(s.handle, null);
   if (cs.status === 'queued') watchQueue(dir);
   else markEdited(dir);

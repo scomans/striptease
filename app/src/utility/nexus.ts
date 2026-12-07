@@ -80,10 +80,15 @@ const UPDATE_WAIT_MS = 30 * 60_000;
  * Downloads the archives a change set's `updateMod` operations need (they install from
  * the downloads folder). Throws with the reason when a file cannot be fetched: free
  * accounts need a click on "Mod Manager Download" for each file.
+ *
+ * A change set of only updates goes on without the files that failed (the others are
+ * still installed; the result names the reason per mod, see the returned map). A change
+ * set with other operations, or one where no update could be fetched, throws instead.
  */
-export async function fetchUpdates(handle: number, cs: ChangeSet): Promise<void> {
+export async function fetchUpdates(handle: number, cs: ChangeSet): Promise<Map<string, string>> {
+  const failed = new Map<string, string>();
   const missing = (cs.preview?.updates ?? []).filter((u) => !u.downloaded);
-  if (!missing.length) return;
+  if (!missing.length) return failed;
   const ids = missing.map((u) => native.downloadAdd(handle, u.modId, u.fileId, 'update'));
   const problems: string[] = [];
   await Promise.all(
@@ -97,10 +102,16 @@ export async function fetchUpdates(handle: number, cs: ChangeSet): Promise<void>
       }
       const u = missing[i]!;
       if (item?.status === 'done') return;
-      if (item?.status === 'waitingForNxm')
-        problems.push(`${u.mod}: needs Nexus Premium, or click "Mod Manager Download" on ${item.pageUrl} and apply again`);
-      else problems.push(`${u.mod}: ${item?.error ?? item?.status ?? 'download not found'}`);
+      const why =
+        item?.status === 'waitingForNxm'
+          ? `needs Nexus Premium, or click "Mod Manager Download" on ${item.pageUrl} and apply again`
+          : `download failed: ${item?.error ?? item?.status ?? 'download not found'}`;
+      failed.set(u.mod, why);
+      problems.push(`${u.mod}: ${why}`);
     }),
   );
-  if (problems.length) throw new Error(`update downloads are missing:\n${problems.join('\n')}`);
+  const onlyUpdates = cs.ops.every((o) => o.op === 'updateMod');
+  const updates = cs.ops.filter((o) => o.op === 'updateMod').length;
+  if (problems.length && (!onlyUpdates || failed.size >= updates)) throw new Error(`update downloads are missing:\n${problems.join('\n')}`);
+  return failed;
 }

@@ -966,6 +966,8 @@ export interface TreeEntry {
 /** File and conflict statistics of a profile (JSON). */
 export declare function treeStats(dir: string, profile?: string | undefined | null): Promise<unknown>
 
+export declare function updateApplyProgress(): { running: boolean; done: number; total: number; current: string }
+
 /** Returns the addon version; used as a smoke test by the IPC layer. */
 export declare function version(): string
 

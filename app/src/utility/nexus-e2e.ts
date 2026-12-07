@@ -109,7 +109,9 @@ const server = createServer((req, res) => {
     res.end(JSON.stringify(body));
   };
   if (url.pathname.startsWith('/cdn/')) {
-    const data = archives[decodeURIComponent(url.pathname.slice(5))];
+    // The first path segment names the archive; the rest imitates the raw file name the
+    // real CDN puts into its links (spaces, brackets, non-ASCII: not URL-encoded).
+    const data = archives[decodeURIComponent(url.pathname.slice(5).split('/')[0]!)];
     if (!data) return send(404, {});
     res.writeHead(200, { 'content-length': data.length, 'content-type': 'application/octet-stream' });
     return res.end(data);
@@ -157,7 +159,7 @@ const server = createServer((req, res) => {
   if (m) {
     const f = files.find((x) => x.file_id === Number(m[1]));
     return f
-      ? send(200, [{ name: 'Mock CDN', short_name: 'Mock', URI: `${base}/cdn/${encodeURIComponent(f.file_name)}` }], rl)
+      ? send(200, [{ name: 'Mock CDN', short_name: 'Mock', URI: `${base}/cdn/${encodeURIComponent(f.file_name)}/Test Mod [SE] ü.zip` }], rl)
       : send(404, {});
   }
   send(404, { message: 'Not found' });
@@ -196,7 +198,12 @@ async function main() {
     '[General]\ngameName=SkyrimSE\nmodid=1234\nversion=1.0\nrepository=Nexus\ninstallationFile=TestMod-1234-1-0.zip\n' +
       '[installedFiles]\n1\\modid=1234\n1\\fileid=1\nsize=1\n',
   );
-  writeFileSync(join(inst, 'profiles', 'Default', 'modlist.txt'), '+TestMod\n');
+  // A second mod from the same Nexus page, already current: its update below asks for a
+  // file Nexus does not have, so only that one fails while TestMod is still updated.
+  const other = join(inst, 'mods', 'OtherMod');
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(other, 'meta.ini'), '[General]\ngameName=SkyrimSE\nmodid=1234\nversion=2.0\nrepository=Nexus\n');
+  writeFileSync(join(inst, 'profiles', 'Default', 'modlist.txt'), '+TestMod\n+OtherMod\n');
   console.log(`instance: ${inst}`);
 
   initNexus();
@@ -235,10 +242,19 @@ async function main() {
   // Update as a change set: download (premium), replace, undo.
   let cs = await changes.propose(inst, undefined, 'user', 'Update Test Mod', '', [
     { op: 'updateMod', mod: 'TestMod', modId: 1234, fileId: 2, version: '2.0', risk: 'medium' },
+    { op: 'updateMod', mod: 'OtherMod', modId: 1234, fileId: 99, version: '9.0', risk: 'low' },
   ]);
   check('preview lists the update', cs.preview?.updates?.[0]?.mod === 'TestMod' && !cs.preview.updates[0].downloaded, cs.preview?.updates);
   cs = await changes.apply(inst, cs.id, 'user');
   check('update applied', cs.status === 'applied', { status: cs.status, error: cs.error, result: cs.result });
+  const res = cs.result?.updates ?? [];
+  check(
+    'a failed download skips only its mod, with the reason',
+    !!res.find((x) => x.mod === 'TestMod' && !x.skipped) && /download failed/.test(res.find((x) => x.mod === 'OtherMod')?.skipped ?? ''),
+    res,
+  );
+  const prog = native.updateApplyProgress() as { running: boolean; done: number; total: number };
+  check('install progress counted every update', !prog.running && prog.done === 2 && prog.total === 2, prog);
   check(
     'new files installed',
     readFileSync(join(mod, 'TestMod.esp'), 'utf8') === 'v2 plugin' && existsSync(join(mod, 'textures', 'new.dds')),
@@ -251,6 +267,7 @@ async function main() {
   );
   const cdn = seen.find((x) => x.path.startsWith('/cdn/'));
   check('no API key sent to the CDN', !!cdn && cdn.headers.apikey === undefined);
+  check('raw characters in CDN links are encoded', !!cdn && cdn.path.endsWith('/Test%20Mod%20%5BSE%5D%20%C3%BC.zip'), cdn?.path);
   const undone: ChangeSet = await changes.undo(inst, cs.id, 'user');
   check('undo restores the old version', undone.status === 'undone' && readFileSync(join(mod, 'TestMod.esp'), 'utf8') === 'v1 plugin', {
     status: undone.status,

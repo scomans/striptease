@@ -16,7 +16,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use napi::bindgen_prelude::AsyncTask;
 use napi_derive::napi;
@@ -905,6 +906,51 @@ fn same_entries(a: &[ModEntry], b: &[ModEntry]) -> bool {
             .all(|(x, y)| x.name == y.name && x.state == y.state)
 }
 
+/// Progress of the `updateMod` operations being installed (polled by the UI).
+static UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
+static UPDATE_DONE: AtomicU32 = AtomicU32::new(0);
+static UPDATE_TOTAL: AtomicU32 = AtomicU32::new(0);
+static UPDATE_CURRENT: Mutex<String> = Mutex::new(String::new());
+
+#[napi(
+    catch_unwind,
+    ts_return_type = "{ running: boolean; done: number; total: number; current: string }"
+)]
+pub fn update_apply_progress() -> Json {
+    Json(json!({
+        "running": UPDATE_RUNNING.load(Ordering::Relaxed),
+        "done": UPDATE_DONE.load(Ordering::Relaxed),
+        "total": UPDATE_TOTAL.load(Ordering::Relaxed),
+        "current": UPDATE_CURRENT.lock().map(|c| c.clone()).unwrap_or_default(),
+    }))
+}
+
+struct UpdateProgress;
+impl UpdateProgress {
+    fn start(total: usize) -> Self {
+        UPDATE_DONE.store(0, Ordering::Relaxed);
+        UPDATE_TOTAL.store(total as u32, Ordering::Relaxed);
+        UPDATE_RUNNING.store(true, Ordering::Relaxed);
+        UpdateProgress
+    }
+    fn current(&self, name: &str) {
+        if let Ok(mut c) = UPDATE_CURRENT.lock() {
+            name.clone_into(&mut c);
+        }
+    }
+    fn step(&self) {
+        UPDATE_DONE.fetch_add(1, Ordering::Relaxed);
+    }
+}
+impl Drop for UpdateProgress {
+    fn drop(&mut self) {
+        UPDATE_RUNNING.store(false, Ordering::Relaxed);
+        if let Ok(mut c) = UPDATE_CURRENT.lock() {
+            c.clear();
+        }
+    }
+}
+
 /// Applies the operations to the session (see the module docs for the order).
 fn apply_ops(
     handle: u32,
@@ -921,6 +967,7 @@ fn apply_ops(
     } else {
         HashMap::new()
     };
+    let progress = UpdateProgress::start(ops.iter().filter(|o| o.is_update_op()).count());
     for op in ops {
         let Operation::UpdateMod {
             mod_name,
@@ -931,11 +978,13 @@ fn apply_ops(
         else {
             continue;
         };
+        progress.current(mod_name);
         let Some(file) = downloads.get(&(*mod_id, *file_id)).cloned() else {
             updates.push(json!({
                 "mod": mod_name, "modId": mod_id, "fileId": file_id,
                 "skipped": "the file is not in the downloads folder",
             }));
+            progress.step();
             continue;
         };
         let mut r = crate::install::install_update(handle, mod_name, &file)?;
@@ -944,7 +993,9 @@ fn apply_ops(
         r["fileId"] = json!(file_id);
         r["file"] = json!(file);
         updates.push(r);
+        progress.step();
     }
+    drop(progress);
     let mut mods_changed = updates.iter().any(|u| u.get("trashed").is_some());
     if ops.iter().any(Operation::is_mod_op) {
         let first = session(handle)?;
