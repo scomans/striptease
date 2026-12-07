@@ -12,6 +12,8 @@ import { Backend, Trpc } from './services';
 export interface ProgressFile {
   modId: number;
   fileId: number;
+  /** The mod's name in the list (queue items only know it once the download started). */
+  name?: string;
 }
 
 @Component({
@@ -29,18 +31,20 @@ export interface ProgressFile {
       }
     } @else if (downloads(); as d) {
       <div class="bar"><div [style.width.%]="d.size ? (100 * d.bytes) / d.size : (100 * d.done) / d.total"></div></div>
-      @for (q of d.active; track q.id) {
-        <div class="dl small">
-          <span class="name">{{ q.info.modName || q.fileName }}</span>
-          <div class="bar"><div [style.width.%]="q.total ? (100 * q.bytes) / q.total : 0"></div></div>
-          <span class="muted">{{ q.total ? size(q.bytes) + ' / ' + size(q.total) : 'starting…' }}</span>
-        </div>
-      }
-      @for (q of d.waiting; track q.id) {
-        <div class="dl small">
-          <span class="name">{{ q.info.modName || q.fileName }}</span>
-          <span class="warn">needs "Mod Manager Download" on Nexus</span>
-          <button class="st-button ghost" (click)="openPage(q.pageUrl)">Open page ↗</button>
+      @if (d.active.length || d.waiting.length) {
+        <div class="files small">
+          @for (q of d.active; track q.id) {
+            <span class="name" [title]="label(q)">{{ label(q) }}</span>
+            <div class="bar thin"><div [style.width.%]="q.total ? (100 * q.bytes) / q.total : 0"></div></div>
+            <span class="muted num">{{
+              q.status === 'queued' ? 'queued' : q.total ? size(q.bytes) + ' / ' + size(q.total) : 'starting…'
+            }}</span>
+          }
+          @for (q of d.waiting; track q.id) {
+            <span class="name" [title]="label(q)">{{ label(q) }}</span>
+            <span class="warn">needs "Mod Manager Download" on Nexus</span>
+            <button class="st-button ghost num" (click)="openPage(q.pageUrl)">Open page ↗</button>
+          }
         </div>
       }
     } @else {
@@ -87,14 +91,29 @@ export interface ProgressFile {
         transform: translateX(340%);
       }
     }
-    .dl {
+    /* One grid for all rows: the columns line up whatever the names and sizes are. */
+    .files {
       display: grid;
-      grid-template-columns: minmax(120px, 1fr) minmax(100px, 2fr) auto;
+      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 11em;
       align-items: center;
-      gap: var(--st-space-2);
+      column-gap: var(--st-space-3);
+      row-gap: 4px;
+      max-height: 12em;
+      overflow: auto;
     }
-    .dl .bar {
+    .bar.thin {
       height: 4px;
+    }
+    .num {
+      justify-self: end;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .warn {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
     }
     .name {
       overflow: hidden;
@@ -165,6 +184,13 @@ export class ApplyProgress {
       }
     })();
   }
+
+  /** Name of the mod a queue item belongs to. */
+  label(q: QueueItem): string {
+    return this.names().get(`${q.info.modId}:${q.info.fileId}`) || q.info.modName || q.fileName || `file ${q.info.fileId}`;
+  }
+
+  private readonly names = computed(() => new Map(this.files().map((f) => [`${f.modId}:${f.fileId}`, f.name ?? ''])));
 
   size(bytes: number) {
     return formatSize(bytes);

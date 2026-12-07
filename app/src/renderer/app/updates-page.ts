@@ -600,7 +600,7 @@ export class UpdatesPage {
   readonly installing = signal('');
   /** The running or last update run: the mods with their versions (from → to). */
   readonly run = signal<{ mods: Map<string, { modId: number; fileId: number; from: string; to: string }> } | null>(null);
-  readonly runFiles = computed(() => [...(this.run()?.mods.values() ?? [])]);
+  readonly runFiles = computed(() => [...(this.run()?.mods.entries() ?? [])].map(([name, m]) => ({ ...m, name })));
   readonly resultSummary = computed(() => {
     const r = this.results();
     const ok = r.filter((u) => !u.skipped && !u.needsChoices).length;

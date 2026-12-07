@@ -245,7 +245,12 @@ async function main() {
     { op: 'updateMod', mod: 'OtherMod', modId: 1234, fileId: 99, version: '9.0', risk: 'low' },
   ]);
   check('preview lists the update', cs.preview?.updates?.[0]?.mod === 'TestMod' && !cs.preview.updates[0].downloaded, cs.preview?.updates);
-  cs = await changes.apply(inst, cs.id, 'user');
+  const running = changes.apply(inst, cs.id, 'user');
+  // While it downloads and installs, the AI's wait sees "approved, still applying".
+  const mid = await changes.requestApply(inst, cs.id, 0);
+  check('apply in progress is visible to the AI', mid.status === 'pending' && changes.isApplying(inst, cs.id), mid.status);
+  cs = await running;
+  check('applying ends with the apply', !changes.isApplying(inst, cs.id));
   check('update applied', cs.status === 'applied', { status: cs.status, error: cs.error, result: cs.result });
   const res = cs.result?.updates ?? [];
   check(

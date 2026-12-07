@@ -34,6 +34,13 @@ const waiters = new Set<() => void>();
 const editSeq = new Map<string, number>();
 /** Change sets the AI asked to apply (shown prominently until decided). */
 const requested = new Set<string>();
+/** Change sets being applied right now (approved; downloads and installs can take minutes). */
+const applying = new Set<string>();
+
+/** Whether the change set was approved and is still being applied. */
+export function isApplying(dir: string, id: number): boolean {
+  return applying.has(csKey(dir, id));
+}
 
 function bump(): void {
   seq++;
@@ -185,6 +192,19 @@ export async function propose(
 }
 
 export async function apply(dir: string, id: number, by: string): Promise<ChangeSet> {
+  const k = csKey(dir, id);
+  if (applying.has(k)) throw new Error(`change set #${id} is already being applied`);
+  applying.add(k);
+  // Approved: no longer "waiting for the user" while it runs.
+  if (requested.delete(k)) bump();
+  try {
+    return await applyNow(dir, id, by);
+  } finally {
+    applying.delete(k);
+  }
+}
+
+async function applyNow(dir: string, id: number, by: string): Promise<ChangeSet> {
   const rec = await get(dir, id);
   const s = await mcpSession(dir, rec.profile);
   const [ml, pl] = masterlist(s);
@@ -248,8 +268,11 @@ export async function requestApply(dir: string, id: number, waitS: number): Prom
   if (cs.status !== 'pending' && cs.status !== 'queued') return cs;
   if (cs.status === 'pending' && autoApplicable(dir, cs)) return apply(dir, id, 'autonomy');
   const k = csKey(dir, id);
-  requested.add(k);
-  bump();
+  // Already approved and running: just wait for the result (no new request in the UI).
+  if (!applying.has(k)) {
+    requested.add(k);
+    bump();
+  }
   cs = await new Promise<ChangeSet>((done) => {
     const set = decisions.get(k) ?? new Set();
     const finish = (c: ChangeSet) => {

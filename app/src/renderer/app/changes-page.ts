@@ -70,9 +70,9 @@ const KIND: Record<string, string> = {
         @for (c of open(); track c.id) {
           <st-change-set-card
             [set]="c"
-            [open]="true"
             [requested]="requested().has(c.id)"
             [working]="working().get(c.id) ?? null"
+            [startTab]="acted().has(c.id) ? 'apply' : 'info'"
             (act)="act(c, $event)"
           />
         } @empty {
@@ -192,7 +192,12 @@ const KIND: Record<string, string> = {
       <section>
         <h2>History</h2>
         @for (c of history(); track c.id) {
-          <st-change-set-card [set]="c" [working]="working().get(c.id) ?? null" (act)="act(c, $event)" />
+          <st-change-set-card
+            [set]="c"
+            [working]="working().get(c.id) ?? null"
+            [startTab]="acted().has(c.id) ? 'apply' : 'info'"
+            (act)="act(c, $event)"
+          />
         } @empty {
           <p class="muted">No decided change sets yet.</p>
         }
@@ -358,6 +363,8 @@ export class ChangesPage {
 
   /** Change sets with a running action (their card shows progress). */
   readonly working = signal<ReadonlyMap<number, ChangeAction>>(new Map());
+  /** Sets applied or undone from here: their card (also in the history) opens on the Apply tab. */
+  readonly acted = signal<ReadonlySet<number>>(new Set());
 
   async act(c: ChangeSet, action: ChangeAction) {
     if (!this.working().has(c.id)) await this.run(c, action);
@@ -366,6 +373,7 @@ export class ChangesPage {
   /** Runs the backend call of an action with the card showing its progress. */
   private async during<T>(c: ChangeSet, action: ChangeAction, f: () => Promise<T>): Promise<T | undefined> {
     this.working.update((m) => new Map(m).set(c.id, action));
+    if (action === 'apply' || action === 'undo') this.acted.update((s) => new Set(s).add(c.id));
     try {
       return await this.ws.aiAction(f);
     } finally {

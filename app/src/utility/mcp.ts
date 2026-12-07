@@ -576,7 +576,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         'Asks the user to approve a proposed change set in the app and waits for the decision (up to waitSeconds). ' +
         'Changes are only applied after approval, or at once when the autonomy setting allows small change sets. ' +
         "Returns the final status: applied, rejected (with the user's note), queued (MO2 is open; applied later), " +
-        'failed, or still pending when the wait ran out (call again to keep waiting).',
+        'failed, applying (approved, still running: call again to wait for the result), or still pending when the ' +
+        'wait ran out (call again to keep waiting).',
       inputSchema: {
         instanceDir,
         id: z.number().int(),
@@ -584,7 +585,16 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       },
     },
     tool(async ({ instanceDir, id, waitSeconds }) => {
-      const cs = await changes.requestApply(dirOf(instanceDir), id, waitSeconds);
+      const dir = dirOf(instanceDir);
+      const cs = await changes.requestApply(dir, id, waitSeconds);
+      if (cs.status === 'pending' && changes.isApplying(dir, id))
+        return text({
+          ...brief(cs),
+          status: 'applying',
+          next:
+            'The user approved it and it is being applied right now (update downloads and installs can take minutes). ' +
+            'Call apply_change_set again to wait for the result; do not propose it again.',
+        });
       return text({ ...brief(cs), next: nextStep(cs) });
     }),
   );
@@ -597,8 +607,16 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       inputSchema: { instanceDir, id: z.number().int() },
     },
     tool(async ({ instanceDir, id }) => {
-      const cs = await changes.get(dirOf(instanceDir), id);
-      return text({ ...brief(cs), reason: cs.reason, operations: cs.ops, next: nextStep(cs) });
+      const dir = dirOf(instanceDir);
+      const cs = await changes.get(dir, id);
+      const running = cs.status === 'pending' && changes.isApplying(dir, id);
+      return text({
+        ...brief(cs),
+        ...(running ? { status: 'applying' } : {}),
+        reason: cs.reason,
+        operations: cs.ops,
+        next: running ? 'Approved and being applied right now; call apply_change_set to wait for the result.' : nextStep(cs),
+      });
     }),
   );
 
