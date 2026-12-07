@@ -563,7 +563,12 @@ impl Manager {
                         }
                     });
                 }
-                Err(NexusError::Cancelled) => {
+                // Stopped by the user; a transfer that failed after the stop request
+                // (stalled connection) counts as stopped, too.
+                Err(e)
+                    if matches!(e, NexusError::Cancelled)
+                        || progress.stop.load(Ordering::Relaxed) =>
+                {
                     return self.finish(id, |s| {
                         s.item.bytes = s.progress.done.load(Ordering::Relaxed);
                         s.item.total = s.progress.total.load(Ordering::Relaxed);

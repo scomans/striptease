@@ -3,10 +3,16 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
 import type { Autonomy, BackupInfo, ChangeSet, LootRules, RestoreParts } from '../../shared/backend-api';
-import { type ChangeAction, ChangeSetCard, RestoreDialog, type RestoreDialogData, when } from './change-views';
+import { type ChangeAction, ChangeSetCard, RestoreDialog, type RestoreDialogData, when, whenFull } from './change-views';
 import { Dialogs } from './dialogs';
 import { Backend } from './services';
 import { Workspace } from './workspace';
+
+/**
+ * Sets applied or undone in this app run: their card (also in the history) opens on the
+ * Apply tab. Module state, so it survives leaving the page.
+ */
+const actedSets = signal<ReadonlySet<number>>(new Set());
 
 const SOURCE: Record<BackupInfo['source'], string> = {
   snapshot: 'S.T.R.I.P.T.E.A.S.E.',
@@ -71,8 +77,8 @@ const KIND: Record<string, string> = {
           <st-change-set-card
             [set]="c"
             [requested]="requested().has(c.id)"
-            [working]="working().get(c.id) ?? null"
-            [startTab]="acted().has(c.id) ? 'apply' : 'info'"
+            [working]="workingOf(c.id)"
+            [startTab]="acted().has(c.id) || applying().has(c.id) ? 'apply' : 'info'"
             (act)="act(c, $event)"
           />
         } @empty {
@@ -153,7 +159,7 @@ const KIND: Record<string, string> = {
           <tbody>
             @for (b of shownBackups(); track b.id) {
               <tr>
-                <td class="date">{{ when(b.createdAt) }}</td>
+                <td class="date" [title]="whenFull(b.createdAt)">{{ when(b.createdAt) }}</td>
                 <td>
                   <strong>{{ b.name }}</strong>
                   @if (b.note) {
@@ -194,7 +200,7 @@ const KIND: Record<string, string> = {
         @for (c of history(); track c.id) {
           <st-change-set-card
             [set]="c"
-            [working]="working().get(c.id) ?? null"
+            [working]="workingOf(c.id)"
             [startTab]="acted().has(c.id) ? 'apply' : 'info'"
             (act)="act(c, $event)"
           />
@@ -286,6 +292,7 @@ export class ChangesPage {
   readonly source = SOURCE;
   readonly kind = KIND;
   readonly when = when;
+  readonly whenFull = whenFull;
   readonly sourceFilters = (Object.keys(SOURCE) as BackupInfo['source'][]).map((id) => ({ id, label: SOURCE[id] }));
 
   readonly autonomy = computed<Autonomy>(() => this.ws.ai()?.autonomy ?? { level: 'propose', maxSize: 5 });
@@ -306,6 +313,11 @@ export class ChangesPage {
       untracked(() => void this.reload());
     });
     void this.loadOffer();
+    // A running apply shows its result on the Apply tab afterwards, too.
+    effect(() => {
+      const running = this.applying();
+      if ([...running].some((id) => !untracked(this.acted).has(id))) this.acted.update((s) => new Set([...s, ...running]));
+    });
   }
 
   private async reload() {
@@ -363,11 +375,15 @@ export class ChangesPage {
 
   /** Change sets with a running action (their card shows progress). */
   readonly working = signal<ReadonlyMap<number, ChangeAction>>(new Map());
-  /** Sets applied or undone from here: their card (also in the history) opens on the Apply tab. */
-  readonly acted = signal<ReadonlySet<number>>(new Set());
+  readonly acted = actedSets;
+  /** Change sets the backend is applying (also those started elsewhere or before a page switch). */
+  readonly applying = computed(() => new Set((this.ws.ai()?.applying ?? []).map((a) => a.id)));
+  workingOf(id: number): ChangeAction | null {
+    return this.working().get(id) ?? (this.applying().has(id) ? 'apply' : null);
+  }
 
   async act(c: ChangeSet, action: ChangeAction) {
-    if (!this.working().has(c.id)) await this.run(c, action);
+    if (!this.workingOf(c.id)) await this.run(c, action);
   }
 
   /** Runs the backend call of an action with the card showing its progress. */

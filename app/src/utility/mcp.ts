@@ -587,6 +587,12 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     tool(async ({ instanceDir, id, waitSeconds }) => {
       const dir = dirOf(instanceDir);
       const cs = await changes.requestApply(dir, id, waitSeconds);
+      if (cs.status === 'pending' && cs.error === changes.CANCELLED)
+        return text({
+          ...brief(cs),
+          status: 'cancelled',
+          next: 'The user stopped applying it; nothing was changed. Ask the user before requesting it again.',
+        });
       if (cs.status === 'pending' && changes.isApplying(dir, id))
         return text({
           ...brief(cs),

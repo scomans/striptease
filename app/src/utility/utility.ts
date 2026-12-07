@@ -243,6 +243,7 @@ const api: BackendApi = {
   aiWait: (since, timeoutMs) => changes.waitEvents(since, timeoutMs),
   changeSets: (dir, openOnly, limit) => changes.list(dir, openOnly, limit),
   changeSetApply: (dir, id) => changes.apply(dir, id, 'user'),
+  changeSetCancelApply: (dir, id) => changes.cancelApply(dir, id),
   changeSetReject: (dir, id, note) => changes.reject(dir, id, 'user', note),
   changeSetUndo: (dir, id) => changes.undo(dir, id, 'user'),
   changeSetRefresh: (dir, id) => changes.refresh(dir, id),

@@ -1,13 +1,15 @@
 // Progress of a change set being applied (Updates page, change set cards): the update
 // downloads from the queue (overall and per file, files waiting for "Mod Manager
 // Download"), then the native install of the updates; without updates an indeterminate
-// bar. Polls the backend only while it is shown.
+// bar. Polls the backend only while it is shown. Pause/Resume holds the downloads,
+// Cancel stops the apply (nothing is changed; the change set stays pending).
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, signal } from '@angular/core';
 
 import type { QueueItem } from '../../shared/backend-api';
 import { formatSize } from './install-ui';
 import { Nexus } from './nexus-service';
 import { Backend, Trpc } from './services';
+import { Workspace } from './workspace';
 
 export interface ProgressFile {
   modId: number;
@@ -23,6 +25,24 @@ export interface ProgressFile {
     <div class="head">
       <strong>{{ title() }}</strong>
       <span class="muted small">{{ phaseText() }}</span>
+      <span class="st-spacer"></span>
+      @if (run(); as r) {
+        @if (!install() && downloads(); as d) {
+          @if (d.paused.length && !d.running) {
+            <button class="st-button ghost" title="Continue the downloads" (click)="resume()">Resume</button>
+          } @else if (d.running) {
+            <button class="st-button ghost" title="Hold the downloads; applying waits until you resume" (click)="pause()">Pause</button>
+          }
+        }
+        <button
+          class="st-button ghost danger"
+          [disabled]="cancelling()"
+          title="Stop applying: downloads are cancelled, installed updates are rolled back; the change set stays waiting"
+          (click)="cancel(r.id)"
+        >
+          {{ cancelling() ? 'Cancelling…' : 'Cancel' }}
+        </button>
+      }
     </div>
     @if (install(); as ap) {
       <div class="bar"><div [style.width.%]="ap.total ? (100 * ap.done) / ap.total : 0"></div></div>
@@ -37,7 +57,13 @@ export interface ProgressFile {
             <span class="name" [title]="label(q)">{{ label(q) }}</span>
             <div class="bar thin"><div [style.width.%]="q.total ? (100 * q.bytes) / q.total : 0"></div></div>
             <span class="muted num">{{
-              q.status === 'queued' ? 'queued' : q.total ? size(q.bytes) + ' / ' + size(q.total) : 'starting…'
+              q.status === 'queued'
+                ? 'queued'
+                : q.status === 'paused'
+                  ? 'paused' + (q.total ? ' · ' + size(q.bytes) + ' / ' + size(q.total) : '')
+                  : q.total
+                    ? size(q.bytes) + ' / ' + size(q.total)
+                    : 'starting…'
             }}</span>
           }
           @for (q of d.waiting; track q.id) {
@@ -98,7 +124,7 @@ export interface ProgressFile {
       align-items: center;
       column-gap: var(--st-space-3);
       row-gap: 4px;
-      max-height: 12em;
+      max-height: 45vh;
       overflow: auto;
     }
     .bar.thin {
@@ -126,12 +152,23 @@ export class ApplyProgress {
   private readonly nexus = inject(Nexus);
   private readonly backend = inject(Backend);
   private readonly trpc = inject(Trpc).client;
+  private readonly ws = inject(Workspace);
 
   readonly title = input('Applying…');
   /** Update files of the change set (empty: no downloads or installs to follow). */
   readonly files = input<ProgressFile[]>([]);
   /** What is shown without updates (or before they start). */
   readonly idleText = input('working…');
+  /** The change set being applied (null: the instance's running apply, if any). */
+  readonly changeSet = input<number | null>(null);
+
+  /** The running apply this card controls (from the backend: survives page switches). */
+  readonly run = computed(() => {
+    const all = this.ws.ai()?.applying ?? [];
+    const id = this.changeSet();
+    return (id === null ? all[0] : all.find((a) => a.id === id)) ?? null;
+  });
+  readonly cancelling = signal(false);
 
   /** Native install progress of the updates; null until that step runs. */
   readonly install = signal<{ done: number; total: number; current: string } | null>(null);
@@ -153,7 +190,9 @@ export class ApplyProgress {
       bytes: items.reduce((n, q) => n + (q.status === 'done' ? q.total || q.bytes : q.bytes), 0),
       size: items.every((q) => q.total > 0) ? items.reduce((n, q) => n + q.total, 0) : 0,
       speed: items.reduce((n, q) => n + (q.status === 'downloading' ? q.speed : 0), 0),
-      active: items.filter((q) => q.status === 'downloading' || q.status === 'queued'),
+      active: items.filter((q) => q.status === 'downloading' || q.status === 'queued' || q.status === 'paused'),
+      paused: items.filter((q) => q.status === 'paused'),
+      running: items.some((q) => q.status === 'downloading' || q.status === 'queued'),
       waiting: items.filter((q) => q.status === 'waitingForNxm'),
     };
   });
@@ -164,6 +203,7 @@ export class ApplyProgress {
     const d = this.downloads();
     if (!d) return this.idleText();
     const speed = d.speed ? ` · ${this.size(d.speed)}/s` : '';
+    if (d.paused.length && !d.running) return `paused · ${d.done} of ${d.total} files done`;
     return d.done < d.total ? `downloading ${d.done} of ${d.total} files${speed}` : 'downloads complete, preparing install…';
   });
 
@@ -194,6 +234,31 @@ export class ApplyProgress {
 
   size(bytes: number) {
     return formatSize(bytes);
+  }
+
+  async pause() {
+    const api = await this.backend.ready;
+    for (const q of this.downloads()?.active ?? []) if (q.status !== 'paused') api.downloadPause(q.id);
+    void this.nexus.refresh();
+  }
+
+  async resume() {
+    const api = await this.backend.ready;
+    for (const q of this.downloads()?.paused ?? []) api.downloadResume(q.id);
+    void this.nexus.refresh();
+  }
+
+  async cancel(id: number) {
+    const dir = this.ws.session()?.instanceDir;
+    if (!dir) return;
+    this.cancelling.set(true);
+    try {
+      (await this.backend.ready).changeSetCancelApply(dir, id);
+      void this.nexus.refresh();
+    } catch (e) {
+      this.cancelling.set(false);
+      this.ws.editError.set((e as Error).message);
+    }
   }
 
   openPage(url: string) {

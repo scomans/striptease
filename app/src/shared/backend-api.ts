@@ -808,6 +808,8 @@ export interface AiState {
   open: ChangeSet[];
   /** Open change sets the AI asked to apply (waiting for a decision now). */
   requested: number[];
+  /** Open change sets being applied right now, with their update downloads (queue ids). */
+  applying: { id: number; downloads: number[] }[];
   questions: Question[];
   autonomy: Autonomy;
 }
@@ -1052,6 +1054,8 @@ export type BackendApi = {
   aiWait(since: number, timeoutMs: number): Promise<number>;
   changeSets(dir: string, openOnly: boolean, limit: number): Promise<ChangeSet[]>;
   changeSetApply(dir: string, id: number): Promise<ChangeSet>;
+  /** Stops a running apply (downloads cancelled, installs rolled back; the set stays pending). */
+  changeSetCancelApply(dir: string, id: number): boolean;
   changeSetReject(dir: string, id: number, note?: string): Promise<ChangeSet>;
   changeSetUndo(dir: string, id: number): Promise<ChangeSet>;
   changeSetRefresh(dir: string, id: number): Promise<ChangeSet>;

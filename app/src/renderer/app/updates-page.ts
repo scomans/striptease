@@ -129,6 +129,11 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
         <div class="bar busy"><div></div></div>
       </div>
     }
+    @if (!busy() && elsewhere(); as o) {
+      <div class="st-card run">
+        <st-apply-progress [title]="o.title" [files]="o.files" [changeSet]="o.id" idleText="preparing…" />
+      </div>
+    }
     @if (run(); as r) {
       <div class="st-card run">
         @if (busy()) {
@@ -145,7 +150,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
               <div class="res" [class.bad]="!!u.skipped" [class.attn]="!!u.needsChoices">
                 <span class="icon">{{ u.skipped ? '✕' : u.needsChoices ? '!' : '✓' }}</span>
                 <span class="name" [title]="u.mod">{{ u.mod }}</span>
-                <span class="muted ver">{{ r.mods.get(u.mod)?.from || '?' }} ⇨ {{ r.mods.get(u.mod)?.to || '?' }}</span>
+                <span class="muted ver">{{ r.mods.get(u.mod)?.from || '?' }} ➔ {{ r.mods.get(u.mod)?.to || '?' }}</span>
                 <span class="what" [title]="u.skipped || u.needsChoices || ''">
                   @if (u.needsChoices) {
                     needs installer choices: {{ u.needsChoices }}
@@ -176,7 +181,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
         ><input type="checkbox" [checked]="allSelected()" (change)="selectAll($any($event.target).checked)"
       /></span>
       <span class="c-name">Mod</span>
-      <span class="c-ver">Installed ⇨ Nexus</span>
+      <span class="c-ver">Installed ➔ Nexus</span>
       <span class="c-risk">Assessment</span>
       <span class="c-file">File to install</span>
       <span class="c-act"></span>
@@ -202,7 +207,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
                 }
               </span>
               <span class="c-ver"
-                >{{ m.version || '?' }} ⇨ <strong>{{ m.newestVersion }}</strong></span
+                >{{ m.version || '?' }} ➔ <strong>{{ m.newestVersion }}</strong></span
               >
               <span class="c-risk">
                 <span [class]="'risk ' + m.risk">{{ riskText(m.risk) }}</span>
@@ -268,7 +273,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       <div class="details">
         <div class="details-head">
           <strong>{{ m.name }}</strong>
-          <span class="muted small">{{ m.version || '?' }} ⇨ {{ m.newestVersion }}</span>
+          <span class="muted small">{{ m.version || '?' }} ➔ {{ m.newestVersion }}</span>
           <span class="st-spacer"></span>
           <button class="st-button ghost" title="Close" (click)="open.set(-1)">✕</button>
         </div>
@@ -600,6 +605,18 @@ export class UpdatesPage {
   readonly installing = signal('');
   /** The running or last update run: the mods with their versions (from → to). */
   readonly run = signal<{ mods: Map<string, { modId: number; fileId: number; from: string; to: string }> } | null>(null);
+  /**
+   * A change set being applied that this page did not start here (the Changes page, the
+   * AI, or a run started before the page was left): its progress, from the backend.
+   */
+  readonly elsewhere = computed(() => {
+    const ai = this.ws.ai();
+    const run = ai?.applying[0];
+    const cs = run && ai.open.find((c) => c.id === run.id);
+    if (!cs) return null;
+    const files = (cs.preview?.updates ?? []).map((u) => ({ modId: u.modId, fileId: u.fileId, name: u.mod }));
+    return { id: cs.id, title: `Applying #${cs.id}: ${cs.title}`, files };
+  });
   readonly runFiles = computed(() => [...(this.run()?.mods.entries() ?? [])].map(([name, m]) => ({ ...m, name })));
   readonly resultSummary = computed(() => {
     const r = this.results();

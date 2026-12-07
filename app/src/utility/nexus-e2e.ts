@@ -101,6 +101,9 @@ const files = [
   },
 ];
 
+/** While set, the CDN holds its answers (a download that runs long enough to cancel). */
+let slowCdn = false;
+
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
   seen.push({ path: url.pathname, headers: req.headers });
@@ -113,6 +116,7 @@ const server = createServer((req, res) => {
     // real CDN puts into its links (spaces, brackets, non-ASCII: not URL-encoded).
     const data = archives[decodeURIComponent(url.pathname.slice(5).split('/')[0]!)];
     if (!data) return send(404, {});
+    if (slowCdn) return void setTimeout(() => res.destroy(), 5000);
     res.writeHead(200, { 'content-length': data.length, 'content-type': 'application/octet-stream' });
     return res.end(data);
   }
@@ -238,6 +242,36 @@ async function main() {
     hints: u?.hints,
     risk: u?.risk,
   });
+
+  // Cancelling while the update downloads: nothing changes, the set stays pending, the
+  // waiting AI hears it, and other backend calls keep working meanwhile.
+  slowCdn = true;
+  const c0 = await changes.propose(inst, undefined, 'user', 'Update Test Mod (cancelled)', '', [
+    { op: 'updateMod', mod: 'TestMod', modId: 1234, fileId: 2, version: '2.0', risk: 'medium' },
+  ]);
+  const waiting = changes.requestApply(inst, c0.id, 30);
+  const run0 = changes.apply(inst, c0.id, 'user');
+  await new Promise((r) => setTimeout(r, 300));
+  const st = await Promise.race([changes.state(inst), new Promise<null>((r) => setTimeout(() => r(null), 3000))]);
+  check('backend answers while an apply downloads', !!st);
+  check('the UI state names the running apply', !!st?.applying.some((a) => a.id === c0.id && a.downloads.length === 1), st?.applying);
+  check('cancel accepted', changes.cancelApply(inst, c0.id));
+  const r0 = await run0;
+  const told = await waiting;
+  slowCdn = false;
+  check('cancelled apply leaves the set pending', r0.status === 'pending' && !changes.isApplying(inst, c0.id), r0.status);
+  check('the waiting AI hears of the cancel', told.error === changes.CANCELLED, told.error);
+  check('nothing installed after the cancel', readFileSync(join(mod, 'TestMod.esp'), 'utf8') === 'v1 plugin');
+  // The stalled transfer notices the stop when its connection ends.
+  const find0 = () => (native.downloadQueue() as { items: QueueItem[] }).items.find((q) => q.info.fileId === 2 && q.purpose === 'update');
+  for (let i = 0; i < 40 && find0()?.status === 'downloading'; i++) await new Promise((r) => setTimeout(r, 250));
+  check('its download is cancelled', find0()?.status === 'cancelled', find0()?.status);
+  // Cancelling during the native install: rolled back, pending again.
+  native.updateApplyCancel(true);
+  const c1 = (await native.changeSetApply(s.handle, c0.id, 'user')) as ChangeSet;
+  native.updateApplyCancel(false);
+  check('cancel during the install rolls back to pending', c1.status === 'pending' && !c1.result, { status: c1.status, error: c1.error });
+  await changes.reject(inst, c0.id, 'user', 'test');
 
   // Update as a change set: download (premium), replace, undo.
   let cs = await changes.propose(inst, undefined, 'user', 'Update Test Mod', '', [

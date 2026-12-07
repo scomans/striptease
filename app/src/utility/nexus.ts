@@ -73,8 +73,12 @@ export function nxmEvents(since: number): NxmEvent[] {
 
 // ----- updates in change sets --------------------------------------------------------------
 
-/** How long one update download may take before applying gives up. */
+/** How long the update downloads may take (paused time not counted) before applying gives up. */
 const UPDATE_WAIT_MS = 30 * 60_000;
+const POLL_MS = 400;
+
+/** Download states the apply stops waiting for. */
+const SETTLED = new Set<QueueItem['status']>(['done', 'failed', 'cancelled', 'waitingForNxm']);
 
 /**
  * Downloads the archives a change set's `updateMod` operations need (they install from
@@ -84,32 +88,45 @@ const UPDATE_WAIT_MS = 30 * 60_000;
  * A change set of only updates goes on without the files that failed (the others are
  * still installed; the result names the reason per mod, see the returned map). A change
  * set with other operations, or one where no update could be fetched, throws instead.
+ *
+ * Waits by polling the queue: a blocking wait per file would take a thread of the
+ * small libuv pool each and stall every other backend call (the AI's included).
+ * `run.cancelled` stops waiting; paused files are waited for without a time limit.
  */
-export async function fetchUpdates(handle: number, cs: ChangeSet): Promise<Map<string, string>> {
+export async function fetchUpdates(
+  handle: number,
+  cs: ChangeSet,
+  run: { cancelled: boolean; downloads: number[] },
+): Promise<Map<string, string>> {
   const failed = new Map<string, string>();
   const missing = (cs.preview?.updates ?? []).filter((u) => !u.downloaded);
   if (!missing.length) return failed;
   const ids = missing.map((u) => native.downloadAdd(handle, u.modId, u.fileId, 'update'));
+  run.downloads.push(...ids);
+  let items = new Map<number, QueueItem>();
+  let budget = UPDATE_WAIT_MS;
+  for (;;) {
+    items = new Map((native.downloadQueue() as { items: QueueItem[] }).items.map((q) => [q.id, q]));
+    if (run.cancelled) return failed;
+    const open = ids.map((id) => items.get(id)).filter((q) => q && !SETTLED.has(q.status));
+    if (!open.length || budget <= 0) break;
+    await new Promise((r) => setTimeout(r, POLL_MS));
+    if (!open.every((q) => q!.status === 'paused')) budget -= POLL_MS;
+  }
   const problems: string[] = [];
-  await Promise.all(
-    ids.map(async (id, i) => {
-      const end = Date.now() + UPDATE_WAIT_MS;
-      let item: QueueItem | null = null;
-      // `downloadWait` returns early for paused items and items waiting for an NXM link.
-      while (Date.now() < end) {
-        item = (await native.downloadWait(id, Math.min(end - Date.now(), 600_000))) as QueueItem | null;
-        if (!item || item.status !== 'downloading') break;
-      }
-      const u = missing[i]!;
-      if (item?.status === 'done') return;
-      const why =
-        item?.status === 'waitingForNxm'
-          ? `needs Nexus Premium, or click "Mod Manager Download" on ${item.pageUrl} and apply again`
+  ids.forEach((id, i) => {
+    const item = items.get(id);
+    const u = missing[i]!;
+    if (item?.status === 'done') return;
+    const why =
+      item?.status === 'waitingForNxm'
+        ? `needs Nexus Premium, or click "Mod Manager Download" on ${item.pageUrl} and apply again`
+        : item && !SETTLED.has(item.status)
+          ? 'the download took too long'
           : `download failed: ${item?.error ?? item?.status ?? 'download not found'}`;
-      failed.set(u.mod, why);
-      problems.push(`${u.mod}: ${why}`);
-    }),
-  );
+    failed.set(u.mod, why);
+    problems.push(`${u.mod}: ${why}`);
+  });
   const onlyUpdates = cs.ops.every((o) => o.op === 'updateMod');
   const updates = cs.ops.filter((o) => o.op === 'updateMod').length;
   if (problems.length && (!onlyUpdates || failed.size >= updates)) throw new Error(`update downloads are missing:\n${problems.join('\n')}`);

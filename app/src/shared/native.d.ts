@@ -966,6 +966,9 @@ export interface TreeEntry {
 /** File and conflict statistics of a profile (JSON). */
 export declare function treeStats(dir: string, profile?: string | undefined | null): Promise<unknown>
 
+/** Requests (or, with `false`, resets) cancelling the running update installs. */
+export declare function updateApplyCancel(cancel: boolean): void
+
 export declare function updateApplyProgress(): { running: boolean; done: number; total: number; current: string }
 
 /** Returns the addon version; used as a smoke test by the IPC layer. */

@@ -34,12 +34,40 @@ const waiters = new Set<() => void>();
 const editSeq = new Map<string, number>();
 /** Change sets the AI asked to apply (shown prominently until decided). */
 const requested = new Set<string>();
-/** Change sets being applied right now (approved; downloads and installs can take minutes). */
-const applying = new Set<string>();
+/**
+ * Change sets being applied right now (approved; downloads and installs can take
+ * minutes), with the user's cancel request.
+ */
+const applying = new Map<string, ApplyRun>();
+
+export interface ApplyRun {
+  cancelled: boolean;
+  /** Download queue ids of the update archives (the UI pauses and resumes them). */
+  downloads: number[];
+}
 
 /** Whether the change set was approved and is still being applied. */
 export function isApplying(dir: string, id: number): boolean {
   return applying.has(csKey(dir, id));
+}
+
+/**
+ * Stops a running apply: downloads are cancelled, update installs stop before the next
+ * mod and are rolled back. The change set stays pending. Returns false when none runs.
+ */
+export function cancelApply(dir: string, id: number): boolean {
+  const run = applying.get(csKey(dir, id));
+  if (!run) return false;
+  run.cancelled = true;
+  for (const d of run.downloads) {
+    try {
+      native.downloadCancel(d);
+    } catch {
+      // finished meanwhile
+    }
+  }
+  native.updateApplyCancel(true);
+  return true;
 }
 
 function bump(): void {
@@ -194,27 +222,34 @@ export async function propose(
 export async function apply(dir: string, id: number, by: string): Promise<ChangeSet> {
   const k = csKey(dir, id);
   if (applying.has(k)) throw new Error(`change set #${id} is already being applied`);
-  applying.add(k);
+  const run: ApplyRun = { cancelled: false, downloads: [] };
+  applying.set(k, run);
   // Approved: no longer "waiting for the user" while it runs.
-  if (requested.delete(k)) bump();
+  requested.delete(k);
+  bump();
   try {
-    return await applyNow(dir, id, by);
+    return await applyNow(dir, id, by, run);
   } finally {
     applying.delete(k);
+    bump();
   }
 }
 
-async function applyNow(dir: string, id: number, by: string): Promise<ChangeSet> {
+async function applyNow(dir: string, id: number, by: string, run: ApplyRun): Promise<ChangeSet> {
   const rec = await get(dir, id);
   const s = await mcpSession(dir, rec.profile);
   const [ml, pl] = masterlist(s);
   // Update archives are fetched first (the native apply installs from the downloads folder).
   let failed = new Map<string, string>();
   if (rec.status === 'pending' && rec.preview?.updates?.some((u) => !u.downloaded)) {
-    failed = await fetchUpdates(s.handle, rec);
+    failed = await fetchUpdates(s.handle, rec, run);
+    if (run.cancelled) return cancelled(dir, id);
     await native.changeSetRefresh(s.handle, id, ml, pl);
   }
+  if (run.cancelled) return cancelled(dir, id);
+  native.updateApplyCancel(false);
   const cs = (await native.changeSetApply(s.handle, id, by, ml, pl)) as ChangeSet;
+  if (run.cancelled && cs.status === 'pending') return cancelled(dir, id);
   // Updates whose download failed were skipped by the native apply: name the real reason.
   for (const u of cs.result?.updates ?? []) {
     const why = failed.get(u.mod);
@@ -225,6 +260,18 @@ async function applyNow(dir: string, id: number, by: string): Promise<ChangeSet>
   else markEdited(dir);
   decided(dir, cs);
   bump();
+  return cs;
+}
+
+/** The error the waiting AI gets when the user cancelled applying (the set stays pending). */
+export const CANCELLED = 'the user cancelled applying';
+
+/** The change set after a cancelled apply (still pending; the waiting AI is told). */
+async function cancelled(dir: string, id: number): Promise<ChangeSet> {
+  const cs = await get(dir, id);
+  markEdited(dir);
+  for (const w of decisions.get(csKey(dir, id)) ?? []) w({ ...cs, error: CANCELLED });
+  decisions.delete(csKey(dir, id));
   return cs;
 }
 
@@ -256,7 +303,9 @@ export async function refresh(dir: string, id: number): Promise<ChangeSet> {
 /** A change made by the user from the UI as a change set: applied at once, undoable. */
 export async function userChange(dir: string, profile: string, title: string, ops: unknown[]): Promise<ChangeSet> {
   const cs = await propose(dir, profile, 'user', title, '', ops);
-  return apply(dir, cs.id, 'user');
+  const done = await apply(dir, cs.id, 'user');
+  // Cancelled: nothing was changed; it does not wait for approval like an AI proposal.
+  return done.status === 'pending' ? reject(dir, cs.id, 'user', 'cancelled') : done;
 }
 
 /**
@@ -377,6 +426,7 @@ export async function state(dir: string): Promise<AiState> {
     editSeq: editSeq.get(k) ?? 0,
     open,
     requested: open.filter((c) => requested.has(csKey(dir, c.id))).map((c) => c.id),
+    applying: open.filter((c) => applying.has(csKey(dir, c.id))).map((c) => ({ id: c.id, downloads: applying.get(csKey(dir, c.id))!.downloads })),
     questions: [...questions.values()].filter((q) => key(q.instanceDir) === k).map((q) => ({ ...q, resolve: undefined })),
     autonomy: autonomy(dir),
   };

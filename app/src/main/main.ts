@@ -119,6 +119,9 @@ async function createWindow() {
       // A custom config folder gets its own keyring entry (tests never see the real key).
       STRIPTEASE_CUSTOM_CONFIG: customConfig ? '1' : '',
       STRIPTEASE_NXM_COMMAND: JSON.stringify(nxmCommand()),
+      // Long native jobs (apply, analysis, installs) each hold a libuv pool thread; the
+      // default of 4 leaves too little room for the calls that must stay responsive.
+      UV_THREADPOOL_SIZE: process.env.UV_THREADPOOL_SIZE || '12',
     },
   });
   forwardNxm = (url) => backend.postMessage({ kind: 'nxm', url });

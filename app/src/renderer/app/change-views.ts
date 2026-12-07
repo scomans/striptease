@@ -150,7 +150,12 @@ export function opSummary(op: ChangeOp): string {
   }
 }
 
+/** Date and time to the minute (`whenFull` has the seconds, e.g. for a tooltip). */
 export function when(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+export function whenFull(ms: number): string {
   return new Date(ms).toLocaleString();
 }
 
@@ -249,7 +254,7 @@ const STATUS: Record<ChangeSet['status'], string> = {
                   <span class="h">Mod</span><span class="h">Version</span><span class="h">Assessment</span><span class="h">Archive</span>
                   @for (u of p.updates; track u.mod) {
                     <span [title]="u.mod">{{ u.mod }}</span>
-                    <span>{{ u.from || '?' }} ⇨ {{ u.to || 'newest' }}</span>
+                    <span>{{ u.from || '?' }} ➔ {{ u.to || 'newest' }}</span>
                     <span [class]="'risk ' + (u.risk ?? '')">{{ u.risk ? riskText[u.risk] : '–' }}</span>
                     <span class="muted">{{ u.downloaded ? 'downloaded' : 'downloaded when applied' }}</span>
                   }
@@ -307,6 +312,7 @@ const STATUS: Record<ChangeSet['status'], string> = {
             <st-apply-progress
               [title]="workingText[w]"
               [files]="updateFiles()"
+              [changeSet]="c.id"
               [idleText]="w === 'apply' ? 'writing the lists' + (c.preview?.lootSorted ? ', sorting with LOOT' : '') + '…' : 'working…'"
             />
           } @else if (c.status === 'pending') {

@@ -911,6 +911,16 @@ static UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
 static UPDATE_DONE: AtomicU32 = AtomicU32::new(0);
 static UPDATE_TOTAL: AtomicU32 = AtomicU32::new(0);
 static UPDATE_CURRENT: Mutex<String> = Mutex::new(String::new());
+/// Set by the user's "Cancel": the update installs stop before the next mod and the
+/// change set is rolled back to pending.
+static UPDATE_CANCEL: AtomicBool = AtomicBool::new(false);
+const CANCELLED: &str = "cancelled by the user";
+
+/// Requests (or, with `false`, resets) cancelling the running update installs.
+#[napi(catch_unwind)]
+pub fn update_apply_cancel(cancel: bool) {
+    UPDATE_CANCEL.store(cancel, Ordering::Relaxed);
+}
 
 #[napi(
     catch_unwind,
@@ -978,6 +988,9 @@ fn apply_ops(
         else {
             continue;
         };
+        if UPDATE_CANCEL.load(Ordering::Relaxed) {
+            return Err(err(CANCELLED));
+        }
         progress.current(mod_name);
         let Some(file) = downloads.get(&(*mod_id, *file_id)).cloned() else {
             updates.push(json!({
@@ -1288,6 +1301,17 @@ pub fn change_set_apply(
                 let reverted = crate::install::revert_updates(handle, &updates);
                 let rollback = reverted
                     .and_then(|_| restore_snapshot(handle, &snap, &store(&s), ALL_PARTS, &opts));
+                if e.reason == CANCELLED && rollback.is_ok() {
+                    // Nothing changed: the set waits for a decision again.
+                    kb.set_change_result(id, None).map_err(err)?;
+                    kb.set_change_status(id, ChangeStatus::Pending, None, None, None)
+                        .map_err(err)?;
+                    let rec = kb
+                        .change_set(id)
+                        .map_err(err)?
+                        .ok_or_else(|| err("lost the change set"))?;
+                    return record_json(&rec);
+                }
                 let msg = match rollback {
                     Ok(_) => e.reason.clone(),
                     Err(r) => format!(
