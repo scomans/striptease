@@ -1,0 +1,23 @@
+[package]
+name = "striptease-tools"
+description = "Tool adapters (xEdit, Synthesis, Pandora, DynDOLOD, BodySlide, …), tool runs with result evaluation, record conflicts, ESL flagging, BSA packing, SKSE and crash logs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+memmap2 = "0.9"
+flate2 = "1"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+striptease-core.workspace = true
+striptease-tree.workspace = true
+striptease-plugins.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

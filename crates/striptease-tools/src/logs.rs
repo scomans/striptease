@@ -1,0 +1,489 @@
+//! SKSE plugin logs and crash logs (PLAN 4.10: SKSE-Log-Tab, crash log viewer; the AI
+//! gets them as MCP tools from Phase 7 on).
+//!
+//! Where they are:
+//! - SKSE plugin logs: `Documents/My Games/<game>/SKSE/*.log` (in the Wine prefix on Linux).
+//! - Crash Logger SSE: `crash-*.log` in the same folder; Trainwreck: `SKSE/Crashlogs/`.
+//! - .NET Script Framework: `Data/NetScriptFramework/Crash/Crash_*.txt` (written through
+//!   the overlay, so it lands in the overwrite folder).
+//!
+//! Log → mod: by the DLL name (log name without `.log`/`_log`; exact, else a common prefix
+//! of at least 5 characters), else by the plugin author (`SKSEPluginVersionData`) when the
+//! author has a single DLL.
+
+use std::fs;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use serde::Serialize;
+
+/// An SKSE DLL of the profile and the mod that provides it.
+#[derive(Debug, Clone)]
+pub struct DllOwner {
+    /// File name without `.dll`.
+    pub stem: String,
+    pub mod_name: String,
+    pub author: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogKind {
+    Skse,
+    Crash,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogFile {
+    pub name: String,
+    pub path: PathBuf,
+    pub kind: LogKind,
+    pub size: u64,
+    /// Milliseconds since the epoch.
+    pub modified: u64,
+    pub r#mod: Option<String>,
+    /// How the mod was found: `dll`, `prefix`, `author`.
+    pub matched_by: Option<&'static str>,
+}
+
+/// Folders to look in: the SKSE folder of `My Games`, its `Crashlogs`, and the .NET
+/// Script Framework crash folder in the overwrite folder.
+pub fn log_dirs(my_games: Option<&Path>, overwrite: &Path) -> Vec<(PathBuf, Option<LogKind>)> {
+    let mut v = Vec::new();
+    if let Some(m) = my_games {
+        let skse = striptease_core::fsutil::join_case_insensitive(m, "SKSE");
+        v.push((skse.join("Crashlogs"), Some(LogKind::Crash)));
+        v.push((skse, None));
+    }
+    v.push((
+        striptease_core::fsutil::join_case_insensitive(overwrite, "NetScriptFramework/Crash"),
+        Some(LogKind::Crash),
+    ));
+    v
+}
+
+fn is_crash_name(lower: &str) -> bool {
+    lower.starts_with("crash") || lower.contains("crashlog")
+}
+
+fn log_stem(name: &str) -> String {
+    let mut s = name.to_ascii_lowercase();
+    for suffix in [".log", ".txt"] {
+        if let Some(x) = s.strip_suffix(suffix) {
+            s = x.to_string();
+            break;
+        }
+    }
+    for suffix in ["_log", "-log", " log", ".log"] {
+        if let Some(x) = s.strip_suffix(suffix) {
+            s = x.to_string();
+            break;
+        }
+    }
+    s
+}
+
+/// The mod a log belongs to.
+pub fn owner_of(log_name: &str, dlls: &[DllOwner]) -> Option<(String, &'static str)> {
+    let stem = log_stem(log_name);
+    if let Some(d) = dlls.iter().find(|d| d.stem.eq_ignore_ascii_case(&stem)) {
+        return Some((d.mod_name.clone(), "dll"));
+    }
+    let best = dlls
+        .iter()
+        .filter_map(|d| {
+            let s = d.stem.to_ascii_lowercase();
+            let common = s
+                .bytes()
+                .zip(stem.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let shorter = s.len().min(stem.len());
+            (common >= 5 && common == shorter).then_some((common, d))
+        })
+        .max_by_key(|(c, _)| *c);
+    if let Some((_, d)) = best {
+        return Some((d.mod_name.clone(), "prefix"));
+    }
+    let mut by_author = dlls.iter().filter(|d| {
+        d.author.as_deref().is_some_and(|a| {
+            let a: String = a
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>()
+                .to_ascii_lowercase();
+            a.len() >= 5 && stem.replace(['_', '-', ' '], "").starts_with(&a)
+        })
+    });
+    match (by_author.next(), by_author.next()) {
+        (Some(d), None) => Some((d.mod_name.clone(), "author")),
+        _ => None,
+    }
+}
+
+/// All logs in `dirs`, newest first.
+pub fn list_logs(dirs: &[(PathBuf, Option<LogKind>)], dlls: &[DllOwner]) -> Vec<LogFile> {
+    let mut out: Vec<LogFile> = Vec::new();
+    for (dir, kind) in dirs {
+        let Ok(rd) = fs::read_dir(dir) else { continue };
+        for e in rd.flatten() {
+            let Ok(meta) = e.metadata() else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let name = e.file_name().to_string_lossy().into_owned();
+            let lower = name.to_ascii_lowercase();
+            if !(lower.ends_with(".log") || lower.ends_with(".txt")) {
+                continue;
+            }
+            let kind = kind.unwrap_or(if is_crash_name(&lower) {
+                LogKind::Crash
+            } else {
+                LogKind::Skse
+            });
+            let (owner, matched_by) = match kind {
+                LogKind::Skse => match owner_of(&name, dlls) {
+                    Some((m, how)) => (Some(m), Some(how)),
+                    None => (None, None),
+                },
+                LogKind::Crash => (None, None),
+            };
+            out.push(LogFile {
+                name,
+                path: e.path(),
+                kind,
+                size: meta.len(),
+                modified: meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0),
+                r#mod: owner,
+                matched_by,
+            });
+        }
+    }
+    out.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
+    out
+}
+
+/// Reads a log as text: the last `max_bytes`, or only lines containing `grep`
+/// (case-insensitive, at most `max_lines`).
+pub fn read_log(
+    path: &Path,
+    grep: Option<&str>,
+    max_bytes: u64,
+    max_lines: usize,
+) -> std::io::Result<(String, bool)> {
+    let mut f = fs::File::open(path)?;
+    let len = f.metadata()?.len();
+    if let Some(q) = grep.filter(|q| !q.is_empty()) {
+        let mut buf = Vec::new();
+        f.take(256 << 20).read_to_end(&mut buf)?;
+        let text = String::from_utf8_lossy(&buf);
+        let q = q.to_lowercase();
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|l| l.to_lowercase().contains(&q))
+            .collect();
+        let cut = lines.len() > max_lines;
+        return Ok((lines[..lines.len().min(max_lines)].join("\n"), cut));
+    }
+    let start = len.saturating_sub(max_bytes);
+    f.seek(SeekFrom::Start(start))?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf)?;
+    let mut text = String::from_utf8_lossy(&buf).into_owned();
+    if start > 0 {
+        // Start at a line boundary.
+        if let Some(i) = text.find('\n') {
+            text.drain(..=i);
+        }
+    }
+    Ok((text, start > 0))
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModuleHit {
+    pub module: String,
+    /// Frames of the probable call stack in this module.
+    pub frames: u32,
+    /// Position of its first frame (0 = top).
+    pub first_frame: u32,
+    pub r#mod: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CrashSummary {
+    /// Program and logger lines from the top of the log.
+    pub header: Vec<String>,
+    pub exception: Option<String>,
+    /// Modules in the probable call stack, most relevant first (game executable last).
+    pub modules: Vec<ModuleHit>,
+    /// Plugin files mentioned in the log (relevant objects), most mentioned first.
+    pub plugins: Vec<(String, u32)>,
+    /// First lines of the probable call stack.
+    pub call_stack: Vec<String>,
+}
+
+fn module_in(line: &str) -> Option<String> {
+    // "... SomePlugin.dll+0012345", "(SkyrimSE.exe+C1E3F2)"
+    let l = line.to_ascii_lowercase();
+    for ext in [".dll+", ".exe+", ".dll ", ".exe "] {
+        if let Some(i) = l.find(ext) {
+            let end = i + 4;
+            let start = line[..i]
+                .rfind(|c: char| c.is_whitespace() || c == '(' || c == '\t' || c == ']')
+                .map(|s| s + 1)
+                .unwrap_or(0);
+            let m = line[start..end].trim();
+            if !m.is_empty() && !m.starts_with("0x") {
+                return Some(m.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn plugin_names(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let lower = line.to_ascii_lowercase();
+    for ext in [".esp", ".esm", ".esl"] {
+        let mut from = 0;
+        while let Some(i) = lower[from..].find(ext) {
+            let end = from + i + 4;
+            let after = lower.as_bytes().get(end).copied();
+            if after.is_none_or(|c| !c.is_ascii_alphanumeric()) {
+                let before = &line[..from + i];
+                let start = [
+                    before
+                        .rfind(['"', '(', '[', '\t', '`', '\''])
+                        .map(|s| s + 1),
+                    before.rfind(": ").map(|s| s + 2),
+                    before.rfind("> ").map(|s| s + 2),
+                    before.rfind(", ").map(|s| s + 2),
+                ]
+                .into_iter()
+                .flatten()
+                .max()
+                .unwrap_or(0);
+                let name = line[start..end].trim().trim_start_matches("File: ").trim();
+                if !name.is_empty() && name.len() < 200 {
+                    out.push(name.to_string());
+                }
+            }
+            from = end;
+        }
+    }
+    out
+}
+
+/// Summary of a crash log (Crash Logger SSE, Trainwreck, .NET Script Framework).
+pub fn summarize_crash(text: &str, dlls: &[DllOwner]) -> CrashSummary {
+    let mut header = Vec::new();
+    let mut exception = None;
+    let mut modules: Vec<ModuleHit> = Vec::new();
+    let mut call_stack = Vec::new();
+    let mut plugins: Vec<(String, u32)> = Vec::new();
+    let mut in_stack = false;
+    let mut frame = 0u32;
+    let mut in_plugin_list = false;
+    for line in text.lines() {
+        let t = line.trim();
+        let upper = t.to_ascii_uppercase();
+        if header.len() < 3 && !t.is_empty() && exception.is_none() && !upper.contains("EXCEPTION")
+        {
+            header.push(t.to_string());
+        }
+        if exception.is_none() && upper.contains("EXCEPTION") {
+            exception = Some(t.to_string());
+        }
+        if upper.starts_with("PROBABLE CALL STACK")
+            || upper.starts_with("PROBABLE CALLSTACK")
+            || upper == "CALL STACK:"
+        {
+            in_stack = true;
+            continue;
+        }
+        // An empty line after the frames or the next section header ("REGISTERS:")
+        // ends the stack.
+        if in_stack && ((t.is_empty() && frame > 0) || (t.ends_with(':') && !t.starts_with('['))) {
+            in_stack = false;
+        }
+        // The game's plugin list at the end mentions every plugin: not evidence.
+        if upper.starts_with("PLUGINS:")
+            || upper.starts_with("GAME PLUGINS")
+            || upper.starts_with("LOADED PLUGINS")
+        {
+            in_plugin_list = true;
+        } else if in_plugin_list && t.ends_with(':') && !t.starts_with('[') {
+            in_plugin_list = false;
+        }
+        if in_stack && !t.is_empty() {
+            if call_stack.len() < 15 {
+                call_stack.push(t.to_string());
+            }
+            if let Some(m) = module_in(t) {
+                match modules
+                    .iter_mut()
+                    .find(|h| h.module.eq_ignore_ascii_case(&m))
+                {
+                    Some(h) => h.frames += 1,
+                    None => modules.push(ModuleHit {
+                        r#mod: dlls
+                            .iter()
+                            .find(|d| format!("{}.dll", d.stem).eq_ignore_ascii_case(&m))
+                            .map(|d| d.mod_name.clone()),
+                        module: m,
+                        frames: 1,
+                        first_frame: frame,
+                    }),
+                }
+            }
+            frame += 1;
+        } else if !in_plugin_list {
+            for p in plugin_names(t) {
+                match plugins.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(&p)) {
+                    Some((_, c)) => *c += 1,
+                    None => plugins.push((p, 1)),
+                }
+            }
+        }
+    }
+    // Game and system modules are rarely the cause; keep them, but last.
+    let is_game = |m: &str| {
+        let l = m.to_ascii_lowercase();
+        l.starts_with("skyrim")
+            || l.starts_with("kernel")
+            || l.starts_with("ntdll")
+            || l.starts_with("kernelbase")
+            || l.starts_with("ucrtbase")
+            || l.starts_with("vcruntime")
+            || l.starts_with("msvcp")
+    };
+    modules.sort_by_key(|h| (is_game(&h.module), h.first_frame));
+    plugins.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    plugins.truncate(30);
+    CrashSummary {
+        header,
+        exception,
+        modules,
+        plugins,
+        call_stack,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dlls() -> Vec<DllOwner> {
+        vec![
+            DllOwner {
+                stem: "po3_PapyrusExtender".into(),
+                mod_name: "Papyrus Extender".into(),
+                author: Some("powerofthree".into()),
+            },
+            DllOwner {
+                stem: "EngineFixes".into(),
+                mod_name: "SSE Engine Fixes".into(),
+                author: Some("aers".into()),
+            },
+            DllOwner {
+                stem: "MCMHelper".into(),
+                mod_name: "MCM Helper".into(),
+                author: Some("Ryan McKenzie".into()),
+            },
+        ]
+    }
+
+    #[test]
+    fn maps_logs_to_mods() {
+        let d = dlls();
+        assert_eq!(
+            owner_of("po3_PapyrusExtender.log", &d).unwrap(),
+            ("Papyrus Extender".into(), "dll")
+        );
+        assert_eq!(
+            owner_of("EngineFixes_log.log", &d).unwrap(),
+            ("SSE Engine Fixes".into(), "dll")
+        );
+        // "MCMHelper" is a prefix of the log name (≥ 5 characters).
+        assert_eq!(owner_of("MCMHelperSettings.log", &d).unwrap().1, "prefix");
+        assert_eq!(
+            owner_of("RyanMcKenzie_misc.log", &d).unwrap(),
+            ("MCM Helper".into(), "author")
+        );
+        assert!(owner_of("Engi.log", &d).is_none());
+        assert!(owner_of("skse64.log", &d).is_none());
+    }
+
+    #[test]
+    fn lists_and_reads_logs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let my_games = tmp.path().join("My Games/Skyrim Special Edition");
+        let skse = my_games.join("SKSE");
+        fs::create_dir_all(skse.join("Crashlogs")).unwrap();
+        fs::write(skse.join("po3_PapyrusExtender.log"), "a\nb\nError: x\nc\n").unwrap();
+        fs::write(skse.join("crash-2026-12-01-10-00-00.log"), "crash").unwrap();
+        fs::write(skse.join("Crashlogs/crash-x.log"), "crash").unwrap();
+        let ow = tmp.path().join("overwrite");
+        let logs = list_logs(&log_dirs(Some(&my_games), &ow), &dlls());
+        assert_eq!(logs.len(), 3);
+        let pe = logs.iter().find(|l| l.name.starts_with("po3")).unwrap();
+        assert_eq!(pe.kind, LogKind::Skse);
+        assert_eq!(pe.r#mod.as_deref(), Some("Papyrus Extender"));
+        assert_eq!(logs.iter().filter(|l| l.kind == LogKind::Crash).count(), 2);
+        let (text, cut) = read_log(&pe.path, Some("error"), 1000, 10).unwrap();
+        assert_eq!((text.as_str(), cut), ("Error: x", false));
+        let (text, cut) = read_log(&pe.path, None, 4, 10).unwrap();
+        assert_eq!((text.as_str(), cut), ("c\n", true));
+    }
+
+    #[test]
+    fn summarizes_a_crash_logger_log() {
+        let log = "Skyrim SSE v1.6.1170\n\
+            CrashLoggerSSE v1-15-0-0 Nov 1 2026\n\
+            \n\
+            Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FF6A1B2C3D4 SkyrimSE.exe+0C1E3F2\n\
+            \n\
+            PROBABLE CALL STACK:\n\
+            \t[ 0] 0x7FF6A1B2C3D4 SkyrimSE.exe+0C1E3F2\n\
+            \t[ 1] 0x7FFA00001234 po3_PapyrusExtender.dll+0001234\n\
+            \t[ 2] 0x7FFA00001299 po3_PapyrusExtender.dll+0001299\n\
+            \t[ 3] 0x7FFB00000001 SomethingElse.dll+0000001\n\
+            \n\
+            REGISTERS:\n\
+            \tRAX 0x0 (TESObjectREFR*) File: \"Immersive Patrols.esp\"\n\
+            STACK:\n\
+            \t[RSP+8] (Actor*) File: \"Immersive Patrols.esp\" Modified by: Skyrim.esm -> Patch.esp\n\
+            PLUGINS:\n\
+            \t[00] Skyrim.esm\n\
+            \t[FE:000] Unrelated.esl\n";
+        let s = summarize_crash(log, &dlls());
+        assert_eq!(s.header[0], "Skyrim SSE v1.6.1170");
+        assert!(s.exception.unwrap().contains("ACCESS_VIOLATION"));
+        let mods: Vec<_> = s
+            .modules
+            .iter()
+            .map(|m| (m.module.as_str(), m.frames))
+            .collect();
+        assert_eq!(
+            mods,
+            [
+                ("po3_PapyrusExtender.dll", 2),
+                ("SomethingElse.dll", 1),
+                ("SkyrimSE.exe", 1)
+            ]
+        );
+        assert_eq!(s.modules[0].r#mod.as_deref(), Some("Papyrus Extender"));
+        assert_eq!(s.plugins[0], ("Immersive Patrols.esp".to_string(), 2));
+        assert!(!s.plugins.iter().any(|(p, _)| p == "Unrelated.esl"));
+        assert_eq!(s.call_stack.len(), 4);
+    }
+}

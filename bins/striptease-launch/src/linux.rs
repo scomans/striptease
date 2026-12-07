@@ -312,7 +312,19 @@ fn has_staged_files(tree: &striptease_tree::FileTree, dir: u32, skip: u32) -> bo
     false
 }
 
+fn dir_has_entries(dir: &std::path::Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|mut rd| rd.next().is_some())
+}
+
 pub fn overlay_spec(p: &Prepared, upper: Option<PathBuf>) -> OverlaySpec {
+    // With an own upper folder (output mod, tool run) the overwrite folder's files
+    // still belong to the setup: it becomes the topmost lower layer.
+    let mut lower = vec![p.staging.clone(), p.data_dir.clone()];
+    if upper.as_ref().is_some_and(|u| {
+        u != &p.instance.overwrite_dir && dir_has_entries(&p.instance.overwrite_dir)
+    }) {
+        lower.insert(0, p.instance.overwrite_dir.clone());
+    }
     // overlayfs needs workdir and upperdir on the same filesystem.
     let (upper, work) = match upper {
         Some(u) => {
@@ -326,7 +338,7 @@ pub fn overlay_spec(p: &Prepared, upper: Option<PathBuf>) -> OverlaySpec {
         None => (p.instance.overwrite_dir.clone(), p.work_root.join("work")),
     };
     OverlaySpec {
-        lower: vec![p.staging.clone(), p.data_dir.clone()],
+        lower,
         work,
         upper,
         target: p.data_dir.clone(),

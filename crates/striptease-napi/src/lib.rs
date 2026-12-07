@@ -15,6 +15,7 @@ pub mod install;
 pub mod manage;
 pub mod nexus;
 pub mod pty;
+pub mod tools;
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};

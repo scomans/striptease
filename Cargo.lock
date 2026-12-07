@@ -2953,6 +2953,8 @@ dependencies = [
  "striptease-knowledge",
  "striptease-nexus",
  "striptease-plugins",
+ "striptease-skse",
+ "striptease-tools",
  "trash",
 ]
 
@@ -3007,6 +3009,24 @@ dependencies = [
  "striptease-loot",
  "striptease-skse",
  "striptease-tree",
+]
+
+[[package]]
+name = "striptease-tools"
+version = "0.0.1"
+dependencies = [
+ "flate2",
+ "memmap2",
+ "rayon",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "striptease-core",
+ "striptease-plugins",
+ "striptease-tree",
+ "tempfile",
+ "thiserror 2.0.21",
+ "xxhash-rust",
 ]
 
 [[package]]

@@ -111,6 +111,12 @@ export interface ConflictPeer {
 
 export declare function copyProfile(dir: string, from: string, to: string): void
 
+/**
+ * Summary of a crash log (exception, modules in the call stack with their mods,
+ * plugins mentioned). Without a name: the newest crash log.
+ */
+export declare function crashSummary(handle: number, name?: string | undefined | null): unknown
+
 /** Creates a new portable instance in `dir` for the game at `game_path`. */
 export declare function createInstance(dir: string, gamePath: string, edition?: string | undefined | null): InstanceInfo
 
@@ -793,6 +799,24 @@ export declare function queryMods(handle: number, text: string, flags: number, o
 /** Like [`set_plugin_filter`] + [`plugin_rows`] without changing the session's filter. */
 export declare function queryPlugins(handle: number, text: string, mode: string, offset: number, limit: number): PluginPage
 
+/** Text of a log: the end (`max_bytes`) or the lines matching `grep`. */
+export declare function readSkseLog(handle: number, name: string, grep: string | undefined | null, maxBytes: number): unknown
+
+/**
+ * Plugins that really change the same records as `plugin` (content differs), with
+ * counts; with `other`, the shared differing records of the two (at most `limit`).
+ */
+export declare function recordConflicts(handle: number, plugin: string, other: string | undefined | null, limit: number): Promise<unknown>
+
+/**
+ * How one record differs between plugins: field level with the Mutagen helper, else
+ * subrecord level. `plugins` defaults to the record's file and its dependents (at most 64).
+ */
+export declare function recordDiff(handle: number, formKey: string, plugins?: Array<string> | undefined | null): Promise<unknown>
+
+/** Status of the Mutagen helper: found, protocol, Mutagen version. */
+export declare function recordsHelperStatus(): Promise<unknown>
+
 /**
  * Downloads the installed files of mods again (Nexus Premium; free accounts get items
  * that wait for an NXM click). File ids come from `meta.ini` `[installedFiles]`; files
@@ -951,6 +975,9 @@ export declare function setProfileSettings(dir: string, name: string, localSetti
 /** Sets the nesting level of a separator. */
 export declare function setSeparatorDepth(handle: number, index: number, depth: number): Promise<EditResult>
 
+/** SKSE plugin logs and crash logs with the mod each belongs to, newest first. */
+export declare function skseLogs(handle: number): unknown
+
 /**
  * Whether overlay deployment can work here (Linux user namespaces, AppArmor) and, if
  * needed, the AppArmor profile text for the given launcher binaries (JSON).
@@ -962,6 +989,42 @@ export interface TagCount {
   tag: string
   mods: number
 }
+
+/** ESL flag or Auto BSA, done here; recorded as a run so it can be reverted. */
+export declare function toolBuiltin(handle: number, tool: string, action: string, params: unknown, by: string): Promise<unknown>
+
+export declare function toolRun(dir: string, id: string): unknown
+
+/** Applies a run that finished while the instance could not be written. */
+export declare function toolRunApply(handle: number, id: string): Promise<unknown>
+
+/**
+ * Evaluates a run after the program exited and applies it when the instance can be
+ * written (otherwise it stays `finished` until `tool_run_apply`).
+ */
+export declare function toolRunFinish(handle: number, id: string, exitCode?: number | undefined | null, error?: string | undefined | null): Promise<unknown>
+
+/**
+ * Prepares a run of an external tool: picks the installation, checks parameters, backs
+ * up the plugins the action changes in place, builds the command line and writes the
+ * run record. The caller starts `striptease-launch tool … --upper <upper>`.
+ */
+export declare function toolRunPrepare(handle: number, tool: string, action: string, binary: string | undefined | null, params: unknown, by: string): Promise<unknown>
+
+/** Reverts an applied run (files back, added files out). */
+export declare function toolRunRevert(handle: number, id: string): Promise<unknown>
+
+/** Runs of the instance, newest first. */
+export declare function toolRuns(dir: string, limit: number): unknown
+
+/** Marks a prepared run as running (the program was started). */
+export declare function toolRunStarted(dir: string, id: string): void
+
+/** Folders to look for helper programs (installed helpers, app resources, build output). */
+export declare function toolsConfigure(helperDirs: Array<string>): void
+
+/** Known tools (catalog with automation levels) and the installed ones. */
+export declare function toolsList(handle: number): unknown
 
 /** Children of a folder in the virtual `Data` tree (`""` = root). */
 export declare function treeChildren(handle: number, path: string): Array<TreeEntry>

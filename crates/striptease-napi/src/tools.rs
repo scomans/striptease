@@ -1,0 +1,1113 @@
+//! Tool adapters (PLAN Phase 7): detection, tool runs with their own overlay upper
+//! folder, result evaluation and applying, reverting, built-in actions (ESL flag, Auto
+//! BSA), real record conflicts, record differences (Mutagen helper or subrecords) and
+//! SKSE/crash logs.
+//!
+//! The utility process starts the program itself (`striptease-launch tool … --upper
+//! <run>/upper`); this module prepares the run and evaluates it afterwards.
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+use napi::bindgen_prelude::AsyncTask;
+use napi_derive::napi;
+use serde_json::{Value, json};
+use striptease_core::EntryState;
+use striptease_core::modlist::ModEntry;
+use striptease_game::GameVariant;
+use striptease_index::LoadedProfile;
+use striptease_tools::catalog::{self, Automation, OutputPolicy};
+use striptease_tools::command::{self, Context, Game};
+use striptease_tools::detect::{self, DetectedTool, ExeInput};
+use striptease_tools::records::{self, FormKey, PluginFile};
+use striptease_tools::run::{self, Destinations, Provider, RunDir, RunRecord, RunStatus};
+use striptease_tools::{Params, logs, sidecar};
+
+use crate::edit::{EditResult, check_writable, commit, result};
+use crate::{Job, Json, Session, err, session};
+
+fn terr(e: striptease_tools::Error) -> napi::Error {
+    err(e)
+}
+
+// ----- detection ------------------------------------------------------------------------
+
+fn exe_inputs(p: &LoadedProfile) -> Vec<ExeInput> {
+    let inst = &p.instance;
+    let outputs = crate::manage::custom_overwrites(inst, &p.profile);
+    inst.executables
+        .iter()
+        .map(|e| ExeInput {
+            title: e.title.clone(),
+            binary: PathBuf::from(e.binary.to_string_lossy().replace('\\', "/")),
+            arguments: e.arguments.clone(),
+            working_directory: e.working_directory.clone(),
+            steam_app_id: e.steam_app_id.clone(),
+            output_mod_path: outputs
+                .iter()
+                .find(|(t, _)| t == &e.title)
+                .map(|(_, m)| inst.mod_path(m)),
+        })
+        .collect()
+}
+
+fn data_dir(p: &LoadedProfile) -> PathBuf {
+    striptease_core::fsutil::join_case_insensitive(&p.instance.game_path, "Data")
+}
+
+fn detected(p: &LoadedProfile) -> Vec<DetectedTool> {
+    detect::detect(&exe_inputs(p), Some(&p.tree), &data_dir(p))
+}
+
+/// Known tools (catalog with automation levels) and the installed ones.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn tools_list(handle: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let installed = detected(&s.profile);
+    Ok(Json(json!({
+        "catalog": catalog::TOOLS,
+        "installed": installed,
+        "recordsHelper": helper_path().map(|p| p.to_string_lossy().into_owned()),
+    })))
+}
+
+// ----- helpers -----------------------------------------------------------------------------
+
+fn game(v: GameVariant) -> Game {
+    match v {
+        GameVariant::SkyrimVR => Game::SkyrimVR,
+        _ => Game::SkyrimSE,
+    }
+}
+
+/// Who provided a `Data` path before the run.
+fn provider(p: &LoadedProfile) -> impl Fn(&str) -> Option<Provider> + '_ {
+    let data = data_dir(p);
+    move |rel: &str| {
+        if let Some(node) = p.tree.lookup(rel)
+            && !p.tree.is_dir(node)
+            && let Some(o) = p.tree.winner(node)
+        {
+            let dir = p.origin_dir(o);
+            return Some(if o == p.overwrite_origin {
+                Provider::Overwrite { dir }
+            } else {
+                Provider::Mod {
+                    name: p.tree.origins[o as usize].name.clone(),
+                    dir,
+                }
+            });
+        }
+        striptease_core::fsutil::join_case_insensitive(&data, rel)
+            .is_file()
+            .then_some(Provider::Game)
+    }
+}
+
+/// Load order with the winning file of every plugin.
+fn plugin_files(p: &LoadedProfile) -> Vec<striptease_plugins::PluginInput> {
+    striptease_analysis::plugin_inputs(p, crate::manage::variant(&p.instance))
+}
+
+fn as_file(i: &striptease_plugins::PluginInput) -> Option<PluginFile> {
+    Some(PluginFile {
+        name: i.name.clone(),
+        path: i.path.clone()?,
+    })
+}
+
+/// Candidates for real conflicts with `targets`: plugins that share records according to
+/// the plugin analysis, plus plugins that have a target as master (patches). Without an
+/// analysis every active plugin is a candidate.
+fn conflict_candidates(
+    s: &Session,
+    inputs: &[striptease_plugins::PluginInput],
+    targets: &[String],
+) -> Vec<PluginFile> {
+    let lower: HashSet<String> = targets.iter().map(|t| t.to_ascii_lowercase()).collect();
+    let analysis = s.analysis.read().ok().and_then(|a| a.clone());
+    let mut wanted: HashSet<usize> = HashSet::new();
+    match &analysis {
+        Some(a) => {
+            for (i, info) in a.plugins.plugins.iter().enumerate() {
+                if lower.contains(&info.name.to_ascii_lowercase()) {
+                    for pair in a.plugins.overrides[i]
+                        .iter()
+                        .chain(&a.plugins.overridden_by[i])
+                    {
+                        wanted.insert(pair.other as usize);
+                    }
+                }
+                if info
+                    .masters
+                    .iter()
+                    .any(|m| lower.contains(&m.to_ascii_lowercase()))
+                {
+                    wanted.insert(i);
+                }
+            }
+            inputs
+                .iter()
+                .enumerate()
+                .filter(|(i, p)| {
+                    p.active && wanted.contains(i) && !lower.contains(&p.name.to_ascii_lowercase())
+                })
+                .filter_map(|(_, p)| as_file(p))
+                .collect()
+        }
+        None => inputs
+            .iter()
+            .filter(|p| p.active && !lower.contains(&p.name.to_ascii_lowercase()))
+            .filter_map(as_file)
+            .collect(),
+    }
+}
+
+fn find_plugin<'a>(
+    inputs: &'a [striptease_plugins::PluginInput],
+    name: &str,
+) -> napi::Result<&'a striptease_plugins::PluginInput> {
+    inputs
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| err(format!("no plugin named '{name}' in the load order")))
+}
+
+// ----- runs --------------------------------------------------------------------------------
+
+/// Prepares a run of an external tool: picks the installation, checks parameters, backs
+/// up the plugins the action changes in place, builds the command line and writes the
+/// run record. The caller starts `striptease-launch tool … --upper <upper>`.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn tool_run_prepare(
+    handle: u32,
+    tool: String,
+    action: String,
+    binary: Option<String>,
+    #[napi(ts_arg_type = "unknown")] params: Value,
+    by: String,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let p = &s.profile;
+        let def = catalog::tool(&tool).ok_or_else(|| err(format!("unknown tool '{tool}'")))?;
+        let act = def
+            .action(&action)
+            .ok_or_else(|| err(format!("{} has no action '{action}'", def.name)))?;
+        if act.automation == Automation::Builtin {
+            return Err(err(format!(
+                "'{}' is built in; it does not start a program",
+                act.title
+            )));
+        }
+        let installs = detected(p);
+        let install = installs
+            .iter()
+            .filter(|d| d.id == def.id)
+            .find(|d| match &binary {
+                Some(b) => d.binary.to_string_lossy().eq_ignore_ascii_case(b),
+                None => d.exists,
+            })
+            .cloned()
+            .ok_or_else(|| {
+                err(format!(
+                    "{} is not installed: add it on the Run page (Executables) or install it as a mod",
+                    def.name
+                ))
+            })?;
+        let params_v = Params::from_value(&params);
+        let inputs = plugin_files(p);
+        let mut named: Vec<String> = params_v.strings("plugins");
+        if let Some(x) = params_v.string("plugin") {
+            named.insert(0, x);
+        }
+        let mut targets: Vec<(String, PathBuf)> = Vec::new();
+        for n in &named {
+            let pi = find_plugin(&inputs, n)?;
+            let path = pi
+                .path
+                .clone()
+                .ok_or_else(|| err(format!("the file of '{n}' is missing")))?;
+            targets.push((pi.name.clone(), path));
+        }
+        let mut notes = Vec::new();
+        let mut extra = Vec::new();
+        if params_v.flag("withConflicts") && !targets.is_empty() {
+            let t: Vec<PluginFile> = targets
+                .iter()
+                .map(|(name, path)| PluginFile {
+                    name: name.clone(),
+                    path: path.clone(),
+                })
+                .collect();
+            let cands = conflict_candidates(&s, &inputs, &named);
+            let found = records::real_conflicts(&t, &cands).map_err(terr)?;
+            notes.push(format!(
+                "{} plugins change the same records differently and were added",
+                found.len()
+            ));
+            // Load order, as xEdit shows them.
+            let order: Vec<String> = inputs
+                .iter()
+                .filter(|i| found.iter().any(|f| f.plugin.eq_ignore_ascii_case(&i.name)))
+                .map(|i| i.name.clone())
+                .collect();
+            extra = order;
+        }
+        let (run, id) = RunDir::create(&p.instance.data_dir()).map_err(terr)?;
+        let ctx = Context {
+            game: game(crate::manage::variant(&p.instance)),
+            data_dir: data_dir(p),
+            output_dir: run.output(),
+            wine_paths: cfg!(unix),
+        };
+        let inv = command::invocation(&install, act, &params_v, &extra, &ctx).map_err(terr)?;
+        let mut rec = run::new_record(
+            &id,
+            def.id,
+            act.id,
+            act.title,
+            &p.profile,
+            params.clone(),
+            &by,
+        );
+        rec.notes = notes;
+        rec.output_mod = match act.output {
+            OutputPolicy::OutputFolder => act.output_mod.map(String::from),
+            _ => install
+                .output_mod_path
+                .as_ref()
+                .and_then(|m| m.file_name())
+                .map(|n| n.to_string_lossy().into_owned()),
+        };
+        if act.modifies_targets {
+            for (name, path) in &targets {
+                rec.targets
+                    .push(run.back_up_target(name, path).map_err(terr)?);
+            }
+        }
+        // Logs next to the program (xEdit writes `<Name>_log.txt` there).
+        if let Some(dir) = inv.program.parent().filter(|_| inv.program.is_file()) {
+            rec.watched_logs = run::watch_logs(dir);
+        }
+        rec.invocation = Some(inv.clone());
+        run.save(&rec).map_err(terr)?;
+        Ok(Json(json!({
+            "id": id,
+            "invocation": inv,
+            "upper": run.upper(),
+            "record": rec,
+        })))
+    })
+}
+
+/// Marks a prepared run as running (the program was started).
+#[napi(catch_unwind)]
+pub fn tool_run_started(dir: String, id: String) -> napi::Result<()> {
+    let inst = striptease_core::Instance::open(&dir).map_err(err)?;
+    let run = RunDir::open(&inst.data_dir(), &id).map_err(terr)?;
+    let mut rec = run.load().map_err(terr)?;
+    rec.status = RunStatus::Running;
+    rec.started_at = run::now_ms();
+    run.save(&rec).map_err(terr)
+}
+
+fn edit_json(r: &EditResult) -> Value {
+    json!({ "count": r.count, "modCount": r.mod_count, "activeCount": r.active_count })
+}
+
+/// Runs `f` under the session's edit lock on the newest snapshot (like `edit_job`), and
+/// returns its JSON with the edit result when a new snapshot was installed.
+fn locked_job(
+    handle: u32,
+    f: impl FnOnce(&Arc<Session>) -> napi::Result<(Option<Arc<Session>>, Value)> + Send + 'static,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let first = session(handle)?;
+        let shared = first.shared.clone();
+        let _guard = shared.edit_lock.lock().map_err(err)?;
+        let s = session(handle)?;
+        let (new, mut v) = f(&s)?;
+        if let Some(n) = new {
+            v["edit"] = edit_json(&result(&n)?);
+        }
+        Ok(Json(v))
+    })
+}
+
+/// Parsed result for runs whose logs we understand.
+fn summarize(run: &RunDir, rec: &RunRecord) -> Option<Value> {
+    if rec.tool == "xedit" && rec.action == "quickAutoClean" {
+        let plugin = rec
+            .params
+            .get("plugin")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let text: String = rec
+            .logs
+            .iter()
+            .filter_map(|l| fs::read_to_string(run.logs().join(&l.name)).ok())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut s = run::parse_clean_log(plugin, &text);
+        s.saved |= rec
+            .files
+            .iter()
+            .any(|f| f.path.eq_ignore_ascii_case(plugin));
+        return serde_json::to_value(s).ok();
+    }
+    None
+}
+
+/// Applies a finished run: output mod (created when needed), files into their mods or
+/// the overwrite folder, then a new snapshot.
+fn apply_run(
+    handle: u32,
+    s: &Arc<Session>,
+    run: &RunDir,
+    rec: &mut RunRecord,
+) -> napi::Result<Arc<Session>> {
+    check_writable(s)?;
+    let p = &s.profile;
+    let inst = &p.instance;
+    let mut entries = p.entries();
+    let mut refresh: Vec<String> = Vec::new();
+    let out_dir = rec.output_mod.as_ref().map(|m| inst.mod_path(m));
+    if let (Some(name), Some(dir)) = (&rec.output_mod, &out_dir)
+        && !entries.iter().any(|e| e.name.eq_ignore_ascii_case(name))
+        && rec
+            .files
+            .iter()
+            .any(|f| f.destination.as_deref() == Some(name) || f.origin.is_none())
+    {
+        striptease_core::profile::validate_name(name).map_err(err)?;
+        fs::create_dir_all(dir).map_err(err)?;
+        if !dir.join("meta.ini").is_file() {
+            fs::write(
+                dir.join("meta.ini"),
+                "[General]\r\nmodid=0\r\nversion=\r\nnewestVersion=\r\ncategory=0\r\ninstallationFile=\r\n\r\n[installedFiles]\r\nsize=0\r\n",
+            )
+            .map_err(err)?;
+        }
+        for other in inst.profiles().map_err(err)? {
+            if other == p.profile {
+                continue;
+            }
+            let mut list = inst.mod_list(&other).map_err(err)?;
+            if !list.iter().any(|e| e.name.eq_ignore_ascii_case(name)) {
+                list.push(ModEntry {
+                    name: name.clone(),
+                    state: EntryState::Disabled,
+                    is_separator: false,
+                    priority: 0,
+                });
+                inst.write_mod_list(&other, &list).map_err(err)?;
+            }
+        }
+        entries.push(ModEntry {
+            name: name.clone(),
+            state: EntryState::Enabled,
+            is_separator: false,
+            priority: 0,
+        });
+        rec.notes
+            .push(format!("created the mod '{name}' at the highest priority"));
+    }
+    let out = rec.output_mod.clone();
+    let dest = Destinations {
+        overwrite_dir: &inst.overwrite_dir,
+        output_mod: out.as_deref().zip(out_dir.as_deref()),
+    };
+    let prov = provider(p);
+    let applied = run::apply(run, rec, &dest, &prov);
+    run.save(rec).map_err(terr)?;
+    applied.map_err(terr)?;
+    for f in &rec.files {
+        if let Some(d) = &f.destination
+            && d != "overwrite"
+            && !refresh.contains(d)
+        {
+            refresh.push(d.clone());
+        }
+    }
+    let names: Vec<&str> = refresh.iter().map(String::as_str).collect();
+    commit(handle, s, entries, &names)
+}
+
+/// Evaluates a run after the program exited and applies it when the instance can be
+/// written (otherwise it stays `finished` until `tool_run_apply`).
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn tool_run_finish(
+    handle: u32,
+    id: String,
+    exit_code: Option<i32>,
+    error: Option<String>,
+) -> AsyncTask<Job<Json>> {
+    locked_job(handle, move |s| {
+        let run = RunDir::open(&s.profile.instance.data_dir(), &id).map_err(terr)?;
+        let mut rec = run.load().map_err(terr)?;
+        if !matches!(rec.status, RunStatus::Running | RunStatus::Prepared) {
+            return Ok((None, json!({ "record": rec })));
+        }
+        rec.finished_at = Some(run::now_ms());
+        rec.exit_code = exit_code;
+        rec.error = error;
+        run::collect(&run, &mut rec, &provider(&s.profile));
+        rec.summary = summarize(&run, &rec);
+        let failed = rec.error.is_some() || exit_code.is_some_and(|c| c != 0);
+        if failed && rec.files.is_empty() {
+            rec.status = RunStatus::Failed;
+            if rec.error.is_none() {
+                rec.error = Some(format!(
+                    "the program exited with code {}",
+                    exit_code.unwrap_or(-1)
+                ));
+            }
+            run.save(&rec).map_err(terr)?;
+            return Ok((None, json!({ "record": rec })));
+        }
+        rec.status = RunStatus::Finished;
+        run.save(&rec).map_err(terr)?;
+        if rec.files.is_empty() {
+            return Ok((None, json!({ "record": rec })));
+        }
+        match apply_run(handle, s, &run, &mut rec) {
+            Ok(new) => Ok((Some(new), json!({ "record": rec }))),
+            Err(e) => {
+                rec.notes.push(format!("not applied yet: {}", e.reason));
+                run.save(&rec).map_err(terr)?;
+                Ok((None, json!({ "record": rec })))
+            }
+        }
+    })
+}
+
+/// Applies a run that finished while the instance could not be written.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn tool_run_apply(handle: u32, id: String) -> AsyncTask<Job<Json>> {
+    locked_job(handle, move |s| {
+        let run = RunDir::open(&s.profile.instance.data_dir(), &id).map_err(terr)?;
+        let mut rec = run.load().map_err(terr)?;
+        if rec.status != RunStatus::Finished {
+            return Err(err("only finished runs can be applied"));
+        }
+        let new = apply_run(handle, s, &run, &mut rec)?;
+        Ok((Some(new), json!({ "record": rec })))
+    })
+}
+
+/// Reverts an applied run (files back, added files out).
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn tool_run_revert(handle: u32, id: String) -> AsyncTask<Job<Json>> {
+    locked_job(handle, move |s| {
+        check_writable(s)?;
+        let run = RunDir::open(&s.profile.instance.data_dir(), &id).map_err(terr)?;
+        let mut rec = run.load().map_err(terr)?;
+        let r = run::revert(&run, &mut rec);
+        run.save(&rec).map_err(terr)?;
+        r.map_err(terr)?;
+        let refresh: Vec<String> = rec
+            .files
+            .iter()
+            .filter_map(|f| f.destination.clone())
+            .filter(|d| d != "overwrite")
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let names: Vec<&str> = refresh.iter().map(String::as_str).collect();
+        let new = commit(handle, s, s.profile.entries(), &names)?;
+        Ok((Some(new), json!({ "record": rec })))
+    })
+}
+
+/// Runs of the instance, newest first.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn tool_runs(dir: String, limit: u32) -> napi::Result<Json> {
+    let inst = striptease_core::Instance::open(&dir).map_err(err)?;
+    Ok(Json(json!(run::list_runs(
+        &inst.data_dir(),
+        limit as usize
+    ))))
+}
+
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn tool_run(dir: String, id: String) -> napi::Result<Json> {
+    let inst = striptease_core::Instance::open(&dir).map_err(err)?;
+    let run = RunDir::open(&inst.data_dir(), &id).map_err(terr)?;
+    Ok(Json(json!(run.load().map_err(terr)?)))
+}
+
+// ----- built-in actions -------------------------------------------------------------------
+
+/// ESL flag or Auto BSA, done here; recorded as a run so it can be reverted.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn tool_builtin(
+    handle: u32,
+    tool: String,
+    action: String,
+    #[napi(ts_arg_type = "unknown")] params: Value,
+    by: String,
+) -> AsyncTask<Job<Json>> {
+    locked_job(handle, move |s| {
+        check_writable(s)?;
+        let p = &s.profile;
+        let def = catalog::tool(&tool).ok_or_else(|| err(format!("unknown tool '{tool}'")))?;
+        let act = def
+            .action(&action)
+            .filter(|a| a.automation == Automation::Builtin && a.output == OutputPolicy::None)
+            .ok_or_else(|| err(format!("{} has no built-in action '{action}'", def.name)))?;
+        let pv = Params::from_value(&params);
+        let (run, id) = RunDir::create(&p.instance.data_dir()).map_err(terr)?;
+        let mut rec = run::new_record(
+            &id,
+            def.id,
+            act.id,
+            act.title,
+            &p.profile,
+            params.clone(),
+            &by,
+        );
+        rec.status = RunStatus::Running;
+        let outcome = match (def.id, act.id) {
+            ("eslflag", "flag") => {
+                esl_flag(s, &run, &mut rec, &pv.required("plugin").map_err(terr)?)
+            }
+            ("autobsa", "pack") => auto_bsa(s, &run, &mut rec, &pv.required("mod").map_err(terr)?),
+            _ => Err(err("not a built-in action")),
+        };
+        rec.finished_at = Some(run::now_ms());
+        match outcome {
+            Ok(changed_mod) => {
+                rec.status = RunStatus::Applied;
+                run.save(&rec).map_err(terr)?;
+                let new = commit(handle, s, p.entries(), &[changed_mod.as_str()])?;
+                Ok((Some(new), json!({ "record": rec })))
+            }
+            Err(e) => {
+                // Undo what was done so far, keep the record for the log.
+                if !rec.applied.is_empty() {
+                    rec.status = RunStatus::Applied;
+                    let _ = run::revert(&run, &mut rec);
+                }
+                rec.status = RunStatus::Failed;
+                rec.error = Some(e.reason.clone());
+                run.save(&rec).map_err(terr)?;
+                Err(e)
+            }
+        }
+    })
+}
+
+fn esl_flag(s: &Session, run: &RunDir, rec: &mut RunRecord, plugin: &str) -> napi::Result<String> {
+    let p = &s.profile;
+    if crate::manage::variant(&p.instance) == GameVariant::SkyrimVR
+        && p.tree.lookup("skse/plugins/skyrimvresl.dll").is_none()
+    {
+        return Err(err(
+            "Skyrim VR loads light plugins only with \"Skyrim VR ESL Support\" installed",
+        ));
+    }
+    let inputs = plugin_files(p);
+    let pi = find_plugin(&inputs, plugin)?;
+    let path = pi
+        .path
+        .clone()
+        .ok_or_else(|| err("the plugin file is missing"))?;
+    let origin = pi
+        .origin
+        .clone()
+        .ok_or_else(|| err("plugins of the game's own Data folder are not changed"))?;
+    if origin.eq_ignore_ascii_case("overwrite")
+        || p.tree
+            .origins
+            .get(p.overwrite_origin as usize)
+            .is_some_and(|o| o.name == origin)
+    {
+        return Err(err(
+            "move the plugin from the overwrite folder into a mod first",
+        ));
+    }
+    let bytes = fs::read(&path).map_err(err)?;
+    striptease_tools::esl::check(&bytes, &pi.name).map_err(terr)?;
+    let t = run.back_up_target(&pi.name, &path).map_err(terr)?;
+    striptease_tools::esl::flag_file(&path, &pi.name).map_err(terr)?;
+    run::record_replaced(rec, &path, &t.backup, &pi.name, &origin);
+    rec.targets.push(t);
+    Ok(origin)
+}
+
+fn auto_bsa(
+    s: &Session,
+    run: &RunDir,
+    rec: &mut RunRecord,
+    mod_name: &str,
+) -> napi::Result<String> {
+    let p = &s.profile;
+    let m = p
+        .mods
+        .iter()
+        .find(|m| {
+            m.name.eq_ignore_ascii_case(mod_name)
+                && !m.is_separator
+                && m.state != EntryState::Unmanaged
+        })
+        .ok_or_else(|| err(format!("no mod named '{mod_name}'")))?;
+    let dir = p.instance.mod_path(&m.name);
+    let mut files: Vec<String> = Vec::new();
+    let mut plugins: Vec<String> = Vec::new();
+    let mut stack = vec![(dir.clone(), String::new())];
+    while let Some((d, prefix)) = stack.pop() {
+        for e in fs::read_dir(&d).map_err(err)?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let rel = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let ft = e.file_type().map_err(err)?;
+            if ft.is_dir() {
+                stack.push((e.path(), rel));
+            } else if prefix.is_empty() && striptease_tools::is_plugin_name(&name) {
+                plugins.push(name);
+            } else if striptease_tools::bsa::packable(&rel) {
+                files.push(rel);
+            }
+        }
+    }
+    plugins.sort_by_key(|n| {
+        (
+            !n.to_ascii_lowercase().ends_with(".esp"),
+            n.to_ascii_lowercase(),
+        )
+    });
+    let plugin = plugins.first().ok_or_else(|| {
+        err("the mod has no plugin; the game only loads archives named after a plugin")
+    })?;
+    if files.is_empty() {
+        return Err(err("the mod has no loose files to pack"));
+    }
+    // Loose files beat archives, whatever the priority: packing must not change which
+    // file wins.
+    if let Some(origin) = m.origin {
+        let mut beaten: Vec<String> = Vec::new();
+        for f in &files {
+            if let Some(node) = p.tree.lookup(f) {
+                let provs = p.tree.providers(node);
+                if let Some(pos) = provs.iter().position(|&o| o == origin)
+                    && pos > 0
+                {
+                    let mut names: Vec<&str> = provs[..pos]
+                        .iter()
+                        .map(|&o| p.tree.origins[o as usize].name.as_str())
+                        .collect();
+                    names.dedup();
+                    beaten.push(format!("{f} (over {})", names.join(", ")));
+                }
+            }
+        }
+        if !beaten.is_empty() {
+            let shown: Vec<&str> = beaten.iter().take(5).map(String::as_str).collect();
+            return Err(err(format!(
+                "{} loose files of this mod win file conflicts; in an archive they would lose, e.g. {}",
+                beaten.len(),
+                shown.join("; ")
+            )));
+        }
+    }
+    let stem = plugin
+        .rsplit_once('.')
+        .map(|(a, _)| a)
+        .unwrap_or(plugin)
+        .to_string();
+    let (textures, other): (Vec<String>, Vec<String>) = files
+        .into_iter()
+        .partition(|f| f.to_ascii_lowercase().starts_with("textures/"));
+    let mut archives = Vec::new();
+    if !other.is_empty() {
+        archives.push((format!("{stem}.bsa"), other));
+    }
+    if !textures.is_empty() {
+        archives.push((format!("{stem} - Textures.bsa"), textures));
+    }
+    for (name, _) in &archives {
+        if striptease_core::fsutil::join_case_insensitive(&dir, name).exists() {
+            return Err(err(format!("the mod already has '{name}'")));
+        }
+    }
+    for (name, list) in &archives {
+        let out = dir.join(name);
+        let pairs: Vec<(String, PathBuf)> = list.iter().map(|r| (r.clone(), dir.join(r))).collect();
+        striptease_tools::bsa::write_archive(&out, &pairs).map_err(terr)?;
+        run::record_added(rec, &out, name, &m.name);
+    }
+    for (_, list) in &archives {
+        for r in list {
+            run::remove_with_backup(run, rec, &dir.join(r), &m.name, r).map_err(terr)?;
+        }
+    }
+    remove_empty_dirs(&dir);
+    rec.notes.push(format!(
+        "packed {} files into {}",
+        archives.iter().map(|(_, l)| l.len()).sum::<usize>(),
+        archives
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect::<Vec<_>>()
+            .join(" and ")
+    ));
+    Ok(m.name.clone())
+}
+
+fn remove_empty_dirs(dir: &Path) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            remove_empty_dirs(&e.path());
+            let _ = fs::remove_dir(e.path());
+        }
+    }
+}
+
+// ----- record conflicts ------------------------------------------------------------------
+
+/// Plugins that really change the same records as `plugin` (content differs), with
+/// counts; with `other`, the shared differing records of the two (at most `limit`).
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn record_conflicts(
+    handle: u32,
+    plugin: String,
+    other: Option<String>,
+    limit: u32,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let inputs = plugin_files(&s.profile);
+        let pi = find_plugin(&inputs, &plugin)?;
+        let a = as_file(pi).ok_or_else(|| err("the plugin file is missing"))?;
+        if let Some(o) = other {
+            let b = as_file(find_plugin(&inputs, &o)?)
+                .ok_or_else(|| err("the other plugin file is missing"))?;
+            let (records, differing, identical) =
+                records::differing_records(&a, &b, limit as usize).map_err(terr)?;
+            return Ok(Json(json!({
+                "plugin": a.name,
+                "other": b.name,
+                "differing": differing,
+                "identical": identical,
+                "records": records,
+            })));
+        }
+        let cands = conflict_candidates(&s, &inputs, std::slice::from_ref(&a.name));
+        let t0 = std::time::Instant::now();
+        let found = records::real_conflicts(std::slice::from_ref(&a), &cands).map_err(terr)?;
+        let position = |n: &str| inputs.iter().position(|i| i.name.eq_ignore_ascii_case(n));
+        let me = position(&a.name);
+        let list: Vec<Value> = found
+            .iter()
+            .take(limit as usize)
+            .map(|c| {
+                json!({
+                    "plugin": c.plugin,
+                    "differing": c.differing,
+                    "identical": c.identical,
+                    "loadsAfter": position(&c.plugin) > me,
+                })
+            })
+            .collect();
+        Ok(Json(json!({
+            "plugin": a.name,
+            "candidates": cands.len(),
+            "total": found.len(),
+            "conflicts": list,
+            "ms": t0.elapsed().as_secs_f64() * 1000.0,
+        })))
+    })
+}
+
+// ----- record differences (Mutagen helper) ------------------------------------------------
+
+static HELPER_DIRS: LazyLock<Mutex<Vec<PathBuf>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+static SIDECAR: LazyLock<Mutex<Option<sidecar::Sidecar>>> = LazyLock::new(|| Mutex::new(None));
+
+/// Folders to look for helper programs (installed helpers, app resources, build output).
+#[napi(catch_unwind)]
+pub fn tools_configure(helper_dirs: Vec<String>) -> napi::Result<()> {
+    *HELPER_DIRS.lock().map_err(err)? = helper_dirs.into_iter().map(PathBuf::from).collect();
+    Ok(())
+}
+
+fn helper_path() -> Option<PathBuf> {
+    let dirs = HELPER_DIRS.lock().ok()?.clone();
+    sidecar::find(&dirs)
+}
+
+/// Calls the Mutagen helper (started on first use and kept).
+fn call_helper(method: &str, params: Value) -> Result<Value, String> {
+    let path = helper_path().ok_or("striptease-records is not installed")?;
+    let mut guard = SIDECAR.lock().map_err(|e| e.to_string())?;
+    let alive = guard
+        .as_mut()
+        .is_some_and(|s| s.is_alive() && s.path == path);
+    if !alive {
+        let mut sc = sidecar::Sidecar::spawn(&path).map_err(|e| e.to_string())?;
+        sc.hello().map_err(|e| e.to_string())?;
+        *guard = Some(sc);
+    }
+    let sc = guard.as_mut().ok_or("striptease-records is not running")?;
+    let r = sc.call(method, params, Duration::from_secs(120));
+    if r.is_err() && !sc.is_alive() {
+        *guard = None;
+    }
+    r.map_err(|e| e.to_string())
+}
+
+/// Status of the Mutagen helper: found, protocol, Mutagen version.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn records_helper_status() -> AsyncTask<Job<Json>> {
+    Job::new(|| {
+        let path = helper_path();
+        let hello = path.as_ref().map(|_| call_helper("hello", json!({})));
+        Ok(Json(json!({
+            "path": path,
+            "ok": hello.as_ref().is_some_and(Result::is_ok),
+            "info": hello.as_ref().and_then(|h| h.as_ref().ok()).cloned(),
+            "error": hello.and_then(Result::err),
+        })))
+    })
+}
+
+/// How one record differs between plugins: field level with the Mutagen helper, else
+/// subrecord level. `plugins` defaults to the record's file and its dependents (at most 64).
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn record_diff(
+    handle: u32,
+    form_key: String,
+    plugins: Option<Vec<String>>,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let form = FormKey::parse(&form_key).ok_or_else(|| {
+            err(format!(
+                "'{form_key}' is not a FormKey like 012EB7:Skyrim.esm"
+            ))
+        })?;
+        let inputs = plugin_files(&s.profile);
+        let list: Vec<PluginFile> =
+            match plugins.filter(|p| !p.is_empty()) {
+                Some(names) => {
+                    let mut v = Vec::new();
+                    // Load order, whatever order the caller used.
+                    for i in &inputs {
+                        if names.iter().any(|n| n.eq_ignore_ascii_case(&i.name)) {
+                            v.push(as_file(i).ok_or_else(|| {
+                                err(format!("the file of '{}' is missing", i.name))
+                            })?);
+                        }
+                    }
+                    for n in &names {
+                        find_plugin(&inputs, n)?;
+                    }
+                    v
+                }
+                None => {
+                    let analysis = s.analysis.read().map_err(err)?.clone();
+                    let a = analysis
+                        .ok_or_else(|| err("run the analysis first or name the plugins"))?;
+                    let file = form.file.to_ascii_lowercase();
+                    let v: Vec<PluginFile> = inputs
+                        .iter()
+                        .zip(&a.plugins.plugins)
+                        .filter(|(i, info)| {
+                            i.active
+                                && (i.name.eq_ignore_ascii_case(&file)
+                                    || info.masters.iter().any(|m| m.eq_ignore_ascii_case(&file)))
+                        })
+                        .filter_map(|(i, _)| as_file(i))
+                        .collect();
+                    if v.len() > 64 {
+                        return Err(err(format!(
+                            "{} plugins depend on {}; name the plugins to compare",
+                            v.len(),
+                            form.file
+                        )));
+                    }
+                    v
+                }
+            };
+        let rust = records::diff_record(&list, &form).map_err(terr)?;
+        // Only plugins that contain the record go to the helper.
+        let containing: Vec<Value> = list
+            .iter()
+            .filter(|p| rust.plugins.iter().any(|n| n == &p.name))
+            .map(|p| json!({ "name": p.name, "path": p.path }))
+            .collect();
+        let release = match crate::manage::variant(&s.profile.instance) {
+            GameVariant::SkyrimVR => "SkyrimVR",
+            _ => "SkyrimSE",
+        };
+        let fields = if helper_path().is_some() {
+            Some(call_helper(
+                "diffRecord",
+                json!({
+                    "release": release,
+                    "dataFolder": data_dir(&s.profile),
+                    "plugins": containing,
+                    "formKey": form.to_string(),
+                }),
+            ))
+        } else {
+            None
+        };
+        let (fields, helper_error) = match fields {
+            Some(Ok(v)) => (Some(v), None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (
+                None,
+                Some("striptease-records is not installed; showing subrecords".to_string()),
+            ),
+        };
+        Ok(Json(json!({
+            "formKey": rust.form_key,
+            "recordType": rust.record_type,
+            "editorId": rust.editor_id,
+            "plugins": rust.plugins,
+            "subrecords": rust.differences,
+            "fields": fields,
+            "helperError": helper_error,
+        })))
+    })
+}
+
+// ----- SKSE and crash logs ----------------------------------------------------------------
+
+fn dll_owners(p: &LoadedProfile, s: &Session) -> Vec<logs::DllOwner> {
+    let analysis = s.analysis.read().ok().and_then(|a| a.clone());
+    let (inputs, _) = striptease_analysis::skse_inputs(p, crate::manage::variant(&p.instance));
+    inputs
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let stem = d
+                .rel_path
+                .rsplit('/')
+                .next()
+                .unwrap_or(&d.rel_path)
+                .trim_end_matches(".dll")
+                .trim_end_matches(".DLL")
+                .to_string();
+            // The analysis holds the decoded version data (same order when it is fresh).
+            let author = analysis.as_ref().and_then(|a| {
+                let j = if a
+                    .dlls
+                    .inputs
+                    .get(i)
+                    .is_some_and(|x| x.rel_path == d.rel_path)
+                {
+                    Some(i)
+                } else {
+                    a.dlls.inputs.iter().position(|x| x.rel_path == d.rel_path)
+                }?;
+                match a.dlls.infos.get(j)? {
+                    Ok(striptease_skse::PluginInfo::Versioned { data, .. }) => {
+                        Some(data.author.clone()).filter(|x| !x.is_empty())
+                    }
+                    _ => None,
+                }
+            });
+            logs::DllOwner {
+                stem,
+                mod_name: d.mod_name.clone(),
+                author,
+            }
+        })
+        .collect()
+}
+
+fn log_dirs(p: &LoadedProfile) -> Vec<(PathBuf, Option<logs::LogKind>)> {
+    let env = striptease_game::Env::from_system();
+    let my_games = crate::manage::game_install(&p.instance).and_then(|i| i.my_games_dir(&env));
+    logs::log_dirs(my_games.as_deref(), &p.instance.overwrite_dir)
+}
+
+/// SKSE plugin logs and crash logs with the mod each belongs to, newest first.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn skse_logs(handle: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let p = &s.profile;
+    Ok(Json(json!(logs::list_logs(
+        &log_dirs(p),
+        &dll_owners(p, &s)
+    ))))
+}
+
+fn find_log(p: &LoadedProfile, name: &str) -> napi::Result<logs::LogFile> {
+    logs::list_logs(&log_dirs(p), &[])
+        .into_iter()
+        .find(|l| l.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| err(format!("no log named '{name}'")))
+}
+
+/// Text of a log: the end (`max_bytes`) or the lines matching `grep`.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn read_skse_log(
+    handle: u32,
+    name: String,
+    grep: Option<String>,
+    max_bytes: u32,
+) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let log = find_log(&s.profile, &name)?;
+    let (text, truncated) = logs::read_log(
+        &log.path,
+        grep.as_deref(),
+        u64::from(max_bytes.max(1024)),
+        400,
+    )
+    .map_err(err)?;
+    Ok(Json(
+        json!({ "name": log.name, "path": log.path, "size": log.size, "truncated": truncated, "text": text }),
+    ))
+}
+
+/// Summary of a crash log (exception, modules in the call stack with their mods,
+/// plugins mentioned). Without a name: the newest crash log.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn crash_summary(handle: u32, name: Option<String>) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let p = &s.profile;
+    let owners = dll_owners(p, &s);
+    let log = match name {
+        Some(n) => find_log(p, &n)?,
+        None => logs::list_logs(&log_dirs(p), &[])
+            .into_iter()
+            .find(|l| l.kind == logs::LogKind::Crash)
+            .ok_or_else(|| err("no crash logs found"))?,
+    };
+    let bytes = fs::read(&log.path).map_err(err)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let mut summary = serde_json::to_value(logs::summarize_crash(&text, &owners)).map_err(err)?;
+    // Plugins → mods.
+    if let Some(list) = summary.get_mut("plugins").and_then(Value::as_array_mut) {
+        let inputs = plugin_files(p);
+        for item in list.iter_mut() {
+            let name = item
+                .get(0)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let count = item.get(1).cloned().unwrap_or(Value::Null);
+            let origin = inputs
+                .iter()
+                .find(|i| i.name.eq_ignore_ascii_case(&name))
+                .map(|i| i.origin.clone().unwrap_or_else(|| "game".into()));
+            *item = json!({ "plugin": name, "mentions": count, "mod": origin });
+        }
+    }
+    summary["name"] = json!(log.name);
+    summary["path"] = json!(log.path);
+    summary["modified"] = json!(log.modified);
+    Ok(Json(summary))
+}

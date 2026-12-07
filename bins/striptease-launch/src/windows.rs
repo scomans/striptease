@@ -104,6 +104,11 @@ fn run() -> Result<ExitCode> {
         }
     }
     let upper = upper.unwrap_or_else(|| p.instance.overwrite_dir.clone());
+    // With an own upper folder (output mod, tool run) the overwrite folder's files still
+    // belong to the setup: link them below the create target.
+    if upper != p.instance.overwrite_dir && p.instance.overwrite_dir.is_dir() {
+        vfs.link_directory(&p.instance.overwrite_dir, &data, flags::RECURSIVE)?;
+    }
     std::fs::create_dir_all(&upper)?;
     vfs.link_directory(&upper, &data, flags::RECURSIVE | flags::CREATE_TARGET)?;
 

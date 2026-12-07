@@ -1,0 +1,200 @@
+//! Finding the tools of an instance: MO2 executables (`[customExecutables]`) first,
+//! then programs that mods bring along inside `Data` (BodySlide, Pandora, Nemesis, …),
+//! which only exist inside the virtual `Data` folder.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use striptease_tree::FileTree;
+
+use crate::catalog::{Automation, TOOLS, ToolDef, tool_for_exe};
+
+/// An executable of the instance, as the Run page knows it.
+#[derive(Debug, Clone, Default)]
+pub struct ExeInput {
+    pub title: String,
+    pub binary: PathBuf,
+    pub arguments: String,
+    pub working_directory: Option<PathBuf>,
+    pub steam_app_id: String,
+    /// Path of the profile's output mod for this executable.
+    pub output_mod_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum ToolSource {
+    /// An entry of the Run page.
+    Executable { title: String },
+    /// A program inside `Data`, provided by a mod (path relative to `Data`).
+    Mod { r#mod: String, path: String },
+}
+
+/// One installation of a known tool.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedTool {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub automation: Automation,
+    pub source: ToolSource,
+    /// Program path. For tools inside `Data` this is the path inside the virtual folder.
+    pub binary: PathBuf,
+    /// The binary exists (for `Mod` sources: the conflict tree has it).
+    pub exists: bool,
+    /// Arguments configured on the Run page (kept for every action).
+    pub arguments: String,
+    pub working_directory: Option<PathBuf>,
+    pub steam_app_id: String,
+    pub output_mod_path: Option<PathBuf>,
+}
+
+impl DetectedTool {
+    pub fn def(&self) -> &'static ToolDef {
+        crate::catalog::tool(self.id).expect("detected tools come from the catalog")
+    }
+}
+
+fn file_name(p: &Path) -> String {
+    // MO2 stores Windows paths with either slash.
+    let s = p.to_string_lossy();
+    s.rsplit(['/', '\\']).next().unwrap_or_default().to_string()
+}
+
+/// Every known tool found among the executables and inside `Data`. Executables come
+/// first; a program inside `Data` that an executable already points to is not listed twice.
+pub fn detect(exes: &[ExeInput], tree: Option<&FileTree>, data_dir: &Path) -> Vec<DetectedTool> {
+    let mut out: Vec<DetectedTool> = Vec::new();
+    for e in exes {
+        let Some(def) = tool_for_exe(&file_name(&e.binary)) else {
+            continue;
+        };
+        out.push(DetectedTool {
+            id: def.id,
+            name: def.name,
+            automation: def.automation,
+            source: ToolSource::Executable {
+                title: e.title.clone(),
+            },
+            binary: e.binary.clone(),
+            exists: e.binary.is_file() || in_data(tree, data_dir, &e.binary),
+            arguments: e.arguments.clone(),
+            working_directory: e.working_directory.clone(),
+            steam_app_id: e.steam_app_id.clone(),
+            output_mod_path: e.output_mod_path.clone(),
+        });
+    }
+    if let Some(tree) = tree {
+        for node in tree.files() {
+            let name = tree.name(node);
+            if !name.to_ascii_lowercase().ends_with(".exe") {
+                continue;
+            }
+            let Some(def) = tool_for_exe(name) else {
+                continue;
+            };
+            let rel = tree.path(node);
+            let binary = striptease_core::fsutil::join_case_insensitive(data_dir, &rel);
+            let same = |b: &Path| {
+                b.to_string_lossy()
+                    .replace('\\', "/")
+                    .eq_ignore_ascii_case(&binary.to_string_lossy())
+            };
+            if out.iter().any(|d| same(&d.binary)) {
+                continue;
+            }
+            let r#mod = tree
+                .winner(node)
+                .map(|o| tree.origins[o as usize].name.clone())
+                .unwrap_or_default();
+            out.push(DetectedTool {
+                id: def.id,
+                name: def.name,
+                automation: def.automation,
+                source: ToolSource::Mod { r#mod, path: rel },
+                binary,
+                exists: true,
+                arguments: String::new(),
+                working_directory: None,
+                steam_app_id: String::new(),
+                output_mod_path: None,
+            });
+        }
+    }
+    // Catalog order (xEdit first), executables before mod copies.
+    let rank = |id: &str| TOOLS.iter().position(|t| t.id == id).unwrap_or(usize::MAX);
+    out.sort_by_key(|d| {
+        (
+            rank(d.id),
+            matches!(d.source, ToolSource::Mod { .. }),
+            !d.exists,
+        )
+    });
+    out
+}
+
+/// Is `binary` a path inside `data_dir` that the virtual folder provides?
+fn in_data(tree: Option<&FileTree>, data_dir: &Path, binary: &Path) -> bool {
+    let (Some(tree), Ok(rel)) = (tree, binary.strip_prefix(data_dir)) else {
+        return false;
+    };
+    tree.lookup(&rel.to_string_lossy().replace('\\', "/"))
+        .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use striptease_tree::OriginFiles;
+
+    #[test]
+    fn finds_executables_and_tools_inside_mods() {
+        let boxed = |v: &[&str]| v.iter().map(|s| Box::<str>::from(*s)).collect::<Vec<_>>();
+        let a = boxed(&[
+            "CalienteTools/BodySlide/BodySlide x64.exe",
+            "CalienteTools/BodySlide/Config.xml",
+        ]);
+        let b = boxed(&["Pandora Behaviour Engine+.exe"]);
+        let tree = FileTree::from_files(&[
+            OriginFiles {
+                name: "BodySlide and Outfit Studio",
+                files: &a,
+            },
+            OriginFiles {
+                name: "Pandora",
+                files: &b,
+            },
+        ]);
+        let exes = vec![
+            ExeInput {
+                title: "SSEEdit".into(),
+                binary: "/nope/SSEEdit.exe".into(),
+                ..Default::default()
+            },
+            ExeInput {
+                title: "Pandora".into(),
+                binary: "/game/Data/Pandora Behaviour Engine+.exe".into(),
+                ..Default::default()
+            },
+            ExeInput {
+                title: "SKSE".into(),
+                binary: "/game/skse64_loader.exe".into(),
+                ..Default::default()
+            },
+        ];
+        let found = detect(&exes, Some(&tree), Path::new("/game/Data"));
+        let ids: Vec<_> = found.iter().map(|d| d.id).collect();
+        assert_eq!(ids, ["xedit", "pandora", "bodyslide"]);
+        assert!(!found[0].exists);
+        // The Pandora executable points into Data, which the tree provides.
+        assert!(found[1].exists);
+        assert!(matches!(found[1].source, ToolSource::Executable { .. }));
+        match &found[2].source {
+            ToolSource::Mod { r#mod, path } => {
+                assert_eq!(r#mod, "BodySlide and Outfit Studio");
+                assert_eq!(path, "CalienteTools/BodySlide/BodySlide x64.exe");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
