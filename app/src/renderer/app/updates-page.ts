@@ -13,6 +13,31 @@ import { VirtualList } from './virtual-list';
 import { Dialogs } from './dialogs';
 import { Workspace } from './workspace';
 
+const FILTER_KEY = 'striptease.updates.filter';
+
+interface UpdateFilter {
+  /** Assessment levels to show; empty: all. */
+  risks: UpdateRisk[];
+  /** Only updates with a file to install. */
+  updatable: boolean;
+  hideDisabled: boolean;
+  showIgnored: boolean;
+}
+
+function loadFilter(): UpdateFilter {
+  try {
+    const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? '{}') as Partial<UpdateFilter>;
+    return {
+      risks: Array.isArray(v.risks) ? v.risks.filter((r) => r === 'low' || r === 'medium' || r === 'high') : [],
+      updatable: !!v.updatable,
+      hideDisabled: !!v.hideDisabled,
+      showIgnored: !!v.showIgnored,
+    };
+  } catch {
+    return { risks: [], updatable: false, hideDisabled: false, showIgnored: false };
+  }
+}
+
 const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check first', high: 'risky' };
 
 @Component({
@@ -34,14 +59,55 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       </button>
       <span class="muted small">{{ summary() }}</span>
       <span class="st-spacer"></span>
-      <label class="muted"
-        ><input type="checkbox" [checked]="showIgnored()" (change)="showIgnored.set($any($event.target).checked)" /> ignored</label
-      >
       <button class="st-button" [disabled]="!mods().length" (click)="ws.runInTerminal('/update-mods')">Plan with Claude</button>
       <button class="st-button primary" [disabled]="!selected().size || readOnly() || busy()" (click)="updateSelected()">
         Update {{ selected().size || '' }} selected
       </button>
     </div>
+    @if (all().length) {
+      <div class="filters">
+        <span class="muted small">Show</span>
+        @for (r of riskLevels; track r) {
+          <button
+            class="chip"
+            [class.on]="filter().risks.includes(r)"
+            [title]="'Only updates assessed as ' + riskText(r) + ' (click more to combine)'"
+            (click)="toggleRisk(r)"
+          >
+            <span [class]="'dot ' + r"></span>{{ riskText(r) }} <span class="n">{{ counts()[r] }}</span>
+          </button>
+        }
+        <span class="sep"></span>
+        <button
+          class="chip"
+          [class.on]="filter().updatable"
+          title="Only updates with a file to install"
+          (click)="setFilter({ updatable: !filter().updatable })"
+        >
+          installable <span class="n">{{ counts().updatable }}</span>
+        </button>
+        <button
+          class="chip"
+          [class.on]="filter().hideDisabled"
+          title="Hide mods that are disabled in this profile"
+          (click)="setFilter({ hideDisabled: !filter().hideDisabled })"
+        >
+          hide disabled <span class="n">{{ counts().disabled }}</span>
+        </button>
+        <button
+          class="chip"
+          [class.on]="filter().showIgnored"
+          title="Also show updates you ignored"
+          (click)="setFilter({ showIgnored: !filter().showIgnored })"
+        >
+          ignored <span class="n">{{ counts().ignored }}</span>
+        </button>
+        @if (filtered()) {
+          <button class="link small" (click)="resetFilter()">reset</button>
+          <span class="muted small">{{ mods().length }} of {{ all().length }} shown</span>
+        }
+      </div>
+    }
     @if (!nexus.status()?.hasKey) {
       <div class="st-banner">
         Connect your Nexus account (personal API key) to check for updates.
@@ -107,7 +173,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
               <div class="res" [class.bad]="!!u.skipped" [class.attn]="!!u.needsChoices">
                 <span class="icon">{{ u.skipped ? '✕' : u.needsChoices ? '!' : '✓' }}</span>
                 <span class="name" [title]="u.mod">{{ u.mod }}</span>
-                <span class="muted ver">{{ r.mods.get(u.mod)?.from || '?' }} → {{ r.mods.get(u.mod)?.to || '?' }}</span>
+                <span class="muted ver">{{ r.mods.get(u.mod)?.from || '?' }} ⇨ {{ r.mods.get(u.mod)?.to || '?' }}</span>
                 <span class="what" [title]="u.skipped || u.needsChoices || ''">
                   @if (u.needsChoices) {
                     needs installer choices: {{ u.needsChoices }}
@@ -120,7 +186,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
                 </span>
                 <span class="act">
                   @if (installing() === u.mod) {
-                    <span class="muted small">installing…</span>
+                    <span class="tag busy">installing…</span>
                   } @else if (u.needsChoices && u.file) {
                     <button class="st-button" [disabled]="readOnly() || !!installing()" (click)="installByHand(u)">
                       Install with choices…
@@ -134,9 +200,11 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       </div>
     }
     <div class="head-row cols">
-      <span class="c-check"><input type="checkbox" [checked]="allSelected()" (change)="selectAll($any($event.target).checked)" /></span>
+      <span class="c-check" title="Select every shown update that has a file to install"
+        ><input type="checkbox" [checked]="allSelected()" (change)="selectAll($any($event.target).checked)"
+      /></span>
       <span class="c-name">Mod</span>
-      <span class="c-ver">Installed → Nexus</span>
+      <span class="c-ver">Installed ⇨ Nexus</span>
       <span class="c-risk">Assessment</span>
       <span class="c-file">File to install</span>
       <span class="c-act"></span>
@@ -147,10 +215,10 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
           @let m = mods()[i];
           @if (m) {
             <div class="cols" [class.ignored]="m.ignored" [class.open]="openMod() === m">
-              <span class="c-check">
+              <span class="c-check" [title]="blocked(m)" [class.blocked]="!!blocked(m)">
                 <input
                   type="checkbox"
-                  [disabled]="!chosen(m)"
+                  [disabled]="!!blocked(m)"
                   [checked]="selected().has(m.index)"
                   (change)="toggle(m.index, $any($event.target).checked)"
                 />
@@ -158,11 +226,11 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
               <span class="c-name" [title]="m.nexus?.summary ?? ''">
                 <button class="link" (click)="open.set(open() === m.index ? -1 : m.index)">{{ m.name }}</button>
                 @if (!m.enabled) {
-                  <span class="muted small">disabled</span>
+                  <span class="badge" title="The mod is disabled in this profile">disabled</span>
                 }
               </span>
               <span class="c-ver"
-                >{{ m.version || '?' }} → <strong>{{ m.newestVersion }}</strong></span
+                >{{ m.version || '?' }} ⇨ <strong>{{ m.newestVersion }}</strong></span
               >
               <span class="c-risk">
                 <span [class]="'risk ' + m.risk">{{ riskText(m.risk) }}</span>
@@ -198,9 +266,9 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
                     }
                   </select>
                 } @else if (!m.filesKnown) {
-                  <span class="muted small">file list not loaded</span>
+                  <span class="muted small" [title]="blocked(m)">file list not loaded</span>
                 } @else {
-                  <span class="muted small">no matching file</span>
+                  <span class="muted small" [title]="blocked(m)">no matching file</span>
                 }
               </span>
               <span class="c-act">
@@ -215,7 +283,9 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       </st-virtual-list>
     } @else {
       <div class="muted empty">
-        @if (loaded()) {
+        @if (loaded() && all().length) {
+          No update matches the filter. <button class="link" (click)="resetFilter()">Show all</button>
+        } @else if (loaded()) {
           No updates known.{{ lastCheck() ? '' : ' Check for updates to compare your mods with Nexus.' }}
         } @else {
           Loading…
@@ -226,7 +296,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       <div class="details">
         <div class="details-head">
           <strong>{{ m.name }}</strong>
-          <span class="muted small">{{ m.version || '?' }} → {{ m.newestVersion }}</span>
+          <span class="muted small">{{ m.version || '?' }} ⇨ {{ m.newestVersion }}</span>
           <span class="st-spacer"></span>
           <button class="st-button ghost" title="Close" (click)="open.set(-1)">✕</button>
         </div>
@@ -381,6 +451,80 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       margin: 2px 0 0;
       padding-left: 1.2em;
     }
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      padding: 2px var(--st-space-3) var(--st-space-2);
+    }
+    .chip {
+      all: unset;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 1px 8px;
+      border: 1px solid var(--st-color-border);
+      border-radius: 10px;
+      cursor: pointer;
+      font-size: var(--st-font-size-small);
+    }
+    .chip:hover {
+      background: var(--st-color-row-hover);
+    }
+    .chip.on {
+      background: var(--st-color-selection);
+      border-color: var(--st-color-accent);
+    }
+    .chip .n {
+      color: var(--st-color-fg-muted);
+      font-size: 10px;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--st-color-fg-muted);
+    }
+    .dot.low {
+      background: var(--st-color-success);
+    }
+    .dot.medium {
+      background: var(--st-color-warning);
+    }
+    .dot.high {
+      background: var(--st-color-danger);
+    }
+    .filters .link {
+      color: var(--st-color-accent);
+      font-size: var(--st-font-size-small);
+      margin-left: 4px;
+    }
+    .filters .sep {
+      width: 1px;
+      height: 14px;
+      margin: 0 4px;
+      background: var(--st-color-border);
+    }
+    .c-check.blocked {
+      cursor: help;
+    }
+    .tag {
+      padding: 1px 8px;
+      border-radius: 8px;
+      background: var(--st-color-surface-2);
+      color: var(--st-color-fg-muted);
+      font-size: var(--st-font-size-small);
+      white-space: nowrap;
+    }
+    .tag.busy {
+      color: var(--st-color-accent);
+    }
+    .res .act {
+      display: flex;
+      justify-content: flex-end;
+      padding-right: var(--st-space-2);
+    }
     .run {
       display: flex;
       flex-direction: column;
@@ -477,7 +621,8 @@ export class UpdatesPage {
 
   readonly all = signal<ModUpdate[]>([]);
   readonly loaded = signal(false);
-  readonly showIgnored = signal(false);
+  readonly riskLevels: UpdateRisk[] = ['low', 'medium', 'high'];
+  readonly filter = signal<UpdateFilter>(loadFilter());
   readonly selected = signal<ReadonlySet<number>>(new Set());
   /** Chosen file per mod (list index → file id); default: the best candidate. */
   readonly choice = signal<ReadonlyMap<number, number>>(new Map());
@@ -538,7 +683,32 @@ export class UpdatesPage {
   /** The mod whose details (changelog, installed file) are shown below the list. */
   readonly openMod = computed(() => this.all().find((m) => m.index === this.open()) ?? null);
   readonly readOnly = computed(() => !!this.ws.writeStatus()?.readOnly);
-  readonly mods = computed(() => this.all().filter((m) => this.showIgnored() || !m.ignored));
+  readonly mods = computed(() => {
+    const f = this.filter();
+    return this.all().filter(
+      (m) =>
+        (f.showIgnored || !m.ignored) &&
+        (!f.hideDisabled || m.enabled) &&
+        (!f.risks.length || f.risks.includes(m.risk)) &&
+        (!f.updatable || m.candidates.length > 0),
+    );
+  });
+  /** Counts per filter chip (over the updates that are not ignored). */
+  readonly counts = computed(() => {
+    const live = this.all().filter((m) => !m.ignored);
+    return {
+      low: live.filter((m) => m.risk === 'low').length,
+      medium: live.filter((m) => m.risk === 'medium').length,
+      high: live.filter((m) => m.risk === 'high').length,
+      updatable: live.filter((m) => m.candidates.length > 0).length,
+      disabled: live.filter((m) => !m.enabled).length,
+      ignored: this.all().length - live.length,
+    };
+  });
+  readonly filtered = computed(() => {
+    const f = this.filter();
+    return f.risks.length > 0 || f.updatable || f.hideDisabled || f.showIgnored;
+  });
   readonly allSelected = computed(() => {
     const sel = this.selected();
     const pickable = this.mods().filter((m) => this.chosen(m) !== null);
@@ -609,6 +779,34 @@ export class UpdatesPage {
       this.progress.set('');
       void this.nexus.refresh();
     }
+  }
+
+  setFilter(patch: Partial<UpdateFilter>) {
+    this.filter.update((f) => ({ ...f, ...patch }));
+    localStorage.setItem(FILTER_KEY, JSON.stringify(this.filter()));
+    this.dropHidden();
+  }
+
+  toggleRisk(r: UpdateRisk) {
+    const risks = this.filter().risks;
+    this.setFilter({ risks: risks.includes(r) ? risks.filter((x) => x !== r) : [...risks, r] });
+  }
+
+  resetFilter() {
+    this.setFilter({ risks: [], updatable: false, hideDisabled: false, showIgnored: false });
+  }
+
+  /** Selected rows that a filter hides are deselected (the button updates what you see). */
+  private dropHidden() {
+    const shown = new Set(this.mods().map((m) => m.index));
+    this.selected.update((s) => new Set([...s].filter((i) => shown.has(i))));
+  }
+
+  /** Why a row cannot be selected for updating ('' when it can). */
+  blocked(m: ModUpdate): string {
+    if (this.chosen(m) !== null) return '';
+    if (!m.filesKnown) return 'The file list of this mod is not loaded yet. Run "Check for updates" (or "Check all") to fetch it.';
+    return 'No file on Nexus matches the installed one (no update link from the author, no file with the same name, no single main file). Pick the file on the Nexus page (↗) and install it by hand.';
   }
 
   chosen(m: ModUpdate): number | null {
