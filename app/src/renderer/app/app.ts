@@ -88,17 +88,6 @@ const PAGES: { id: Page; label: string }[] = [
             {{ s.activeCount }} active · {{ s.stats.files.toLocaleString() }} files ·
             {{ s.stats.conflictedFiles.toLocaleString() }} conflicts · opened in {{ s.stats.totalMs.toFixed(0) }} ms
           </span>
-          <button
-            class="st-button icon"
-            [class.ghost]="!ws.terminalOpen()"
-            [class.primary]="ws.terminalOpen()"
-            [attr.aria-pressed]="ws.terminalOpen()"
-            title="Terminal in the instance folder"
-            aria-label="Terminal"
-            (click)="toggleTerminal()"
-          >
-            <span class="st-icon" style="--icon: var(--st-icon-terminal)"></span>
-          </button>
         } @else {
           <div class="logo" aria-label="S.T.R.I.P.T.E.A.S.E."></div>
           <strong class="brand">S.T.R.I.P.T.E.A.S.E.</strong>
@@ -499,10 +488,6 @@ export class App {
   openSettings() {
     // Loaded on first use (keeps the start bundle small).
     void import('./settings-dialog').then((m) => this.dialogs.open(m.SettingsDialog));
-  }
-
-  toggleTerminal() {
-    this.ws.terminalOpen.update((o) => !o);
   }
 
   async close() {

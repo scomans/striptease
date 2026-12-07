@@ -4,6 +4,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  afterNextRender,
   ElementRef,
   effect,
   inject,
@@ -30,14 +31,12 @@ import { Workspace } from './workspace';
     @if (open()) {
       <div class="grip" title="Drag to resize" (pointerdown)="startResize($event)" (dblclick)="height.set(null)"></div>
     }
-    <div class="bar">
-      <button
-        class="st-button ghost toggle"
-        [attr.aria-expanded]="open()"
-        [title]="open() ? 'Hide terminal' : 'Show terminal'"
-        (click)="ws.terminalOpen.set(!open())"
-      >
+    <!-- The whole bar opens and closes the terminal (see the constructor); the button is
+         its keyboard access. -->
+    <div #bar class="bar" [title]="open() ? 'Hide terminal' : 'Show terminal'">
+      <button class="toggle" type="button" [attr.aria-expanded]="open()" (click)="$event.stopPropagation(); toggle()">
         <span class="chevron" aria-hidden="true">{{ open() ? '▾' : '▸' }}</span>
+        <span class="st-icon" style="--icon: var(--st-icon-terminal)" aria-hidden="true"></span>
         <strong>Terminal</strong>
       </button>
       <span class="muted mono">{{ cwd() }}</span>
@@ -45,11 +44,11 @@ import { Workspace } from './workspace';
       @if (ws.cli(); as cli) {
         @if (!cli.found) {
           <span class="warn">Claude Code is not installed.</span>
-          <button class="st-button" (click)="openInstallPage(cli.installUrl)">Installation guide</button>
+          <button class="st-button" (click)="$event.stopPropagation(); openInstallPage(cli.installUrl)">Installation guide</button>
         }
       }
       @if (exited()) {
-        <button class="st-button" (click)="restart()">New shell</button>
+        <button class="st-button" (click)="$event.stopPropagation(); restart()">New shell</button>
       }
     </div>
     <div class="term" #host></div>
@@ -92,9 +91,23 @@ import { Workspace } from './workspace';
     :host(.closed) .term {
       display: none;
     }
+    .bar {
+      cursor: pointer;
+      user-select: none;
+    }
+    .bar:hover {
+      background: var(--st-color-row-hover);
+    }
     .toggle {
+      display: inline-flex;
+      align-items: center;
       gap: 6px;
-      margin-left: calc(-1 * var(--st-space-2));
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
     }
     .chevron {
       width: 1em;
@@ -119,6 +132,11 @@ export class TerminalPanel {
 
   readonly exited = signal(false);
   readonly open = this.ws.terminalOpen;
+  private readonly bar = viewChild.required<ElementRef<HTMLDivElement>>('bar');
+
+  toggle() {
+    this.open.update((o) => !o);
+  }
   /** Height set by dragging the top edge (`null`: the default share of the window). */
   readonly height = signal<number | null>(loadHeight());
   private term?: Terminal;
@@ -130,6 +148,8 @@ export class TerminalPanel {
 
   constructor() {
     const resize = new ResizeObserver(() => this.resize());
+    // A click anywhere on the bar toggles (its buttons stop their clicks).
+    afterNextRender(() => this.bar().nativeElement.addEventListener('click', () => this.toggle()));
     // The bar is always there; the shell starts when the terminal is first opened.
     effect(() => {
       const req = this.ws.terminalRequest();
