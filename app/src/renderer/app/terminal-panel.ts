@@ -49,7 +49,14 @@ import { Workspace } from './workspace';
       @if (exited()) {
         <button class="st-button" (click)="$event.stopPropagation(); restart()">New shell</button>
       }
-      <span class="chevron" aria-hidden="true">{{ open() ? '▾' : '▴' }}</span>
+      <button
+        class="st-button ghost st-claude"
+        type="button"
+        title="Starts Claude Code in the terminal (or goes to it, when it already runs)"
+        (click)="$event.stopPropagation(); ws.runInTerminal('')"
+      >
+        Claude
+      </button>
     </div>
     <div class="term" #host></div>
   `,
@@ -109,10 +116,6 @@ import { Workspace } from './workspace';
       font: inherit;
       cursor: pointer;
     }
-    .chevron {
-      width: 1em;
-      text-align: center;
-    }
     .warn {
       color: var(--st-color-warning);
     }
@@ -158,7 +161,16 @@ export class TerminalPanel {
         void this.ensure().then(async () => {
           if (req && req.seq !== this.lastSeq) {
             this.lastSeq = req.seq;
-            if (req.command) await this.send(req.command + '\r');
+            const t = await this.terminals.ready;
+            if (req.claude !== undefined && this.id !== undefined && (await t.claudeRunning(this.id))) {
+              // Claude Code is open: the command goes to its prompt (Enter separately, so it
+              // is not taken as part of a paste).
+              if (req.claude) {
+                await this.send(req.claude);
+                await new Promise((r) => setTimeout(r, 150));
+                await this.send('\r');
+              }
+            } else if (req.command) await this.send(req.command + '\r');
           }
           this.term?.focus();
         });

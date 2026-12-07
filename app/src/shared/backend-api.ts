@@ -397,6 +397,8 @@ export type TerminalApi = {
   write(id: number, data: string): void;
   resize(id: number, cols: number, rows: number): void;
   kill(id: number): void;
+  /** Whether Claude Code runs in the foreground of the terminal (false where unknown). */
+  claudeRunning(id: number): boolean;
 };
 
 /** Events on the terminal port: `{ t: 'pty', id, event }`. */

@@ -753,6 +753,13 @@ export interface PtyEvent {
   exitCode?: number
 }
 
+/**
+ * The program the shell runs in the foreground of a terminal: its command line and
+ * executable. Empty while the shell itself waits for input, or where this is not known
+ * (Windows, or without `/proc`).
+ */
+export declare function ptyForeground(id: number): Array<string>
+
 /** Ends the process in the terminal (the `exit` event follows). */
 export declare function ptyKill(id: number): void
 

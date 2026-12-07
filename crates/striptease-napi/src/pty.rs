@@ -24,6 +24,8 @@ struct Pty {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
+    /// The shell's process id.
+    shell: Option<u32>,
 }
 
 static PTYS: LazyLock<Mutex<HashMap<u32, Arc<Mutex<Pty>>>>> =
@@ -98,6 +100,7 @@ pub fn pty_spawn(
     let mut reader = pair.master.try_clone_reader().map_err(err)?;
     let writer = pair.master.take_writer().map_err(err)?;
     let killer = child.clone_killer();
+    let shell = child.process_id();
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     PTYS.lock().map_err(err)?.insert(
         id,
@@ -105,6 +108,7 @@ pub fn pty_spawn(
             master: pair.master,
             writer,
             killer,
+            shell,
         })),
     );
 
@@ -181,6 +185,39 @@ pub fn pty_resize(id: u32, cols: u32, rows: u32) -> napi::Result<()> {
     let p = pty(id)?;
     let p = p.lock().map_err(err)?;
     p.master.resize(size(cols, rows)).map_err(err)
+}
+
+/// The program the shell runs in the foreground of a terminal: its command line and
+/// executable. Empty while the shell itself waits for input, or where this is not known
+/// (Windows, or without `/proc`).
+#[napi(catch_unwind)]
+pub fn pty_foreground(id: u32) -> napi::Result<Vec<String>> {
+    let p = pty(id)?;
+    let p = p.lock().map_err(err)?;
+    Ok(foreground(&p).unwrap_or_default())
+}
+
+#[cfg(unix)]
+fn foreground(p: &Pty) -> Option<Vec<String>> {
+    let leader = p.master.process_group_leader()?;
+    if p.shell == u32::try_from(leader).ok() {
+        return None;
+    }
+    let raw = std::fs::read(format!("/proc/{leader}/cmdline")).ok()?;
+    let mut out: Vec<String> = raw
+        .split(|b| *b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect();
+    if let Ok(exe) = std::fs::read_link(format!("/proc/{leader}/exe")) {
+        out.push(exe.to_string_lossy().into_owned());
+    }
+    Some(out)
+}
+
+#[cfg(not(unix))]
+fn foreground(_: &Pty) -> Option<Vec<String>> {
+    None
 }
 
 /// Ends the process in the terminal (the `exit` event follows).

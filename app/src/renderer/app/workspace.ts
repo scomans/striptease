@@ -11,7 +11,10 @@ export type Page = 'overview' | 'mods' | 'plugins' | 'skse' | 'updates' | 'execu
 /** A command for the terminal panel; `seq` makes repeated requests distinct. */
 export interface TerminalRequest {
   seq: number;
+  /** Typed into the shell. */
   command?: string;
+  /** With Claude Code already running in the terminal: typed into it instead (may be empty). */
+  claude?: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -192,7 +195,7 @@ export class Workspace {
       command = shellQuote(cli.path) + (claudeCommand ? ` ${shellArg(claudeCommand)}` : '');
     }
     this.terminalOpen.set(true);
-    this.terminalRequest.set({ seq: ++this.seq, command });
+    this.terminalRequest.set({ seq: ++this.seq, command, claude: claudeCommand });
   }
 
   reset(): void {
