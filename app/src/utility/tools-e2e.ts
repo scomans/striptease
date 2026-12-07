@@ -254,6 +254,18 @@ async function main() {
   check('masters of the plugin are not conflicts', !own.isError && !own.text.includes('"Base.esp"'), own.text.slice(0, 300));
   const rd = await call('record_diff', { instanceDir: dir, formKey: '000900:Base.esp' });
   check('record_diff over MCP (subrecord level)', !rd.isError && rd.text.includes('DATA'), rd.text.slice(0, 400));
+  // Field level when the Mutagen helper is built (sidecar/striptease-records/publish).
+  const helper = (await native.recordsHelperStatus()) as { path: string | null; ok: boolean; error: string | null };
+  if (helper.path) {
+    check('Mutagen helper answers', helper.ok, helper);
+    const fields = (rd.json['fields'] ?? null) as { fields?: { path: string; values: Record<string, string> }[] } | null;
+    const damage = fields?.fields?.find((f) => f.path === 'BasicStats.Damage');
+    check(
+      'record_diff field level: BasicStats.Damage 10 vs 12',
+      damage?.values['Base.esp'] === '10' && damage?.values['Patch.esp'] === '12',
+      rd.text.slice(0, 600),
+    );
+  } else console.log('skip Mutagen helper checks (not built)');
 
   // run_tool: the user declines, then allows.
   const answerNext = async (text: string) => {

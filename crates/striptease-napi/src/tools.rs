@@ -957,6 +957,7 @@ pub fn record_diff(
                     "dataFolder": data_dir(&s.profile),
                     "plugins": containing,
                     "formKey": form.to_string(),
+                    "recordType": rust.record_type,
                 }),
             ))
         } else {
