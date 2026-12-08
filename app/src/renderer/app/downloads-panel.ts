@@ -162,8 +162,33 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
             >
               <div class="inc-line">
                 <span class="name">{{ queueName(q) }}</span>
-                <span class="muted small">{{ queueState(q) }}</span>
+                @if (q.status === 'waitingForNxm' && !nexus.premium()) {
+                  <button
+                    class="st-button ghost mini"
+                    title="Open the file page; click Mod Manager Download there"
+                    (click)="$event.stopPropagation(); openPage(q.pageUrl)"
+                  >
+                    Nexus
+                  </button>
+                }
+                @if (q.status === 'failed' || q.status === 'paused' || (q.status === 'waitingForNxm' && nexus.premium())) {
+                  <button
+                    class="st-button ghost mini"
+                    [title]="q.status === 'paused' ? 'Resume' : 'Try again'"
+                    (click)="$event.stopPropagation(); nexus.queueAction('resume', q.id)"
+                  >
+                    {{ q.status === 'paused' ? '▶' : '↻' }}
+                  </button>
+                }
+                <button
+                  class="st-button ghost mini"
+                  title="Cancel this download"
+                  (click)="$event.stopPropagation(); nexus.queueAction('cancel', q.id)"
+                >
+                  ✕
+                </button>
               </div>
+              <div class="muted small">{{ queueState(q) }}</div>
               @if (q.status === 'downloading' || q.status === 'paused' || q.status === 'queued') {
                 <div class="bar" [class.indeterminate]="q.status !== 'paused' && !q.total">
                   <div [style.width.%]="q.total ? (100 * q.bytes) / q.total : 0"></div>
@@ -188,10 +213,13 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
               (dblclick)="actions().install([d.file])"
             >
               <span class="kind">
-                @if (badge(d.kind); as b) {
+                @if (d.kind !== 'fomod' && badge(d.kind); as b) {
                   <span [class]="'badge ' + d.kind" [title]="b.title">{{ view().compact ? b.text.slice(0, 1) : b.text }}</span>
                 }
               </span>
+              @if (d.kind === 'fomod') {
+                <span class="dot fomod" title="Has a FOMOD installer"></span>
+              }
               @for (t of rowTags(d); track t.id) {
                 <span class="dot" [style.background]="t.color || 'var(--st-color-fg-muted)'" [title]="t.name"></span>
               }
@@ -298,7 +326,7 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
     }
     .inc-line {
       display: flex;
-      align-items: baseline;
+      align-items: center;
       gap: var(--st-space-2);
     }
     .inc-line .name {
@@ -306,6 +334,12 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+    .st-button.mini {
+      height: 20px;
+      min-width: 20px;
+      padding: 0 5px;
+      font-size: var(--st-font-size-small);
     }
     .inc.failed .small {
       color: var(--st-color-danger);
@@ -355,9 +389,13 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
     .row.installed .name {
       color: var(--st-color-fg-muted);
     }
+    /* BAIN and the warning badges; FOMOD is a dot next to the tag dots. */
     .kind {
-      width: 44px;
+      width: 34px;
       flex: none;
+    }
+    .dot.fomod {
+      background: var(--st-color-info);
     }
     .badge {
       font-size: 10px;
@@ -365,9 +403,6 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
       border-radius: 8px;
       background: var(--st-color-surface-2);
       color: var(--st-color-fg-muted);
-    }
-    .badge.fomod {
-      color: var(--st-color-info);
     }
     .badge.bain {
       color: var(--st-color-success);
