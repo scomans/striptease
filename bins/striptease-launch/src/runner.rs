@@ -120,6 +120,30 @@ fn umu_plan(
     }
 }
 
+/// What Steam passes so Proton maps the game's library to drive `S:`. Steam writes the
+/// game's registry entries (`Installed Path`) with that drive, and Proton removes the
+/// drive again when a run lacks these variables, so tools reading the registry (Pandora)
+/// would find no game.
+fn game_drive_env(game: &Path, compat: &Path) -> Vec<(String, String)> {
+    // <library>/steamapps/compatdata/<appid>
+    let Some(steamapps) = compat.parent().and_then(Path::parent) else {
+        return Vec::new();
+    };
+    if steamapps.file_name().is_none_or(|n| n != "steamapps") || !game.starts_with(steamapps) {
+        return Vec::new();
+    }
+    vec![
+        (
+            "STEAM_COMPAT_INSTALL_PATH".into(),
+            game.to_string_lossy().into_owned(),
+        ),
+        (
+            "STEAM_COMPAT_LIBRARY_PATHS".into(),
+            steamapps.to_string_lossy().into_owned(),
+        ),
+    ]
+}
+
 /// How to run `exe` for this game install. `steam_app_id` overrides the app id passed
 /// to Proton (e.g. tools that need their own).
 pub fn plan(
@@ -145,21 +169,21 @@ pub fn plan(
                 exe.to_string_lossy().into_owned(),
             ];
             program.extend(args.iter().cloned());
-            Ok(RunPlan {
-                program,
-                env: vec![
-                    (
-                        "STEAM_COMPAT_DATA_PATH".into(),
-                        compat.to_string_lossy().into_owned(),
-                    ),
-                    (
-                        "STEAM_COMPAT_CLIENT_INSTALL_PATH".into(),
-                        steam_root()?.to_string_lossy().into_owned(),
-                    ),
-                    ("SteamAppId".into(), appid.to_string()),
-                    ("SteamGameId".into(), appid.to_string()),
-                ],
-            })
+            let mut env = vec![
+                (
+                    "STEAM_COMPAT_DATA_PATH".into(),
+                    compat.to_string_lossy().into_owned(),
+                ),
+                (
+                    "STEAM_COMPAT_CLIENT_INSTALL_PATH".into(),
+                    steam_root()?.to_string_lossy().into_owned(),
+                ),
+                ("STEAM_COMPAT_APP_ID".into(), appid.to_string()),
+                ("SteamAppId".into(), appid.to_string()),
+                ("SteamGameId".into(), appid.to_string()),
+            ];
+            env.extend(game_drive_env(&install.path, compat));
+            Ok(RunPlan { program, env })
         }
         Runner::Heroic {
             prefix,
@@ -225,6 +249,30 @@ pub fn plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_the_game_library_drive() {
+        let compat = Path::new("/lib/steamapps/compatdata/489830");
+        let env = game_drive_env(
+            Path::new("/lib/steamapps/common/Skyrim Special Edition"),
+            compat,
+        );
+        assert_eq!(
+            env,
+            [
+                (
+                    "STEAM_COMPAT_INSTALL_PATH".to_string(),
+                    "/lib/steamapps/common/Skyrim Special Edition".to_string()
+                ),
+                (
+                    "STEAM_COMPAT_LIBRARY_PATHS".to_string(),
+                    "/lib/steamapps".to_string()
+                ),
+            ]
+        );
+        // A game outside the prefix's library gets no drive.
+        assert!(game_drive_env(Path::new("/other/Skyrim"), compat).is_empty());
+    }
 
     #[test]
     fn reads_compat_tool_mapping() {
