@@ -231,6 +231,11 @@ const EMPTY: Executable = {
     .bad {
       color: var(--st-color-danger);
     }
+    /* Angular drops the whitespace between the title and the badges. */
+    .exe-main .st-badge {
+      margin-left: var(--st-space-2);
+      vertical-align: 1px;
+    }
     .st-badge.bad {
       background: color-mix(in srgb, var(--st-color-danger) 25%, transparent);
       color: var(--st-color-fg);
