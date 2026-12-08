@@ -5,6 +5,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  type ElementRef,
   HostListener,
   type Type,
   computed,
@@ -19,6 +20,7 @@ import type { StartMode } from '../../shared/app-api';
 import type { Executable, LaunchInfo, OpenResult } from '../../shared/backend-api';
 import { AiQuestions } from './ai-questions';
 import { type BenchResult, BenchPage } from './bench-page';
+import { ContextMenu, type MenuEntry } from './context-menu';
 import { Dialogs } from './dialogs';
 import { ExecutablesPage } from './executables-page';
 import { InstancesPage } from './instances-page';
@@ -61,6 +63,7 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
     NgComponentOutlet,
     AiQuestions,
     TerminalPanel,
+    ContextMenu,
   ],
   template: `
     <header class="appbar">
@@ -104,18 +107,46 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
         </button>
       </div>
       @if (session()) {
-        <nav class="tabs">
-          @for (p of tabs(); track p.id) {
-            <button class="tab" [class.active]="ws.page() === p.id" (click)="ws.page.set(p.id)">
-              {{ p.label }}
-              @if (p.id === 'changes' && pendingCount()) {
-                <span class="st-badge pending" [title]="pendingCount() + ' change sets wait for approval'">{{ pendingCount() }}</span>
+        <nav class="tabs" #nav>
+          <!-- Invisible copy of all tabs: their widths decide how many fit (see fitTabs). -->
+          <div class="measure" aria-hidden="true" #measure>
+            @for (p of tabs(); track p.id) {
+              <span class="tab"
+                >{{ p.label }}
+                @if (p.id === 'changes' && pendingCount()) {
+                  <span class="st-badge pending">{{ pendingCount() }}</span>
+                }
+              </span>
+            }
+          </div>
+          @for (p of tabs(); track p.id; let i = $index) {
+            @if (i < fitCount()) {
+              <button class="tab" [class.active]="ws.page() === p.id" (click)="ws.page.set(p.id)">
+                {{ p.label }}
+                @if (p.id === 'changes' && pendingCount()) {
+                  <span class="st-badge pending" [title]="pendingCount() + ' change sets wait for approval'">{{ pendingCount() }}</span>
+                }
+              </button>
+            }
+          }
+          @if (overflowTabs().length) {
+            <button
+              class="tab more"
+              [class.active]="overflowActive()"
+              [title]="'More pages: ' + overflowLabels()"
+              aria-label="More pages"
+              (click)="openTabsMenu($event)"
+            >
+              ⋯
+              @if (overflowPending()) {
+                <span class="st-badge pending">{{ pendingCount() }}</span>
               }
             </button>
           }
           <span class="st-spacer"></span>
           @if (defaultExe(); as exe) {
             <button
+              #run
               class="st-button primary run"
               [disabled]="exe.exists === false || !!running() || starting()"
               [title]="
@@ -132,6 +163,9 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
             </button>
           }
         </nav>
+        @if (tabsMenu(); as m) {
+          <st-context-menu menuId="pages" [entries]="tabsMenuEntries()" [at]="m" (closed)="tabsMenu.set(null)" />
+        }
       }
     </header>
     @if (error()) {
@@ -306,12 +340,30 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
       min-height: 0;
     }
     .tabs {
+      position: relative;
       display: flex;
       align-items: flex-end;
       gap: 2px;
       padding: 0 var(--st-space-2);
-      overflow-x: auto;
-      scrollbar-width: none;
+      /* Tabs that do not fit go to the "⋯" menu; the start button always stays. */
+      overflow: hidden;
+    }
+    .measure {
+      position: absolute;
+      top: 0;
+      left: 0;
+      display: flex;
+      gap: 2px;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .tab.more {
+      letter-spacing: 1px;
+    }
+    @media (max-width: 1100px) {
+      .tab {
+        padding: 0 var(--st-space-2);
+      }
     }
     .analyzing {
       margin-right: var(--st-space-3);
@@ -319,6 +371,7 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
     }
     .tab {
       display: inline-flex;
+      flex: none;
       align-items: center;
       height: 32px;
       padding: 0 var(--st-space-3);
@@ -413,7 +466,70 @@ export class App {
     });
   });
 
+  private readonly navEl = viewChild<ElementRef<HTMLElement>>('nav');
+  private readonly measureEl = viewChild<ElementRef<HTMLElement>>('measure');
+  private readonly runEl = viewChild<ElementRef<HTMLElement>>('run');
+  /** How many header tabs fit next to the start button; the rest are in the "⋯" menu. */
+  readonly fitCount = signal(Number.POSITIVE_INFINITY);
+  readonly overflowTabs = computed(() => this.tabs().slice(this.fitCount()));
+  readonly overflowActive = computed(() => this.overflowTabs().some((p) => p.id === this.ws.page()));
+  readonly overflowPending = computed(() => !!this.pendingCount() && this.overflowTabs().some((p) => p.id === 'changes'));
+  readonly overflowLabels = computed(() =>
+    this.overflowTabs()
+      .map((p) => p.label)
+      .join(', '),
+  );
+  readonly tabsMenu = signal<{ x: number; y: number } | null>(null);
+  readonly tabsMenuEntries = computed<MenuEntry[]>(() =>
+    this.overflowTabs().map((p) => ({
+      id: p.id,
+      label:
+        (p.id === this.ws.page() ? '✓ ' : '') + p.label + (p.id === 'changes' && this.pendingCount() ? ` (${this.pendingCount()})` : ''),
+      run: () => this.ws.page.set(p.id),
+    })),
+  );
+
+  openTabsMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    this.tabsMenu.set({ x: r.left, y: r.bottom });
+  }
+
+  /** Counts the tabs that fit, from the widths of the invisible copy. */
+  private fitTabs() {
+    const nav = this.navEl()?.nativeElement;
+    const measure = this.measureEl()?.nativeElement;
+    if (!nav || !measure) return;
+    const gap = 2;
+    const widths = [...measure.children].map((c) => (c as HTMLElement).offsetWidth);
+    const css = getComputedStyle(nav);
+    const run = this.runEl()?.nativeElement;
+    const runCss = run ? getComputedStyle(run) : null;
+    const runWidth = run && runCss ? run.offsetWidth + parseFloat(runCss.marginLeft) + parseFloat(runCss.marginRight) : 0;
+    const avail = nav.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - runWidth;
+    const used = (k: number) => widths.slice(0, k).reduce((a, b) => a + b, 0) + Math.max(0, k - 1) * gap;
+    if (used(widths.length) <= avail) {
+      this.fitCount.set(widths.length);
+      return;
+    }
+    const more = 48;
+    let k = widths.length;
+    while (k > 0 && used(k) + gap + more > avail) k--;
+    this.fitCount.set(k);
+  }
+
   constructor() {
+    // Header tabs: recount when the window, the tab set or the start button changes size.
+    effect((onCleanup) => {
+      const nav = this.navEl()?.nativeElement;
+      const measure = this.measureEl()?.nativeElement;
+      if (!nav || !measure) return;
+      const ro = new ResizeObserver(() => this.fitTabs());
+      ro.observe(nav);
+      ro.observe(measure);
+      const run = this.runEl()?.nativeElement;
+      if (run) ro.observe(run);
+      onCleanup(() => ro.disconnect());
+    });
     this.nexus.start();
     effect(() => {
       const page = this.ws.page();
