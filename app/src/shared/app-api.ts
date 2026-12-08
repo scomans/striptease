@@ -13,6 +13,37 @@ export interface AppSettings {
   /** Accent color (`#rrggbb`) that overrides the theme's; `null` keeps the theme's. */
   accent: string | null;
   lastInstance: string | null;
+  /** Interface preferences (PLAN Phase 8): columns, menus, shortcuts, tabs, small toggles. */
+  ui?: UiPrefs;
+}
+
+/** A mod list column: id, shown or not, width in px (`null`: the default). */
+export interface ColumnPref {
+  id: string;
+  visible: boolean;
+  width: number | null;
+}
+
+/** Layout of a context menu: entry ids in order, each placed at the top level, in a named submenu, or under "More". */
+export interface MenuPref {
+  order: string[];
+  /** Entry id → submenu name (`''`: top level). Hidden entries go to the "More" submenu; nothing is removed. */
+  placement: Record<string, string>;
+}
+
+export interface UiPrefs {
+  /** Page tabs not shown in the header. */
+  hiddenTabs?: string[];
+  /** Hide the Updates tab while no update is known. */
+  hideIdleUpdates?: boolean;
+  /** Hide the Changes tab while nothing waits for approval. */
+  hideIdleChanges?: boolean;
+  /** Warn when the overwrite folder has files (Overview and before starting the game). */
+  overwriteWarning?: boolean;
+  modColumns?: ColumnPref[];
+  menus?: Record<string, MenuPref>;
+  /** Action id → key combination (e.g. `Ctrl+Shift+G`; `''` = none). */
+  shortcuts?: Record<string, string>;
 }
 
 export interface ThemeInfo {

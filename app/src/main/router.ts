@@ -6,7 +6,7 @@ import { isAbsolute } from 'node:path';
 import { BrowserWindow, type OpenDialogOptions, app, dialog, shell } from 'electron';
 import { z } from 'zod';
 
-import type { StartMode } from '../shared/app-api';
+import type { StartMode, UiPrefs } from '../shared/app-api';
 import type { Themes } from './protocols';
 import type { InstanceStore, SettingsStore } from './store';
 
@@ -75,6 +75,19 @@ export function createRouter(deps: RouterDeps) {
       if (err) throw new Error(err);
     }),
 
+    /**
+     * Opens a text file (logs, INIs, …) in the user's editor. Only text extensions: the
+     * file manager would run anything else (programs, scripts).
+     */
+    openTextFile: t.procedure.input(z.string()).mutation(async ({ input }) => {
+      const ext = input.toLowerCase().split('.').at(-1) ?? '';
+      const text = ['log', 'txt', 'ini', 'json', 'xml', 'toml', 'yaml', 'yml', 'md', 'cfg', 'psc', 'csv'];
+      if (!isAbsolute(input) || !text.includes(ext) || !statSync(input, { throwIfNoEntry: false })?.isFile())
+        throw new Error(`not a text file: ${input}`);
+      const err = await shell.openPath(input);
+      if (err) throw new Error(err);
+    }),
+
     /** Opens a link the user clicked in the terminal in the system browser. */
     openLink: t.procedure.input(z.string().url()).mutation(async ({ input }) => {
       const protocol = new URL(input).protocol;
@@ -103,6 +116,8 @@ export function createRouter(deps: RouterDeps) {
             .nullable(),
         )
         .mutation(({ input }) => deps.settings.update({ accent: input })),
+      /** Interface preferences; replaced as a whole (the renderer owns the shape). */
+      setUi: t.procedure.input(z.record(z.string(), z.unknown())).mutation(({ input }) => deps.settings.update({ ui: input as UiPrefs })),
     }),
 
     themes: t.router({

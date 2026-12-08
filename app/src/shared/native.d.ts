@@ -21,6 +21,34 @@ export declare function allTags(handle: number): Array<TagCount>
 export declare function analyzeSession(handle: number, masterlist?: string | undefined | null, prelude?: string | undefined | null, language?: string | undefined | null, force?: boolean | undefined | null): Promise<unknown>
 
 /**
+ * Files inside one archive whose path contains `filter` (Archives tab), in archive
+ * order.
+ */
+export declare function archiveFiles(handle: number, name: string, filter: string, limit: number): Array<string>
+
+export interface ArchiveRow {
+  name: string
+  path: string
+  /** Mod providing the archive (`null`: the game's Data folder). */
+  modName?: string
+  /** Plugin that loads it (`null`: listed in the game INI, or does not load). */
+  plugin?: string
+  loaded: boolean
+  overridden: boolean
+  /** Load position among the loaded archives. */
+  order?: number
+  version: number
+  compressed: boolean
+  files: number
+  /** Files it provides that win against another archive or are not overridden. */
+  winning: number
+  /** Files overridden by a later archive or a loose file. */
+  losing: number
+  size: number
+  error?: string
+}
+
+/**
  * Saves a named backup of the profile (mod and plugin order, profile INIs, separator
  * layout, LOOT rules). Works while MO2 has the instance open: it only reads its files.
  */
@@ -45,6 +73,26 @@ export declare function backupsList(handle: number): unknown
 
 /** Synthetic list slice of `rows` × 64 bytes, used to measure IPC throughput. */
 export declare function benchSlice(rows: number): Buffer
+
+/** The instance's categories with usage counts. */
+export declare function categoriesList(handle: number): Array<CategoryRow>
+
+export interface CategoryInput {
+  id: number
+  name: string
+  parent: number
+}
+
+export interface CategoryRow {
+  id: number
+  name: string
+  /** `0` for top-level categories. */
+  parent: number
+  /** Mods with this category. */
+  mods: number
+  /** Mods with this as primary category. */
+  primary: number
+}
 
 /** Recent entries of the change history in the knowledge base (JSON). */
 export declare function changeHistory(handle: number, limit: number): unknown
@@ -128,6 +176,78 @@ export declare function createProfile(dir: string, name: string, template: strin
  * right behind it and become its block (`last` = the final member).
  */
 export declare function createSeparator(handle: number, name: string, before: number, members: Array<number>, group: boolean): Promise<EditResult>
+
+/** All archives of the profile with their load state (Archives tab). */
+export declare function dataArchives(handle: number): Array<ArchiveRow>
+
+/** Collapses every folder. */
+export declare function dataCollapseAll(handle: number): number
+
+/**
+ * Builds (or rebuilds after edits) the Data view of a session. The filter and the
+ * expanded folders are kept.
+ */
+export declare function dataOpen(handle: number): Promise<DataSummary>
+
+/**
+ * Preview of a file of the Data view, from its winner or from `origin` (a provider
+ * from [`data_providers`]).
+ */
+export declare function dataPreview(handle: number, path: string, origin: number | undefined | null, maxDim: number): Promise<FilePreview>
+
+export interface DataProvider {
+  name: string
+  /** `mod`, `archive`, `game`, `overwrite`. */
+  kind: string
+  archiveMod?: string
+  /** Origin in the view (pass to `dataPreview`). */
+  origin: number
+  wins: boolean
+}
+
+/** Who provides a file, lowest priority first (the last one wins). */
+export declare function dataProviders(handle: number, path: string): Array<DataProvider>
+
+export interface DataRow {
+  path: string
+  name: string
+  depth: number
+  isDir: boolean
+  expanded: boolean
+  /** Folders: number of entries. */
+  children: number
+  /** Files: what wins (mod, archive, `Game Data folder`, `Overwrite`). */
+  winner?: string
+  /** `mod`, `archive`, `game`, `overwrite`. */
+  winnerKind?: string
+  /** For archives: the mod providing the archive. */
+  archiveMod?: string
+  /** Number of providers (files). */
+  providers: number
+}
+
+/** Rows `start..start+count` of the Data view. */
+export declare function dataRows(handle: number, start: number, count: number): Array<DataRow>
+
+/**
+ * Sets the filter of the Data view: `text` (file name, or path when it contains `/`),
+ * only conflicting files, `source` (`loose` / `archive`: what wins) and `origin` (a
+ * provider's name: mod, archive or `Data`). Returns the number of rows.
+ */
+export declare function dataSetView(handle: number, text: string, conflictsOnly: boolean, source: string, origin?: string | undefined | null): number
+
+export interface DataSummary {
+  files: number
+  archives: number
+  loadedArchives: number
+  archiveFiles: number
+  buildMs: number
+  /** Visible rows with the current filter. */
+  count: number
+}
+
+/** Expands or collapses a folder. Returns the number of rows. */
+export declare function dataToggle(handle: number, path: string, expanded: boolean): number
 
 /**
  * Suggested executables for the game: SKSE/SKSEVR loader first (the default), then the
@@ -265,6 +385,29 @@ export interface EditResult {
   /** Rows in the whole list. */
   modCount: number
   activeCount: number
+}
+
+export interface FilePreview {
+  /** `text`, `image`, `texture`, `mesh`, `audio`, `binary`. */
+  kind: string
+  name: string
+  size: number
+  /** Where the bytes came from (file path, or `archive.bsa: path`). */
+  source: string
+  text?: string
+  truncated: boolean
+  /** `data:` URL for images, textures (PNG) and audio. */
+  url?: string
+  width: number
+  height: number
+  /** Texture or mesh details. */
+  info?: any
+  /** Mesh: little-endian f32 positions (x, y, z), base64. */
+  positions?: string
+  /** Mesh: little-endian u32 triangle indices, base64. */
+  indices?: string
+  /** Why there is no preview (e.g. ffmpeg missing for XWM audio). */
+  note?: string
 }
 
 export declare function fomodClose(id: number): void
@@ -442,6 +585,9 @@ export declare function mo2ImprovedPins(handle: number): Array<string>
 /** MO2 Improved snapshots waiting for the one-time import offer (0 once answered). */
 export declare function mo2ImprovedSnapshotsOffer(handle: number): number
 
+/** Category ids of a mod (primary first). */
+export declare function modCategories(handle: number, index: number): Array<number>
+
 /**
  * Conflicting files of a mod (by full-list index): `kind` = `all`, `winning` or
  * `losing`; `filter` matches the path. Sorted by path.
@@ -458,6 +604,35 @@ export interface ModConflicts {
 
 /** Everything known about one mod (JSON, see `ModDetails` in TypeScript). */
 export declare function modDetails(handle: number, index: number): unknown
+
+export interface ModFile {
+  path: string
+  size: number
+  /** Hidden from the game (`.mohidden`). */
+  hidden: boolean
+  /** `win`, `lose` (conflicts), `none`, or `inactive` (mod disabled or file hidden). */
+  state: string
+  /** Who wins this file (when it loses). */
+  winner?: string
+}
+
+export interface ModFilePage {
+  total: number
+  hidden: number
+  files: Array<ModFile>
+}
+
+/** Absolute path of a file inside a mod (to open it in another program). */
+export declare function modFilePath(handle: number, index: number, path: string): string
+
+/** Preview of a file inside a mod (also hidden files and files of disabled mods). */
+export declare function modFilePreview(handle: number, index: number, path: string, maxDim: number): Promise<FilePreview>
+
+/**
+ * Files of a mod: `filter` matches the path, `exts` (comma separated, e.g. `ini` or
+ * `png,jpg,dds`) the extension; hidden files only with `show_hidden`.
+ */
+export declare function modFiles(handle: number, index: number, filter: string, exts: string, showHidden: boolean, offset: number, limit: number): Promise<ModFilePage>
 
 /** Number of mods per flag bit (index = bit position). */
 export declare function modFlagCounts(handle: number): Array<number>
@@ -531,6 +706,9 @@ export interface ModRow {
 
 /** Rows `start..start+count` of the filtered mod list. */
 export declare function modRows(handle: number, start: number, count: number): Array<ModRow>
+
+/** The innermost separator (display name, without `_separator`) of each named mod. */
+export declare function modSeparators(handle: number, names: Array<string>): Array<string | undefined | null>
 
 export declare const enum ModState {
   Enabled = 'Enabled',
@@ -884,11 +1062,78 @@ export interface RestoreParts {
 export declare function revealMod(handle: number, index: number): number | null
 
 /**
+ * Writes `categories.dat`. Lines of the old format (`id|name|nexusIds|parent`) keep
+ * their Nexus ids.
+ */
+export declare function saveCategories(handle: number, categories: Array<CategoryInput>): Promise<EditResult>
+
+/** Header, screenshot and plugin status of one save. */
+export declare function saveDetails(handle: number, file: string): Promise<SaveDetails>
+
+export interface SaveDetails {
+  header: any
+  /** Screenshot as a PNG `data:` URL. */
+  screenshot?: string
+  plugins: Array<SavePlugin>
+}
+
+/**
  * Saves the executables (`[customExecutables]`) and the profile's output mods
  * (`[custom_overwrites]`). `list` items: title, binary, arguments, workingDirectory,
  * steamAppId, hide, toolbar, outputMod.
  */
 export declare function saveExecutables(dir: string, profile: string, list: unknown[]): void
+
+export interface SaveList {
+  dir?: string
+  /** The profile has its own save folder. */
+  local: boolean
+  saves: Array<SaveRow>
+  /** SKSE co-saves without a save. */
+  orphanedCoSaves: number
+}
+
+export interface SavePlugin {
+  name: string
+  light: boolean
+  /**
+   * `active`, `inactive` (in the profile, not enabled), `disabledMod` (inside a
+   * disabled mod) or `missing`.
+   */
+  status: string
+  /** Mod providing the plugin. */
+  modName?: string
+  /** Full-list index of a disabled mod providing it. */
+  modIndex?: number
+}
+
+export interface SaveRow {
+  file: string
+  path: string
+  size: number
+  /** File modification time (Unix ms). */
+  modified: number
+  character: string
+  level: number
+  location: string
+  gameDate: string
+  race: string
+  /** 0 male, 1 female. */
+  sex: number
+  saveNumber: number
+  /** Time stored in the save (Unix ms; 0 if unknown). */
+  savedAt: number
+  plugins: number
+  lightPlugins: number
+  /** Plugins of the save the profile does not load. */
+  missing: number
+  /** The SKSE co-save (`.skse`) exists. */
+  coSave: boolean
+  error?: string
+}
+
+/** The profile's saves, newest first. */
+export declare function savesList(handle: number): Promise<SaveList>
 
 /**
  * Full-text search over mods (name, notes, tags), plugins and files (JSON, see
@@ -918,10 +1163,22 @@ export declare function sessionWhiteouts(handle: number): unknown
 export declare function setAllCollapsed(handle: number, collapsed: boolean): number
 
 /**
+ * Shows only mods of a category (`0`: mods without one; `null`: all). Returns the
+ * number of visible rows.
+ */
+export declare function setCategoryFilter(handle: number, id?: number | undefined | null): number
+
+/**
  * Collapses or expands separators/groups (full-list indices). Returns the number of
  * visible rows.
  */
 export declare function setCollapsed(handle: number, indices: Array<number>, collapsed: boolean): number
+
+/**
+ * Hides files from the game (renames them to `<name>.mohidden`, like MO2) or unhides
+ * them. The mod is scanned again.
+ */
+export declare function setFilesHidden(handle: number, index: number, paths: Array<string>, hidden: boolean): Promise<EditResult>
 
 /**
  * Focus mode: shows only the given mods and every mod in a file conflict with them.
@@ -940,6 +1197,9 @@ export declare function setGroup(handle: number, index: number, group: boolean):
 
 /** Stores the ignore patterns and rebuilds the conflict tree (no files are read again). */
 export declare function setIgnoredConflicts(handle: number, patterns: Array<string>): Promise<EditResult>
+
+/** Changes the categories of mods (writes their `meta.ini`). */
+export declare function setModCategories(handle: number, indices: Array<number>, ids: Array<number>, mode: string, primary?: number | undefined | null): Promise<EditResult>
 
 /**
  * Filters the mod list: `text` matches names, tags, notes and plugin names; `flags`
@@ -1107,6 +1367,9 @@ export declare function updateApplyProgress(): { running: boolean; done: number;
 
 /** Returns the addon version; used as a smoke test by the IPC layer. */
 export declare function version(): string
+
+/** Saves a text file of a mod (INI editor of the mod info dialog). The file must exist. */
+export declare function writeModFile(handle: number, index: number, path: string, text: string): Promise<void>
 
 /** Whether the session's instance can be edited right now (for the read-only banner). */
 export declare function writeStatus(handle: number): WriteStatus

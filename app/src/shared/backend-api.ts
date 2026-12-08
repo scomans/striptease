@@ -27,6 +27,19 @@ export type {
   TagCount,
   TreeEntry,
   WriteStatus,
+  ArchiveRow,
+  CategoryInput,
+  CategoryRow,
+  DataProvider,
+  DataRow,
+  DataSummary,
+  FilePreview,
+  ModFile,
+  ModFilePage,
+  SaveDetails,
+  SaveList,
+  SavePlugin,
+  SaveRow,
 } from './native';
 
 /** Mod list columns the backend can sort by (`priority` = MO2 order, keeps separators). */
@@ -454,6 +467,18 @@ export interface ToolRunRequest {
   params: Record<string, unknown>;
   /** Which installation (binary path); default: the first one found. */
   binary?: string;
+}
+
+/** Short analysis of a crash log (`crashSummary`). */
+export interface CrashSummary {
+  name: string;
+  path: string;
+  modified: number;
+  header: string[];
+  exception: string | null;
+  modules: { module: string; frames: number; firstFrame: number; mod: string | null }[];
+  plugins: { plugin: string; mentions: number; mod: string | null }[];
+  callStack: string[];
 }
 
 export interface LogFileInfo {
@@ -1295,6 +1320,47 @@ export type BackendApi = {
   importMo2ImprovedSnapshots(handle: number, accept: boolean): number;
 
   /** Synthetic slice of `rows` × 64 bytes for IPC throughput measurements. */
+  // Phase 8: Data tab, archives, file previews, mod files, saves, categories.
+  dataOpen(handle: number): Promise<N.DataSummary>;
+  dataSetView(handle: number, text: string, conflictsOnly: boolean, source: string, origin: string | null): number;
+  dataToggle(handle: number, path: string, expanded: boolean): number;
+  dataCollapseAll(handle: number): number;
+  dataRows(handle: number, start: number, count: number): N.DataRow[];
+  dataProviders(handle: number, path: string): N.DataProvider[];
+  dataArchives(handle: number): N.ArchiveRow[];
+  archiveFiles(handle: number, name: string, filter: string, limit: number): string[];
+  dataPreview(handle: number, path: string, origin: number | null, maxDim: number): Promise<N.FilePreview>;
+  modFiles(
+    handle: number,
+    index: number,
+    filter: string,
+    exts: string,
+    showHidden: boolean,
+    offset: number,
+    limit: number,
+  ): Promise<N.ModFilePage>;
+  modFilePath(handle: number, index: number, path: string): string;
+  modFilePreview(handle: number, index: number, path: string, maxDim: number): Promise<N.FilePreview>;
+  writeModFile(handle: number, index: number, path: string, text: string): Promise<void>;
+  setFilesHidden(handle: number, index: number, paths: string[], hidden: boolean): Promise<N.EditResult>;
+  savesList(handle: number): Promise<N.SaveList>;
+  saveDetails(handle: number, file: string): Promise<N.SaveDetails>;
+  categoriesList(handle: number): N.CategoryRow[];
+  modCategories(handle: number, index: number): number[];
+  setModCategories(
+    handle: number,
+    indices: number[],
+    ids: number[],
+    mode: 'set' | 'add' | 'remove',
+    primary: number | null,
+  ): Promise<N.EditResult>;
+  saveCategories(handle: number, categories: N.CategoryInput[]): Promise<N.EditResult>;
+  /** `null` = all, `0` = without category; returns the filtered row count. */
+  setCategoryFilter(handle: number, id: number | null): number;
+  /** Separator above each named mod (`null` if none). */
+  modSeparators(handle: number, names: string[]): (string | null)[];
+  crashSummary(handle: number, name: string | null): CrashSummary;
+
   benchSlice(rows: number): Uint8Array;
   mcpInfo(): McpInfo;
 };

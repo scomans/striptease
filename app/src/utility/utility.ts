@@ -4,6 +4,7 @@ import type { MessagePortMain } from 'electron';
 
 import type {
   ArchiveInspection,
+  CrashSummary,
   BackupInfo,
   BackupPreview,
   RestoreResult,
@@ -304,6 +305,30 @@ const api: BackendApi = {
   },
   mo2ImprovedSnapshotsOffer: (h) => native.mo2ImprovedSnapshotsOffer(h),
   importMo2ImprovedSnapshots: (h, accept) => native.importMo2ImprovedSnapshots(h, accept),
+
+  dataOpen: (h) => native.dataOpen(h),
+  dataSetView: (h, text, conflicts, source, origin) => native.dataSetView(h, text, conflicts, source, origin),
+  dataToggle: (h, path, expanded) => native.dataToggle(h, path, expanded),
+  dataCollapseAll: (h) => native.dataCollapseAll(h),
+  dataRows: (h, start, count) => native.dataRows(h, start, count),
+  dataProviders: (h, path) => native.dataProviders(h, path),
+  dataArchives: (h) => native.dataArchives(h),
+  archiveFiles: (h, name, filter, limit) => native.archiveFiles(h, name, filter, limit),
+  dataPreview: (h, path, origin, maxDim) => native.dataPreview(h, path, origin, maxDim),
+  modFiles: (h, i, filter, exts, hidden, offset, limit) => native.modFiles(h, i, filter, exts, hidden, offset, limit),
+  modFilePath: (h, i, path) => native.modFilePath(h, i, path),
+  modFilePreview: (h, i, path, maxDim) => native.modFilePreview(h, i, path, maxDim),
+  writeModFile: (h, i, path, text) => native.writeModFile(h, i, path, text),
+  setFilesHidden: edit(native.setFilesHidden),
+  savesList: (h) => native.savesList(h),
+  saveDetails: (h, file) => native.saveDetails(h, file),
+  categoriesList: (h) => native.categoriesList(h),
+  modCategories: (h, i) => native.modCategories(h, i),
+  setModCategories: edit(native.setModCategories),
+  saveCategories: edit(native.saveCategories),
+  setCategoryFilter: (h, id) => native.setCategoryFilter(h, id),
+  modSeparators: (h, names) => native.modSeparators(h, names).map((s) => s ?? null),
+  crashSummary: (h, name) => native.crashSummary(h, name) as CrashSummary,
 
   benchSlice: (rows) => new Uint8Array(native.benchSlice(rows)),
   mcpInfo: () => {

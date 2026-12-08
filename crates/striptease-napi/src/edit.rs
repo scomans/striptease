@@ -64,6 +64,8 @@ pub struct Shared {
     /// Mods with a FOMOD record (installed with the wizard, reconstructed, imported or
     /// marked by hand).
     pub fomod: RwLock<HashSet<String>>,
+    /// Category filter of the mod list (`Some(0)`: mods without a category).
+    pub category_filter: RwLock<Option<u32>>,
 }
 
 /// See [`Shared::plugin_pending`]: the base analysis and the written order
@@ -114,6 +116,7 @@ impl Shared {
             hover: Mutex::new(HashMap::new()),
             plugin_pending: Mutex::new(None),
             fomod: RwLock::new(crate::install::load_fomod_names(&p.instance.data_dir())),
+            category_filter: RwLock::new(None),
         }
     }
 

@@ -296,11 +296,12 @@ pub(crate) fn apply_mod_filter(s: &Session, text: &str, flags: u32) -> napi::Res
 /// separators hide their blocks; in focus mode only the focus set remains.
 fn filter_mods_ui(s: &Session, text: &str, flags: u32) -> napi::Result<Vec<u32>> {
     let focus = s.shared.focus.read().map_err(err)?.clone();
+    let category = *s.shared.category_filter.read().map_err(err)?;
     let sorted = {
         let key = &s.mod_sort.read().map_err(err)?.0;
         !key.is_empty() && key != "priority"
     };
-    if text.trim().is_empty() && flags == 0 && focus.is_none() && !sorted {
+    if text.trim().is_empty() && flags == 0 && focus.is_none() && !sorted && category.is_none() {
         let collapsed = s.shared.collapsed.read().map_err(err)?;
         let n = s.profile.mods.len();
         let mut out = Vec::with_capacity(n);
@@ -317,6 +318,17 @@ fn filter_mods_ui(s: &Session, text: &str, flags: u32) -> napi::Result<Vec<u32>>
         return Ok(out);
     }
     let mut v = filter_mods(s, text, flags)?;
+    if let Some(c) = category {
+        v.retain(|&i| {
+            let m = &s.profile.mods[i as usize];
+            !m.is_separator
+                && if c == 0 {
+                    m.meta.categories.is_empty()
+                } else {
+                    m.meta.categories.contains(&c)
+                }
+        });
+    }
     if let Some(f) = focus {
         v.retain(|&i| f.members.contains(&s.profile.mods[i as usize].name));
     }

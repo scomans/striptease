@@ -15,7 +15,20 @@ import type {
 } from '../../shared/backend-api';
 import { Backend } from './services';
 
-export type Page = 'overview' | 'mods' | 'plugins' | 'skse' | 'updates' | 'executables' | 'tools' | 'overwrite' | 'changes';
+export type Page =
+  | 'overview'
+  | 'mods'
+  | 'plugins'
+  | 'data'
+  | 'archives'
+  | 'saves'
+  | 'skse'
+  | 'logs'
+  | 'updates'
+  | 'executables'
+  | 'tools'
+  | 'overwrite'
+  | 'changes';
 
 /** A command for the terminal panel; `seq` makes repeated requests distinct. */
 export interface TerminalRequest {

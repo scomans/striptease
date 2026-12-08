@@ -480,11 +480,12 @@ pub fn rebuild_with(
     scans.push(overwrite);
     stats.scan_ms = ms(t2.elapsed());
 
+    let categories = instance.categories();
     assemble(
         instance,
         prev.profile.clone(),
         prev.profiles.clone(),
-        prev.categories.clone(),
+        categories,
         entries,
         metas,
         scans,

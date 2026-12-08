@@ -25,6 +25,7 @@ import { ModListPage } from './mod-list-page';
 import { OverviewPage } from './overview-page';
 import { OverwritePage } from './overwrite-page';
 import { PluginsPage } from './plugins-page';
+import { Prefs } from './prefs';
 import { ProfilesDialog, type ProfilesData } from './profiles-dialog';
 import { Backend, Themes, Trpc } from './services';
 import { SksePage } from './skse-page';
@@ -32,17 +33,32 @@ import { Nexus } from './nexus-service';
 import { TerminalPanel } from './terminal-panel';
 import { type Page, Workspace } from './workspace';
 
-const PAGES: { id: Page; label: string }[] = [
+export const PAGES: { id: Page; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'mods', label: 'Mods' },
   { id: 'plugins', label: 'Plugins' },
+  { id: 'data', label: 'Data' },
+  { id: 'archives', label: 'Archives' },
+  { id: 'saves', label: 'Saves' },
   { id: 'skse', label: 'SKSE' },
+  { id: 'logs', label: 'Logs' },
   { id: 'updates', label: 'Updates' },
   { id: 'executables', label: 'Run' },
   { id: 'tools', label: 'Tools' },
   { id: 'overwrite', label: 'Overwrite' },
   { id: 'changes', label: 'Changes' },
 ];
+
+/** Pages loaded on first use (keeps the start bundle small). */
+const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
+  data: () => import('./data-page').then((m) => m.DataPage),
+  archives: () => import('./archives-page').then((m) => m.ArchivesPage),
+  saves: () => import('./saves-page').then((m) => m.SavesPage),
+  logs: () => import('./logs-page').then((m) => m.LogsPage),
+  updates: () => import('./updates-page').then((m) => m.UpdatesPage),
+  tools: () => import('./tools-page').then((m) => m.ToolsPage),
+  changes: () => import('./changes-page').then((m) => m.ChangesPage),
+};
 
 @Component({
   selector: 'st-root',
@@ -100,7 +116,7 @@ const PAGES: { id: Page; label: string }[] = [
       </div>
       @if (session()) {
         <nav class="tabs">
-          @for (p of pages; track p.id) {
+          @for (p of tabs(); track p.id) {
             <button class="tab" [class.active]="ws.page() === p.id" (click)="ws.page.set(p.id)">
               {{ p.label }}
               @if (p.id === 'changes' && pendingCount()) {
@@ -180,24 +196,16 @@ const PAGES: { id: Page; label: string }[] = [
             @case ('skse') {
               <st-skse-page />
             }
-            @case ('updates') {
-              @if (updatesPage(); as c) {
-                <ng-container *ngComponentOutlet="c" />
-              }
-            }
+
             @case ('executables') {
               <st-executables-page />
             }
-            @case ('tools') {
-              @if (toolsPage(); as c) {
-                <ng-container *ngComponentOutlet="c" />
-              }
-            }
+
             @case ('overwrite') {
               <st-overwrite-page />
             }
-            @case ('changes') {
-              @if (changesPage(); as c) {
+            @default {
+              @if (lazyPages()[ws.page()]; as c) {
                 <ng-container *ngComponentOutlet="c" />
               }
             }
@@ -347,9 +355,9 @@ export class App {
   private readonly dialogs = inject(Dialogs);
 
   readonly ws = inject(Workspace);
+  readonly prefs = inject(Prefs);
   /** Polls the download queue and NXM link results (links from the browser). */
   readonly nexus = inject(Nexus);
-  readonly pages = PAGES;
   readonly mode = signal<StartMode | null>(null);
   readonly session = this.ws.session;
   readonly opening = signal('');
@@ -380,20 +388,34 @@ export class App {
 
   private selftest?: { t0: number; resolveFirstRows: () => void };
 
-  /** The Updates, Tools and Changes pages are loaded on first use (keeps the start bundle small). */
-  readonly updatesPage = signal<Type<unknown> | null>(null);
-  readonly toolsPage = signal<Type<unknown> | null>(null);
-  readonly changesPage = signal<Type<unknown> | null>(null);
+  /** Components of the pages in `LAZY` loaded so far. */
+  readonly lazyPages = signal<Partial<Record<Page, Type<unknown>>>>({});
+  /** Mods with a known update (for hiding an idle Updates tab). */
+  readonly updateCount = signal(0);
+  /** Header tabs without the ones hidden in the settings (the open page stays visible). */
+  readonly tabs = computed(() => {
+    const hidden = this.prefs.hiddenTabs();
+    const page = this.ws.page();
+    return PAGES.filter((p) => {
+      if (p.id === page) return true;
+      if (hidden.has(p.id)) return false;
+      if (p.id === 'updates' && this.prefs.hideIdleUpdates() && !this.updateCount()) return false;
+      if (p.id === 'changes' && this.prefs.hideIdleChanges() && !this.pendingCount() && !this.ws.ai()?.requested?.length) return false;
+      return true;
+    });
+  });
 
   constructor() {
     this.nexus.start();
     effect(() => {
-      if (this.ws.page() === 'updates' && !untracked(this.updatesPage))
-        void import('./updates-page').then((m) => this.updatesPage.set(m.UpdatesPage));
-      if (this.ws.page() === 'tools' && !untracked(this.toolsPage))
-        void import('./tools-page').then((m) => this.toolsPage.set(m.ToolsPage));
-      if (this.ws.page() === 'changes' && !untracked(this.changesPage))
-        void import('./changes-page').then((m) => this.changesPage.set(m.ChangesPage));
+      const page = this.ws.page();
+      const load = LAZY[page];
+      if (load && !untracked(this.lazyPages)[page]) void load().then((c) => this.lazyPages.update((m) => ({ ...m, [page]: c })));
+    });
+    effect(() => {
+      const s = this.session();
+      this.ws.editSeq();
+      if (s && this.prefs.hideIdleUpdates()) untracked(() => void this.loadUpdateCount(s.handle));
     });
     effect(() => {
       const s = this.session();
@@ -453,6 +475,15 @@ export class App {
     const info = await (await this.backend.ready).instanceInfo(s.instanceDir);
     const cur = this.session();
     if (cur?.handle === s.handle) this.session.set({ ...cur, profiles: info.profiles });
+  }
+
+  private async loadUpdateCount(handle: number) {
+    try {
+      const r = await (await this.backend.ready).nexusUpdates(handle, false);
+      if (this.session()?.handle === handle) this.updateCount.set(r.mods.length);
+    } catch {
+      this.updateCount.set(0);
+    }
   }
 
   private async loadDefaultExe(s: OpenResult | null) {

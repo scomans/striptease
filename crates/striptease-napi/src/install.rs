@@ -677,7 +677,7 @@ pub fn fomod_evaluate(id: u32, choices: Vec<GroupChoice>) -> napi::Result<Json> 
     })))
 }
 
-fn mime(path: &str) -> &'static str {
+pub(crate) fn mime(path: &str) -> &'static str {
     let l = path.to_lowercase();
     match l.rsplit('.').next().unwrap_or_default() {
         "png" => "image/png",
@@ -689,7 +689,7 @@ fn mime(path: &str) -> &'static str {
     }
 }
 
-fn base64(data: &[u8]) -> String {
+pub(crate) fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {
