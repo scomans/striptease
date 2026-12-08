@@ -1,11 +1,12 @@
 // Tools page (PLAN Phase 7), organized by task: clean plugins, run patchers, generate LOD,
-// build bodies, animations, free plugin slots, pack archives, edit plugins. Each task says
+// build bodies, animations, free plugin slots, pack archives, edit plugins, in one column
+// with a menu on the left to jump between them. Each task says
 // whether its tool is there (or where to get it), what will happen, and offers one clear
 // action. Below: recent activity in plain words, each entry with Undo.
 //
 // Loaded on first use (see app.ts).
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked } from '@angular/core';
 
 import type { LootPlugin, ToolCandidates, ToolDef, ToolRun, ToolRunRequest, ToolsInfo } from '../../shared/backend-api';
 import { Backend, Trpc } from './services';
@@ -22,69 +23,243 @@ interface ToolState {
   selector: 'st-tools-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [NgTemplateOutlet],
+  host: { '(scroll)': 'onScroll()' },
   template: `
     <div class="page">
-      <header>
-        <div>
-          <h1>Tools</h1>
-          <p class="muted">
-            Common modding jobs. Tools run inside the virtual Data folder; what they write lands in your mods and can be undone below.
-          </p>
-        </div>
-        <button class="st-button ghost" (click)="reload()">Refresh</button>
-      </header>
-
-      @if (running(); as r) {
-        <div class="running">
-          <span class="spinner"></span>
+      <nav class="jobs" aria-label="Jobs">
+        @for (j of jobs(); track j.id) {
+          <button type="button" class="job" [class.active]="active() === j.id" (click)="jump(j.id)">
+            <span class="dot" [class]="j.state"></span>
+            <span class="job-name">{{ j.title }}</span>
+            @if (j.count) {
+              <span class="count">{{ j.count }}</span>
+            }
+          </button>
+        }
+      </nav>
+      <div class="main">
+        <header>
           <div>
-            <strong>{{ toolName(r.tool) }} is running.</strong>
-            {{
-              waitsForUser(r) ? 'Work in its window and close it when you are done; the result is collected then.' : 'This takes a moment.'
-            }}
+            <h1>Tools</h1>
+            <p class="muted">
+              Common modding jobs. Tools run inside the virtual Data folder; what they write lands in your mods and can be undone below.
+            </p>
           </div>
-        </div>
-      }
-      @if (error()) {
-        <div class="st-banner">
-          {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
-        </div>
-      }
-      @if (readOnly()) {
-        <div class="st-banner warn">The instance is open in another program (e.g. MO2). Tools can only run when it is closed there.</div>
-      }
+          <button class="st-button ghost" (click)="reload()">Refresh</button>
+        </header>
 
-      <div class="grid">
-        <!-- Clean plugins -->
-        <section class="card">
-          <div class="card-head">
-            <h2>Clean dirty plugins</h2>
-            <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('xedit') }" />
+        @if (running(); as r) {
+          <div class="running">
+            <span class="spinner"></span>
+            <div>
+              <strong>{{ toolName(r.tool) }} is running.</strong>
+              {{
+                waitsForUser(r)
+                  ? 'Work in its window and close it when you are done; the result is collected then.'
+                  : 'This takes a moment.'
+              }}
+            </div>
           </div>
-          <p class="muted">
-            Removes leftovers from mod authors (identical-to-master records, deleted references) with xEdit's Quick Auto Clean. Runs on its
-            own.
-          </p>
-          @if (tool('xedit')?.installed) {
-            @if (dirty().length) {
+        }
+        @if (error()) {
+          <div class="st-banner">
+            {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
+          </div>
+        }
+        @if (readOnly()) {
+          <div class="st-banner warn">The instance is open in another program (e.g. MO2). Tools can only run when it is closed there.</div>
+        }
+
+        <div class="grid">
+          <!-- Clean plugins -->
+          <section class="card" id="job-clean">
+            <div class="card-head">
+              <h2>Clean dirty plugins</h2>
+              <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('xedit') }" />
+            </div>
+            <p class="muted">
+              Removes leftovers from mod authors (identical-to-master records, deleted references) with xEdit's Quick Auto Clean. Runs on
+              its own.
+            </p>
+            @if (tool('xedit')?.installed) {
+              @if (dirty().length) {
+                <ul class="items scroll">
+                  @for (d of dirty(); track d.name) {
+                    <li>
+                      <div class="label">
+                        <span class="item-name">{{ d.name }}</span>
+                        <span class="muted small sub">{{ dirtyText(d) }}</span>
+                      </div>
+                      @if (navmeshes(d)) {
+                        <span class="warn small" title="xEdit cannot fix deleted navmeshes; look for a patch on Nexus">needs a patch</span>
+                      }
+                      <button class="st-button" [disabled]="blocked()" (click)="clean([d.name])">Clean</button>
+                    </li>
+                  }
+                </ul>
+                @if (dirty().length > 1) {
+                  <div class="actions">
+                    <button class="st-button primary" [disabled]="blocked()" (click)="clean(dirtyNames())">
+                      Clean all {{ dirty().length }}
+                    </button>
+                    @if (queue(); as q) {
+                      <span class="muted small">{{ q.done }} of {{ q.total }} done</span>
+                    }
+                  </div>
+                }
+              } @else {
+                <p class="ok">LOOT reports no dirty plugins.</p>
+              }
+            } @else {
+              <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('xedit') }" />
+            }
+          </section>
+
+          <!-- Synthesis -->
+          <section class="card" id="job-synthesis">
+            <div class="card-head">
+              <h2>Run Synthesis patchers</h2>
+              <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('synthesis') }" />
+            </div>
+            <p class="muted">
+              Builds the patch from your Synthesis pipeline without opening its window. Set up the patchers in Synthesis first.
+            </p>
+            @if (tool('synthesis')?.installed) {
+              <div class="actions">
+                <button
+                  class="st-button primary"
+                  [disabled]="blocked()"
+                  (click)="start({ tool: 'synthesis', action: 'runPipeline', params: {} })"
+                >
+                  Run patchers
+                </button>
+                <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'synthesis', action: 'open', params: {} })">
+                  Open Synthesis
+                </button>
+              </div>
+            } @else {
+              <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('synthesis') }" />
+            }
+          </section>
+
+          <!-- LOD -->
+          <section class="card" id="job-lod">
+            <div class="card-head">
+              <h2>Generate LOD</h2>
+            </div>
+            <p class="muted">
+              Distant terrain, objects and trees. Each step opens its tool: choose the options there, start it, close it when it is done.
+              The output becomes its own mod at the top of your list.
+            </p>
+            <ol class="steps">
+              @for (step of lodSteps; track step.id) {
+                <li>
+                  <div class="label">
+                    <span class="item-name">{{ step.label }}</span>
+                    <span class="muted small sub">{{ step.hint }}</span>
+                  </div>
+                  @if (tool(step.id)?.installed) {
+                    <button class="st-button" [disabled]="blocked()" (click)="start({ tool: step.id, action: 'generate', params: {} })">
+                      Start
+                    </button>
+                  } @else {
+                    <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(step.id) }" />
+                  }
+                </li>
+              }
+            </ol>
+          </section>
+
+          <!-- BodySlide -->
+          <section class="card" id="job-bodies">
+            <div class="card-head">
+              <h2>Build bodies and outfits</h2>
+              <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('bodyslide') }" />
+            </div>
+            <p class="muted">Builds the meshes of a BodySlide group with a preset, without opening BodySlide.</p>
+            @if (tool('bodyslide')?.installed) {
+              <div class="fields">
+                <label
+                  >Groups
+                  <input class="st-input" placeholder="e.g. CBBE, 3BA" [value]="groups()" (input)="groups.set($any($event.target).value)"
+                /></label>
+                <label
+                  >Preset
+                  <input class="st-input" placeholder="e.g. CBBE Curvy" [value]="preset()" (input)="preset.set($any($event.target).value)"
+                /></label>
+              </div>
+              <div class="actions">
+                <button class="st-button primary" [disabled]="blocked() || !groups().trim() || !preset().trim()" (click)="buildBodies()">
+                  Build
+                </button>
+                <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'bodyslide', action: 'open', params: {} })">
+                  Open BodySlide
+                </button>
+                @if (tool('outfitstudio')?.installed) {
+                  <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'outfitstudio', action: 'open', params: {} })">
+                    Open Outfit Studio
+                  </button>
+                }
+              </div>
+            } @else {
+              <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('bodyslide') }" />
+            }
+          </section>
+
+          <!-- Animations, Bashed Patch -->
+          <section class="card" id="job-animations">
+            <div class="card-head">
+              <h2>Animations and Bashed Patch</h2>
+            </div>
+            <p class="muted">
+              Run the animation generator after installing animation or behavior mods, Wrye Bash for a Bashed Patch. Each opens its window:
+              start it there, close it when it is done.
+            </p>
+            <ul class="items">
+              @for (id of generatorTools; track id) {
+                <li>
+                  <div class="label">
+                    <span class="item-name">{{ tool(id)?.def?.name }}</span>
+                    <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
+                  </div>
+                  @if (tool(id)?.installed) {
+                    <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
+                  } @else {
+                    <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
+                  }
+                </li>
+              }
+            </ul>
+          </section>
+
+          <!-- ESL -->
+          <section class="card" id="job-esl">
+            <div class="card-head">
+              <h2>Free plugin slots</h2>
+              <span class="pill builtin">built in</span>
+            </div>
+            <p class="muted">
+              Small plugins can load as light plugins (ESL) and stop counting against the limit of 254. Nothing is renumbered, so saves and
+              patches keep working.
+            </p>
+            @if (!candidates()?.analyzed) {
+              <p class="muted">Needs an analysis of the profile first.</p>
+            } @else if (candidates()?.esl?.length) {
               <ul class="items scroll">
-                @for (d of dirty(); track d.name) {
+                @for (c of candidates()!.esl; track c.plugin) {
                   <li>
                     <div class="label">
-                      <span class="item-name">{{ d.name }}</span>
-                      <span class="muted small sub">{{ dirtyText(d) }}</span>
+                      <span class="item-name">{{ c.plugin }}</span>
+                      <span class="muted small sub">{{ c.mod }}</span>
                     </div>
-                    @if (navmeshes(d)) {
-                      <span class="warn small" title="xEdit cannot fix deleted navmeshes; look for a patch on Nexus">needs a patch</span>
-                    }
-                    <button class="st-button" [disabled]="blocked()" (click)="clean([d.name])">Clean</button>
+                    <button class="st-button" [disabled]="blocked()" (click)="flagEsl([c.plugin])">Make light</button>
                   </li>
                 }
               </ul>
-              @if (dirty().length > 1) {
+              @if (candidates()!.esl.length > 1) {
                 <div class="actions">
-                  <button class="st-button primary" [disabled]="blocked()" (click)="clean(dirtyNames())">
-                    Clean all {{ dirty().length }}
+                  <button class="st-button primary" [disabled]="blocked()" (click)="flagEsl(eslNames())">
+                    Make all {{ candidates()!.esl.length }} light
                   </button>
                   @if (queue(); as q) {
                     <span class="muted small">{{ q.done }} of {{ q.total }} done</span>
@@ -92,270 +267,112 @@ interface ToolState {
                 </div>
               }
             } @else {
-              <p class="ok">LOOT reports no dirty plugins.</p>
+              <p class="ok">No plugin needs it.</p>
             }
-          } @else {
-            <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('xedit') }" />
-          }
-        </section>
+          </section>
 
-        <!-- Synthesis -->
-        <section class="card">
-          <div class="card-head">
-            <h2>Run Synthesis patchers</h2>
-            <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('synthesis') }" />
-          </div>
-          <p class="muted">
-            Builds the patch from your Synthesis pipeline without opening its window. Set up the patchers in Synthesis first.
-          </p>
-          @if (tool('synthesis')?.installed) {
-            <div class="actions">
-              <button
-                class="st-button primary"
-                [disabled]="blocked()"
-                (click)="start({ tool: 'synthesis', action: 'runPipeline', params: {} })"
-              >
-                Run patchers
-              </button>
-              <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'synthesis', action: 'open', params: {} })">
-                Open Synthesis
-              </button>
+          <!-- BSA -->
+          <section class="card" id="job-bsa">
+            <div class="card-head">
+              <h2>Pack loose files into archives</h2>
+              <span class="pill builtin">built in</span>
             </div>
-          } @else {
-            <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('synthesis') }" />
-          }
-        </section>
-
-        <!-- LOD -->
-        <section class="card">
-          <div class="card-head">
-            <h2>Generate LOD</h2>
-          </div>
-          <p class="muted">
-            Distant terrain, objects and trees. Each step opens its tool: choose the options there, start it, close it when it is done. The
-            output becomes its own mod at the top of your list.
-          </p>
-          <ol class="steps">
-            @for (step of lodSteps; track step.id) {
-              <li>
-                <div class="label">
-                  <span class="item-name">{{ step.label }}</span>
-                  <span class="muted small sub">{{ step.hint }}</span>
-                </div>
-                @if (tool(step.id)?.installed) {
-                  <button class="st-button" [disabled]="blocked()" (click)="start({ tool: step.id, action: 'generate', params: {} })">
-                    Start
-                  </button>
-                } @else {
-                  <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(step.id) }" />
+            <p class="muted">
+              Mods with many loose files load faster from a BSA. Only mods whose files do not override other mods are listed, so nothing
+              changes in game.
+            </p>
+            @if (candidates()?.bsa?.length) {
+              <ul class="items scroll">
+                @for (c of candidates()!.bsa; track c.mod) {
+                  <li>
+                    <div class="label">
+                      <span class="item-name">{{ c.mod }}</span>
+                      <span class="muted small sub"
+                        >{{ c.files }} {{ c.files === 1 ? 'file' : 'files' }}{{ c.textures ? ', ' + c.textures + ' textures' : '' }}</span
+                      >
+                    </div>
+                    <button class="st-button" [disabled]="blocked()" (click)="pack(c.mod)">Pack</button>
+                  </li>
                 }
-              </li>
+              </ul>
+            } @else {
+              <p class="ok">No mod to pack.</p>
             }
-          </ol>
-        </section>
+          </section>
 
-        <!-- BodySlide -->
-        <section class="card">
-          <div class="card-head">
-            <h2>Build bodies and outfits</h2>
-            <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('bodyslide') }" />
-          </div>
-          <p class="muted">Builds the meshes of a BodySlide group with a preset, without opening BodySlide.</p>
-          @if (tool('bodyslide')?.installed) {
-            <div class="fields">
-              <label
-                >Groups
-                <input class="st-input" placeholder="e.g. CBBE, 3BA" [value]="groups()" (input)="groups.set($any($event.target).value)"
-              /></label>
-              <label
-                >Preset
-                <input class="st-input" placeholder="e.g. CBBE Curvy" [value]="preset()" (input)="preset.set($any($event.target).value)"
-              /></label>
+          <!-- Editing -->
+          <section class="card" id="job-edit">
+            <div class="card-head">
+              <h2>Edit plugins</h2>
             </div>
-            <div class="actions">
-              <button class="st-button primary" [disabled]="blocked() || !groups().trim() || !preset().trim()" (click)="buildBodies()">
-                Build
-              </button>
-              <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'bodyslide', action: 'open', params: {} })">
-                Open BodySlide
-              </button>
-              @if (tool('outfitstudio')?.installed) {
-                <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'outfitstudio', action: 'open', params: {} })">
-                  Open Outfit Studio
-                </button>
-              }
-            </div>
-          } @else {
-            <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('bodyslide') }" />
-          }
-        </section>
-
-        <!-- Animations, Bashed Patch -->
-        <section class="card">
-          <div class="card-head">
-            <h2>Animations and Bashed Patch</h2>
-          </div>
-          <p class="muted">
-            Run the animation generator after installing animation or behavior mods, Wrye Bash for a Bashed Patch. Each opens its window:
-            start it there, close it when it is done.
-          </p>
-          <ul class="items">
-            @for (id of generatorTools; track id) {
-              <li>
-                <div class="label">
-                  <span class="item-name">{{ tool(id)?.def?.name }}</span>
-                  <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
-                </div>
-                @if (tool(id)?.installed) {
-                  <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
-                } @else {
-                  <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
-                }
-              </li>
-            }
-          </ul>
-        </section>
-
-        <!-- ESL -->
-        <section class="card">
-          <div class="card-head">
-            <h2>Free plugin slots</h2>
-            <span class="pill builtin">built in</span>
-          </div>
-          <p class="muted">
-            Small plugins can load as light plugins (ESL) and stop counting against the limit of 254. Nothing is renumbered, so saves and
-            patches keep working.
-          </p>
-          @if (!candidates()?.analyzed) {
-            <p class="muted">Needs an analysis of the profile first.</p>
-          } @else if (candidates()?.esl?.length) {
-            <ul class="items scroll">
-              @for (c of candidates()!.esl; track c.plugin) {
+            <p class="muted">
+              To open specific plugins, use <em>Open in xEdit</em> in a plugin's details or a mod's right-click menu: it can also load every
+              plugin that conflicts with them.
+            </p>
+            <ul class="items">
+              @for (id of editTools; track id) {
                 <li>
                   <div class="label">
-                    <span class="item-name">{{ c.plugin }}</span>
-                    <span class="muted small sub">{{ c.mod }}</span>
+                    <span class="item-name">{{ tool(id)?.def?.name }}</span>
+                    <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
                   </div>
-                  <button class="st-button" [disabled]="blocked()" (click)="flagEsl([c.plugin])">Make light</button>
+                  @if (tool(id)?.installed) {
+                    <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
+                  } @else {
+                    <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
+                  }
                 </li>
               }
             </ul>
-            @if (candidates()!.esl.length > 1) {
-              <div class="actions">
-                <button class="st-button primary" [disabled]="blocked()" (click)="flagEsl(eslNames())">
-                  Make all {{ candidates()!.esl.length }} light
-                </button>
-                @if (queue(); as q) {
-                  <span class="muted small">{{ q.done }} of {{ q.total }} done</span>
+          </section>
+        </div>
+
+        <section class="activity" id="job-activity">
+          <h2>Recent activity</h2>
+          @for (r of runs(); track r.id) {
+            <div class="entry" [class.undone]="r.status === 'reverted'">
+              <span class="dot" [class]="r.status"></span>
+              <div class="entry-text">
+                <div>{{ describe(r) }}</div>
+                <div class="muted small">{{ ago(r.startedAt) }}{{ r.by === 'ai' ? ' · started by Claude' : '' }}</div>
+              </div>
+              @if (r.status === 'finished') {
+                <button class="st-button primary" [disabled]="busy() || readOnly()" (click)="apply(r)">Apply</button>
+              }
+              @if (r.status === 'applied') {
+                <button class="st-button" [disabled]="busy() || readOnly()" (click)="revert(r)">Undo</button>
+              }
+              @if (r.files.length || r.logs.length) {
+                <button class="st-button ghost" (click)="toggle(r.id)">{{ expanded().has(r.id) ? 'Hide' : 'Details' }}</button>
+              }
+            </div>
+            @if (expanded().has(r.id)) {
+              <div class="details">
+                @for (f of r.files.slice(0, 200); track f.path) {
+                  <div class="file">
+                    <span [class]="'change ' + f.change">{{ changeWord(f.change) }}</span>
+                    <span class="mono">{{ f.path }}</span>
+                    @if (f.destination ?? f.origin; as where) {
+                      <span class="muted">→ {{ where }}</span>
+                    }
+                  </div>
+                }
+                @if (r.files.length > 200) {
+                  <div class="muted small">… and {{ r.files.length - 200 }} more</div>
+                }
+                @for (l of r.logs; track l.path) {
+                  <details>
+                    <summary class="small">{{ l.name }}</summary>
+                    <pre>{{ l.tail.join('\\n') }}</pre>
+                  </details>
                 }
               </div>
             }
-          } @else {
-            <p class="ok">No plugin needs it.</p>
+          } @empty {
+            <p class="muted">Nothing yet.</p>
           }
-        </section>
-
-        <!-- BSA -->
-        <section class="card">
-          <div class="card-head">
-            <h2>Pack loose files into archives</h2>
-            <span class="pill builtin">built in</span>
-          </div>
-          <p class="muted">
-            Mods with many loose files load faster from a BSA. Only mods whose files do not override other mods are listed, so nothing
-            changes in game.
-          </p>
-          @if (candidates()?.bsa?.length) {
-            <ul class="items scroll">
-              @for (c of candidates()!.bsa; track c.mod) {
-                <li>
-                  <div class="label">
-                    <span class="item-name">{{ c.mod }}</span>
-                    <span class="muted small sub"
-                      >{{ c.files }} {{ c.files === 1 ? 'file' : 'files' }}{{ c.textures ? ', ' + c.textures + ' textures' : '' }}</span
-                    >
-                  </div>
-                  <button class="st-button" [disabled]="blocked()" (click)="pack(c.mod)">Pack</button>
-                </li>
-              }
-            </ul>
-          } @else {
-            <p class="ok">No mod to pack.</p>
-          }
-        </section>
-
-        <!-- Editing -->
-        <section class="card">
-          <div class="card-head">
-            <h2>Edit plugins</h2>
-          </div>
-          <p class="muted">
-            To open specific plugins, use <em>Open in xEdit</em> in a plugin's details or a mod's right-click menu: it can also load every
-            plugin that conflicts with them.
-          </p>
-          <ul class="items">
-            @for (id of editTools; track id) {
-              <li>
-                <div class="label">
-                  <span class="item-name">{{ tool(id)?.def?.name }}</span>
-                  <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
-                </div>
-                @if (tool(id)?.installed) {
-                  <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
-                } @else {
-                  <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
-                }
-              </li>
-            }
-          </ul>
         </section>
       </div>
-
-      <section class="activity">
-        <h2>Recent activity</h2>
-        @for (r of runs(); track r.id) {
-          <div class="entry" [class.undone]="r.status === 'reverted'">
-            <span class="dot" [class]="r.status"></span>
-            <div class="entry-text">
-              <div>{{ describe(r) }}</div>
-              <div class="muted small">{{ ago(r.startedAt) }}{{ r.by === 'ai' ? ' · started by Claude' : '' }}</div>
-            </div>
-            @if (r.status === 'finished') {
-              <button class="st-button primary" [disabled]="busy() || readOnly()" (click)="apply(r)">Apply</button>
-            }
-            @if (r.status === 'applied') {
-              <button class="st-button" [disabled]="busy() || readOnly()" (click)="revert(r)">Undo</button>
-            }
-            @if (r.files.length || r.logs.length) {
-              <button class="st-button ghost" (click)="toggle(r.id)">{{ expanded().has(r.id) ? 'Hide' : 'Details' }}</button>
-            }
-          </div>
-          @if (expanded().has(r.id)) {
-            <div class="details">
-              @for (f of r.files.slice(0, 200); track f.path) {
-                <div class="file">
-                  <span [class]="'change ' + f.change">{{ changeWord(f.change) }}</span>
-                  <span class="mono">{{ f.path }}</span>
-                  @if (f.destination ?? f.origin; as where) {
-                    <span class="muted">→ {{ where }}</span>
-                  }
-                </div>
-              }
-              @if (r.files.length > 200) {
-                <div class="muted small">… and {{ r.files.length - 200 }} more</div>
-              }
-              @for (l of r.logs; track l.path) {
-                <details>
-                  <summary class="small">{{ l.name }}</summary>
-                  <pre>{{ l.tail.join('\\n') }}</pre>
-                </details>
-              }
-            </div>
-          }
-        } @empty {
-          <p class="muted">Nothing yet.</p>
-        }
-      </section>
     </div>
 
     <ng-template #status let-t>
@@ -399,12 +416,88 @@ interface ToolState {
       overflow: auto;
     }
     .page {
-      max-width: 1200px;
+      max-width: 1080px;
       margin: 0 auto;
       padding: var(--st-space-4);
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      align-items: start;
+      gap: var(--st-space-4);
+    }
+    .main {
       display: flex;
       flex-direction: column;
       gap: var(--st-space-3);
+      min-width: 0;
+    }
+    .jobs {
+      position: sticky;
+      top: var(--st-space-4);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .job {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+      padding: 6px 10px;
+      border: 0;
+      border-radius: var(--st-radius);
+      background: none;
+      color: var(--st-color-fg-muted);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .job:hover {
+      background: color-mix(in srgb, var(--st-color-fg) 6%, transparent);
+      color: var(--st-color-fg);
+    }
+    .job.active {
+      background: color-mix(in srgb, var(--st-color-accent) 16%, transparent);
+      color: var(--st-color-fg);
+    }
+    .job-name {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dot {
+      flex: none;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      visibility: hidden;
+    }
+    .dot.ready,
+    .dot.builtin,
+    .dot.missing {
+      visibility: visible;
+    }
+    .dot.ready {
+      background: var(--st-color-success);
+    }
+    .dot.builtin {
+      background: var(--st-color-accent);
+    }
+    .dot.missing {
+      background: color-mix(in srgb, var(--st-color-fg-muted) 50%, transparent);
+    }
+    .count {
+      flex: none;
+      min-width: 18px;
+      padding: 0 6px;
+      border-radius: 9px;
+      font-size: var(--st-font-size-small);
+      text-align: center;
+      background: color-mix(in srgb, var(--st-color-fg) 10%, transparent);
+    }
+    .card,
+    .activity {
+      scroll-margin-top: var(--st-space-4);
     }
     header {
       display: flex;
@@ -451,9 +544,8 @@ interface ToolState {
       background: color-mix(in srgb, var(--st-color-warning) 18%, transparent);
     }
     .grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      align-items: start;
+      display: flex;
+      flex-direction: column;
       gap: var(--st-space-3);
     }
     .card {
@@ -695,6 +787,25 @@ export class ToolsPage {
   ];
   readonly generatorTools = ['pandora', 'nemesis', 'wryebash'];
   readonly editTools = ['xedit', 'zedit', 'smash'];
+  /** The job menu: one entry per card, with the tool state and how much there is to do. */
+  readonly jobs = computed(() => {
+    const st = (...ids: string[]) => (ids.some((id) => this.tool(id)?.installed) ? 'ready' : 'missing');
+    const c = this.candidates();
+    return [
+      { id: 'clean', title: 'Clean dirty plugins', state: st('xedit'), count: this.dirty().length },
+      { id: 'synthesis', title: 'Synthesis patchers', state: st('synthesis'), count: 0 },
+      { id: 'lod', title: 'Generate LOD', state: st('texgen', 'dyndolod', 'xlodgen'), count: 0 },
+      { id: 'bodies', title: 'Bodies and outfits', state: st('bodyslide', 'outfitstudio'), count: 0 },
+      { id: 'animations', title: 'Animations, Bashed Patch', state: st(...this.generatorTools), count: 0 },
+      { id: 'esl', title: 'Free plugin slots', state: 'builtin', count: c?.esl.length ?? 0 },
+      { id: 'bsa', title: 'Pack into archives', state: 'builtin', count: c?.bsa.length ?? 0 },
+      { id: 'edit', title: 'Edit plugins', state: st(...this.editTools), count: 0 },
+      { id: 'activity', title: 'Recent activity', state: '', count: 0 },
+    ];
+  });
+  readonly active = signal('clean');
+  private readonly host = inject(ElementRef<HTMLElement>).nativeElement as HTMLElement;
+  private jumping = false;
   private pollTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {
@@ -706,6 +817,30 @@ export class ToolsPage {
       if (s) untracked(() => void this.reload());
     });
     inject(DestroyRef).onDestroy(() => clearTimeout(this.pollTimer));
+  }
+
+  jump(id: string) {
+    this.active.set(id);
+    this.jumping = true;
+    this.host.querySelector(`#job-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setTimeout(() => (this.jumping = false), 600);
+  }
+
+  /** Highlights the card at the top of the view while scrolling. */
+  onScroll() {
+    if (this.jumping) return;
+    const h = this.host;
+    if (h.scrollTop + h.clientHeight >= h.scrollHeight - 4) {
+      this.active.set('activity');
+      return;
+    }
+    const top = h.getBoundingClientRect().top + 80;
+    let current = 'clean';
+    for (const j of this.jobs()) {
+      const el = h.querySelector(`#job-${j.id}`);
+      if (el && el.getBoundingClientRect().top <= top) current = j.id;
+    }
+    this.active.set(current);
   }
 
   tool(id: string): ToolState | undefined {
