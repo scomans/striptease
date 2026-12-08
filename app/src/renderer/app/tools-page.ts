@@ -629,6 +629,7 @@ interface ToolState {
     .items.scroll {
       max-height: 260px;
       overflow: auto;
+      padding-right: var(--st-space-2);
     }
     .item-name {
       flex: 1;
