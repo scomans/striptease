@@ -83,10 +83,17 @@ export function layoutMenu(entries: MenuEntry[], pref: MenuPref | undefined): No
         }
         @if (n.entry; as e) {
           @if (e.children) {
-            <div class="sub" (mouseenter)="open.set('#' + e.id)">
+            <div class="sub" (mouseenter)="openSub('#' + e.id, $event)">
               <button role="menuitem" aria-haspopup="menu" [disabled]="e.disabled">{{ e.label }} <span class="arrow">▸</span></button>
               @if (open() === '#' + e.id) {
-                <div class="menu submenu" role="menu">
+                <div
+                  class="menu submenu"
+                  role="menu"
+                  [style.left.px]="subPos().left"
+                  [style.right.px]="subPos().right"
+                  [style.top.px]="subPos().top"
+                  [style.bottom.px]="subPos().bottom"
+                >
                   @for (c of e.children; track c.id) {
                     <button role="menuitem" [disabled]="c.disabled" [title]="c.title ?? ''" (click)="run(c)">{{ c.label }}</button>
                   } @empty {
@@ -111,10 +118,17 @@ export function layoutMenu(entries: MenuEntry[], pref: MenuPref | undefined): No
             </button>
           }
         } @else if (n.sub; as s) {
-          <div class="sub" (mouseenter)="open.set(s.name)">
+          <div class="sub" (mouseenter)="openSub(s.name, $event)">
             <button role="menuitem" aria-haspopup="menu">{{ s.name }} <span class="arrow">▸</span></button>
             @if (open() === s.name) {
-              <div class="menu submenu" role="menu">
+              <div
+                class="menu submenu"
+                role="menu"
+                [style.left.px]="subPos().left"
+                [style.right.px]="subPos().right"
+                [style.top.px]="subPos().top"
+                [style.bottom.px]="subPos().bottom"
+              >
                 @for (c of s.items; track $index) {
                   @if (c.entry; as e) {
                     <button role="menuitem" [class.danger]="e.danger" [disabled]="e.disabled" [title]="e.title ?? ''" (click)="run(e)">
@@ -154,11 +168,10 @@ export function layoutMenu(entries: MenuEntry[], pref: MenuPref | undefined): No
     .sub {
       position: relative;
     }
+    /* Fixed, so the scrolling parent menu does not clip it; placed by openSub(). */
     .submenu {
-      position: absolute;
-      left: 100%;
-      top: -5px;
       max-height: 70vh;
+      z-index: 52;
     }
     button {
       display: flex;
@@ -212,6 +225,27 @@ export class ContextMenu {
   readonly at = input.required<{ x: number; y: number }>();
   readonly closed = output<void>();
   readonly open = signal('');
+  /** Viewport position of the open submenu (null sides are unset). */
+  readonly subPos = signal<{ left: number | null; right: number | null; top: number | null; bottom: number | null }>({
+    left: null,
+    right: null,
+    top: null,
+    bottom: null,
+  });
+
+  /** Opens a submenu next to its row; flips left or up when it would leave the window. */
+  openSub(name: string, e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const roomRight = window.innerWidth - r.right > 260;
+    const roomBelow = window.innerHeight - r.top > window.innerHeight * 0.5;
+    this.subPos.set({
+      left: roomRight ? r.right - 2 : null,
+      right: roomRight ? null : window.innerWidth - r.left - 2,
+      top: roomBelow ? r.top - 5 : null,
+      bottom: roomBelow ? null : window.innerHeight - r.bottom - 5,
+    });
+    this.open.set(name);
+  }
   readonly nodes = computed(() => layoutMenu(this.entries(), this.prefs.ui().menus?.[this.menuId()]));
 
   run(e: MenuEntry) {
