@@ -2,7 +2,7 @@
 //! pause, resume (also after a restart) and cancel.
 //!
 //! The queue is saved to a JSON file on every status change. Items that were running
-//! when the app quit continue on the next start. Getting the download link (and the
+//! when the app quit continue on the next start; finished ones are not carried over. Getting the download link (and the
 //! file's metadata) is left to a [`Resolver`]; for free accounts without a valid NXM key
 //! it answers [`NexusError::PremiumRequired`] and the item waits for the user to click
 //! "Mod Manager Download" on the website.
@@ -184,9 +184,12 @@ impl Manager {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let next = saved.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+        // Done and cancelled items of earlier sessions are dropped: the files are in the
+        // downloads list, and nothing waits for them any more. Failed ones stay (retry).
         let slots = saved
             .items
             .into_iter()
+            .filter(|item| !matches!(item.status, Status::Done | Status::Cancelled))
             .map(|mut item| {
                 if item.status == Status::Downloading {
                     item.status = Status::Queued;

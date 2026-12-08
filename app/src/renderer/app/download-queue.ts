@@ -1,7 +1,8 @@
 // The Nexus download queue (PLAN Phase 6): progress, pause / resume / cancel, and items
-// that wait for a click on "Mod Manager Download" (free accounts). Shown in the
+// that wait for a click on "Mod Manager Download" (free accounts). Finished items are
+// only counted; their files are in the Files tab. Shown in the
 // downloads panel's Queue tab; loaded on first use.
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 
 import type { QueueItem } from '../../shared/backend-api';
 import { formatSize } from './install-ui';
@@ -24,7 +25,7 @@ const STATUS_TEXT: Record<QueueItem['status'], string> = {
   host: { class: 'st-download-queue' },
   template: `
     <div class="queue">
-      @for (q of nexus.queue(); track q.id) {
+      @for (q of open(); track q.id) {
         <div class="qitem" [class]="q.status">
           <div class="qline">
             <span class="name" [title]="q.fileName || q.pageUrl"
@@ -57,8 +58,8 @@ const STATUS_TEXT: Record<QueueItem['status'], string> = {
             @if (q.status === 'downloading' || q.status === 'queued') {
               <button class="st-button ghost" (click)="queueAction('pause', q)">Pause</button>
             }
-            @if (q.status === 'paused' || q.status === 'failed') {
-              <button class="st-button ghost" (click)="queueAction('resume', q)">{{ q.status === 'failed' ? 'Retry' : 'Resume' }}</button>
+            @if (q.status === 'paused' || q.status === 'failed' || (q.status === 'waitingForNxm' && nexus.premium())) {
+              <button class="st-button ghost" (click)="queueAction('resume', q)">{{ q.status === 'paused' ? 'Resume' : 'Retry' }}</button>
             }
             @if (q.status !== 'done' && q.status !== 'cancelled') {
               <button class="st-button ghost" (click)="queueAction('cancel', q)">Cancel</button>
@@ -67,13 +68,14 @@ const STATUS_TEXT: Record<QueueItem['status'], string> = {
         </div>
       } @empty {
         <div class="muted empty">
-          Nothing queued. Downloads start from "Mod Manager Download" links on nexusmods.com, from updates and from "Download again" in the
-          mod list.
+          Nothing in progress. Downloads start from "Mod Manager Download" links on nexusmods.com, from updates and from "Download again" in
+          the mod list.
         </div>
       }
     </div>
-    @if (nexus.queue().length) {
+    @if (finished(); as n) {
       <div class="foot">
+        <span class="muted small">{{ n }} finished (listed under Files)</span>
         <span class="st-spacer"></span>
         <button class="st-button" (click)="clearFinished()">Clear finished</button>
       </div>
@@ -162,11 +164,12 @@ export class DownloadQueue {
     if (url) void this.trpc.openExternal.mutate(url);
   }
 
-  async queueAction(kind: 'pause' | 'resume' | 'cancel', q: QueueItem) {
-    const api = await this.backend.ready;
-    if (kind === 'pause') await api.downloadPause(q.id);
-    else if (kind === 'resume') await api.downloadResume(q.id);
-    else await api.downloadCancel(q.id);
+  /** Everything not done yet (done files are in the Files tab; failed ones can be retried). */
+  readonly open = computed(() => this.nexus.queue().filter((q) => q.status !== 'done' && q.status !== 'cancelled'));
+  readonly finished = computed(() => this.nexus.queue().length - this.open().length);
+
+  queueAction(kind: 'pause' | 'resume' | 'cancel', q: QueueItem) {
+    return this.nexus.queueAction(kind, q.id);
   }
 
   async clearFinished() {

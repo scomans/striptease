@@ -171,6 +171,14 @@ export class Nexus {
     this.notices.update((l) => l.filter((n) => n.at !== at));
   }
 
+  /** Pause, resume (also retry) or cancel a queued download; the next poll shows it. */
+  async queueAction(kind: 'pause' | 'resume' | 'cancel', id: number): Promise<void> {
+    const api = await this.backend.ready;
+    if (kind === 'pause') await api.downloadPause(id);
+    else if (kind === 'resume') await api.downloadResume(id);
+    else await api.downloadCancel(id);
+  }
+
   /** Called by the downloads panel's host once it shows the queued downloads. */
   downloadsRevealed(): void {
     this.revealDownloads.set(false);

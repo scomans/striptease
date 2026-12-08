@@ -448,7 +448,7 @@ fn pause_resume_and_restart_continue_the_file() {
     }
     // "Restart": a new manager from the saved queue continues with a range request.
     m.slow.store(false, Ordering::Relaxed);
-    let q = Manager::new(Some(state), download_agent(&config(&m)));
+    let q = Manager::new(Some(state.clone()), download_agent(&config(&m)));
     assert_eq!(q.get(id).unwrap().item.status, Status::Paused);
     q.set_resolver(Some(Arc::new(TestResolver {
         client: client(&m),
@@ -460,6 +460,12 @@ fn pause_resume_and_restart_continue_the_file() {
     assert_eq!(
         fs::read(dir.join("Test Mod-100-1-2.7z")).unwrap(),
         file_bytes()
+    );
+    // The next start does not carry the finished item over.
+    assert!(
+        Manager::new(Some(state), download_agent(&config(&m)))
+            .get(id)
+            .is_none()
     );
     let ranges: Vec<String> = m
         .seen
