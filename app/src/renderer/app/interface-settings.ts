@@ -22,9 +22,14 @@ const ALWAYS = new Set(['overview', 'mods']);
       <h2>Interface</h2>
       <div class="field">
         <span class="label">Tabs</span>
-        <div class="tabs">
+        <div class="tab-grid">
           @for (p of pages; track p.id) {
-            <label [class.muted]="always.has(p.id)">
+            <label
+              class="tab-tile"
+              [class.on]="!prefs.hiddenTabs().has(p.id)"
+              [class.fixed]="always.has(p.id)"
+              [title]="always.has(p.id) ? 'Always shown' : ''"
+            >
               <input
                 type="checkbox"
                 [checked]="!prefs.hiddenTabs().has(p.id)"
@@ -76,26 +81,26 @@ const ALWAYS = new Set(['overview', 'mods']);
           @for (s of shortcuts; track s.id) {
             @let combo = keys.key(s.id);
             <tr>
-              <td>{{ s.label }}</td>
-              <td class="muted">{{ s.scope }}</td>
-              <td>
-                <button
-                  class="st-button key"
-                  [class.primary]="recording() === s.id"
-                  [title]="'Click, then press the new key combination (Esc cancels)'"
-                  (click)="recording.set(recording() === s.id ? '' : s.id)"
-                  (keydown)="record($event, s.id)"
-                >
-                  {{ recording() === s.id ? 'Press keys…' : combo || '—' }}
-                </button>
-              </td>
-              <td>
-                @if (combo !== s.default) {
-                  <button class="st-button ghost" [title]="'Back to ' + s.default" (click)="keys.set(s.id, null)">Reset</button>
-                }
-                @if (keys.clashes(s.id, combo).length) {
-                  <span class="warn" [title]="'Also used by: ' + keys.clashes(s.id, combo).join(', ')">clash</span>
-                }
+              <td class="nowrap">{{ s.label }}</td>
+              <td class="muted nowrap">{{ s.scope }}</td>
+              <td class="fill">
+                <div class="key-row">
+                  <button
+                    class="st-button key"
+                    [class.primary]="recording() === s.id"
+                    [title]="'Click, then press the new key combination (Esc cancels)'"
+                    (click)="recording.set(recording() === s.id ? '' : s.id)"
+                    (keydown)="record($event, s.id)"
+                  >
+                    {{ recording() === s.id ? 'Press keys…' : combo || '—' }}
+                  </button>
+                  @if (keys.clashes(s.id, combo).length) {
+                    <span class="warn" [title]="'Also used by: ' + keys.clashes(s.id, combo).join(', ')">clash</span>
+                  }
+                  @if (combo !== s.default) {
+                    <button class="st-button ghost" [title]="'Back to ' + s.default" (click)="keys.set(s.id, null)">Reset</button>
+                  }
+                </div>
               </td>
             </tr>
           }
@@ -105,13 +110,20 @@ const ALWAYS = new Set(['overview', 'mods']);
 
     <section>
       <h2>Context menus</h2>
+      <nav class="menu-tabs" role="tablist" aria-label="Menu">
+        @for (m of menus; track m.id) {
+          <button
+            role="tab"
+            class="menu-tab"
+            [class.active]="menuId() === m.id"
+            [attr.aria-selected]="menuId() === m.id"
+            (click)="menuId.set(m.id)"
+          >
+            {{ m.label }}
+          </button>
+        }
+      </nav>
       <div class="field">
-        <span class="label">Menu</span>
-        <select class="st-select" [value]="menuId()" (change)="menuId.set($any($event.target).value)">
-          @for (m of menus; track m.id) {
-            <option [value]="m.id">{{ m.label }}</option>
-          }
-        </select>
         <span class="muted hint"
           >Reorder entries, put them into submenus, or move them under "{{ more }}" to hide them. Nothing is removed. Entries that do not
           apply to the clicked row are left out as before.</span
@@ -169,10 +181,71 @@ const ALWAYS = new Set(['overview', 'mods']);
     .hint {
       font-size: var(--st-font-size-small);
     }
-    .tabs {
+    .tab-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+      gap: var(--st-space-2);
+    }
+    .tab-tile {
       display: flex;
-      flex-wrap: wrap;
-      gap: 4px var(--st-space-3);
+      align-items: center;
+      gap: var(--st-space-2);
+      padding: 6px var(--st-space-2);
+      border: 1px solid var(--st-color-border);
+      border-radius: var(--st-radius);
+      color: var(--st-color-fg-muted);
+      cursor: pointer;
+    }
+    .tab-tile:hover {
+      background: var(--st-color-row-hover);
+    }
+    .tab-tile.on {
+      border-color: var(--st-color-accent);
+      color: var(--st-color-fg);
+      background: color-mix(in srgb, var(--st-color-accent) 10%, transparent);
+    }
+    .tab-tile.fixed {
+      cursor: default;
+      opacity: 0.75;
+    }
+    .menu-tabs {
+      display: flex;
+      gap: 2px;
+      border-bottom: 1px solid var(--st-color-border);
+    }
+    .menu-tab {
+      height: 30px;
+      padding: 0 var(--st-space-3);
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--st-color-fg-muted);
+      font: inherit;
+      cursor: pointer;
+    }
+    .menu-tab:hover {
+      color: var(--st-color-fg);
+    }
+    .menu-tab.active {
+      border-bottom-color: var(--st-color-accent);
+      color: var(--st-color-fg);
+    }
+    .keys {
+      width: 100%;
+    }
+    .nowrap {
+      white-space: nowrap;
+    }
+    .fill {
+      width: 100%;
+    }
+    .key-row {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+    }
+    .key-row .key {
+      flex: 1;
     }
     label {
       display: inline-flex;
@@ -187,6 +260,7 @@ const ALWAYS = new Set(['overview', 'mods']);
     }
     .key {
       min-width: 140px;
+      justify-content: flex-start;
       font-family: var(--st-font-mono, monospace);
     }
     .warn {
