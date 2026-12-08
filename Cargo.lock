@@ -3022,11 +3022,13 @@ dependencies = [
  "serde",
  "serde_json",
  "striptease-core",
+ "striptease-installer",
  "striptease-plugins",
  "striptease-tree",
  "tempfile",
  "thiserror 2.0.21",
  "xxhash-rust",
+ "zip",
 ]
 
 [[package]]

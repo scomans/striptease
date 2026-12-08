@@ -8,7 +8,17 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked } from '@angular/core';
 
-import type { LootPlugin, ToolCandidates, ToolDef, ToolRun, ToolRunRequest, ToolsInfo } from '../../shared/backend-api';
+import type {
+  LootPlugin,
+  ToolArchive,
+  ToolCandidates,
+  ToolDef,
+  ToolRun,
+  ToolRunRequest,
+  ToolResource,
+  ToolsInfo,
+} from '../../shared/backend-api';
+import { Installer } from './install-ui';
 import { Backend, Trpc } from './services';
 import { Workspace } from './workspace';
 
@@ -45,8 +55,21 @@ interface ToolState {
               Common modding jobs. Tools run inside the virtual Data folder; what they write lands in your mods and can be undone below.
             </p>
           </div>
+          <button
+            class="st-button"
+            [disabled]="blocked()"
+            (click)="installTool()"
+            title="Install SSEEdit, DynDOLOD, Synthesis, … from the archive you downloaded"
+          >
+            Install a tool…
+          </button>
           <button class="st-button ghost" (click)="reload()">Refresh</button>
         </header>
+        @if (notice()) {
+          <div class="st-banner ok">
+            {{ notice() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="notice.set('')">Dismiss</button>
+          </div>
+        }
 
         @if (running(); as r) {
           <div class="running">
@@ -168,6 +191,33 @@ interface ToolState {
                 </li>
               }
             </ol>
+            @if (resources().length) {
+              <h3>Needed next to the tools</h3>
+              <ul class="items">
+                @for (r of resources(); track r.def.modId) {
+                  <li>
+                    <div class="label">
+                      <span class="item-name">{{ r.def.name }}{{ r.def.required ? '' : ' (recommended)' }}</span>
+                      <span class="muted small sub">{{ fetching()[r.def.modId] || (r.mod ? 'Installed as ' + r.mod : r.def.hint) }}</span>
+                    </div>
+                    @if (r.mod) {
+                      <span class="pill ready">installed</span>
+                    } @else if (fetching()[r.def.modId]) {
+                      <span class="spinner"></span>
+                    } @else {
+                      <button
+                        class="st-button"
+                        [disabled]="readOnly()"
+                        (click)="fetchResource(r)"
+                        title="Downloads the newest main file from Nexus and installs it as a mod"
+                      >
+                        Download and install
+                      </button>
+                    }
+                  </li>
+                }
+              </ul>
+            }
           </section>
 
           <!-- BodySlide -->
@@ -395,6 +445,7 @@ interface ToolState {
             @if (t.def.url) {
               <button class="st-button" (click)="open(t.def.url)">Get {{ t.def.name }}</button>
             }
+            <button class="st-button" [disabled]="blocked()" (click)="installTool()">Install the download…</button>
             <button class="st-button ghost" (click)="ws.page.set('executables')">Add the program…</button>
           </div>
         </div>
@@ -403,7 +454,12 @@ interface ToolState {
 
     <ng-template #getIt let-t>
       @if (t?.def?.url) {
-        <button class="st-button ghost" title="Not installed in this instance" (click)="open(t.def.url)">Get it</button>
+        <span class="get-it">
+          <button class="st-button ghost" title="Opens the download page" (click)="open(t.def.url)">Get it</button>
+          <button class="st-button ghost" [disabled]="blocked()" title="Install the archive you downloaded" (click)="installTool()">
+            Install…
+          </button>
+        </span>
       } @else {
         <span class="muted small">not installed</span>
       }
@@ -539,6 +595,17 @@ interface ToolState {
       to {
         transform: rotate(360deg);
       }
+    }
+    .st-banner.ok {
+      background: color-mix(in srgb, var(--st-color-success) 16%, transparent);
+    }
+    h3 {
+      margin: var(--st-space-2) 0 0;
+      font-size: 0.95em;
+    }
+    .get-it {
+      display: flex;
+      gap: 4px;
     }
     .st-banner.warn {
       background: color-mix(in srgb, var(--st-color-warning) 18%, transparent);
@@ -755,6 +822,7 @@ export class ToolsPage {
   readonly ws = inject(Workspace);
   private readonly backend = inject(Backend);
   private readonly trpc = inject(Trpc).client;
+  private readonly installer = inject(Installer);
   readonly info = signal<ToolsInfo | null>(null);
   readonly runs = signal<ToolRun[]>([]);
   readonly candidates = signal<ToolCandidates | null>(null);
@@ -765,6 +833,10 @@ export class ToolsPage {
   readonly error = signal('');
   readonly groups = signal('');
   readonly preset = signal('');
+  readonly notice = signal('');
+  /** Resource downloads in progress: mod id → status text. */
+  readonly fetching = signal<Record<number, string>>({});
+  readonly resources = computed(() => this.info()?.resources ?? []);
   readonly readOnly = computed(() => this.ws.writeStatus()?.readOnly ?? false);
   readonly running = computed(() => this.runs().find((r) => r.status === 'running') ?? null);
   /** Something is going on: no second start. */
@@ -972,6 +1044,119 @@ export class ToolsPage {
     if (next.has(id)) next.delete(id);
     else next.add(id);
     this.expanded.set(next);
+  }
+
+  /** Installs a tool from the archive the user downloaded (tools folder + Run page). */
+  async installTool() {
+    const s = this.ws.session();
+    if (!s) return;
+    const file = await this.trpc.pickFile.mutate({
+      title: 'Downloaded tool archive',
+      filters: [{ name: 'Archives', extensions: ['zip', '7z', 'rar'] }],
+    });
+    if (!file) return;
+    const b = await this.backend.ready;
+    this.error.set('');
+    this.notice.set('');
+    let plan: ToolArchive;
+    try {
+      plan = await b.toolArchiveInspect(s.handle, file);
+    } catch (e) {
+      this.error.set((e as Error).message);
+      return;
+    }
+    const names = plan.programs.map((p) => p.name).join(', ');
+    if (plan.asMod) {
+      if (!confirm(`${names} is installed as a mod (its program lives in the Data folder). Continue?`)) return;
+      await this.installer.install([file]);
+      return;
+    }
+    const verb = plan.exists ? 'Update' : 'Install';
+    const kept = plan.exists ? '\nFiles the tool wrote into that folder (settings, logs) are kept.' : '';
+    if (!confirm(`${verb} ${names} in\n${plan.target}?\n\nIts programs are added to the Run page.${kept}`)) return;
+    this.busy.set(true);
+    try {
+      const r = await b.toolArchiveInstall(s.handle, file);
+      const list = await b.listExecutables(s.instanceDir, s.profile);
+      const norm = (p: string) => p.toLowerCase().replaceAll('\\', '/');
+      const have = new Set(list.map((e) => norm(e.binary)));
+      const titles = new Set(list.map((e) => e.title.toLowerCase()));
+      const added: string[] = [];
+      for (const p of r.programs) {
+        if (have.has(norm(p.binary))) continue;
+        const base = p.name.split(' / ')[0]!;
+        let title = base;
+        for (let n = 2; titles.has(title.toLowerCase()); n++) title = `${base} ${n}`;
+        titles.add(title.toLowerCase());
+        list.push({
+          title,
+          binary: p.binary,
+          arguments: '',
+          workingDirectory: null,
+          steamAppId: '',
+          hide: false,
+          toolbar: false,
+          outputMod: null,
+          cpuAffinity: '',
+        });
+        added.push(title);
+      }
+      if (added.length) {
+        await b.saveExecutables(s.instanceDir, s.profile, list);
+        this.ws.executablesSeq.update((n) => n + 1);
+      }
+      this.notice.set(
+        `${names} ${plan.exists ? 'updated' : 'installed'} in ${r.folder}.` + (added.length ? ` Added to Run: ${added.join(', ')}.` : ''),
+      );
+    } catch (e) {
+      this.error.set((e as Error).message);
+      void this.ws.pollWriteStatus();
+    } finally {
+      this.busy.set(false);
+      await this.reload();
+    }
+  }
+
+  /** Downloads a tool's resource mod from Nexus and installs it as a mod. */
+  async fetchResource(r: ToolResource) {
+    const s = this.ws.session();
+    if (!s) return;
+    const id = r.def.modId;
+    const say = (text: string) => this.fetching.update((m) => ({ ...m, [id]: text }));
+    const b = await this.backend.ready;
+    this.error.set('');
+    say('Looking up the newest file on Nexus…');
+    try {
+      const qid = await b.toolResourceDownload(s.handle, id);
+      let opened = false;
+      for (;;) {
+        await new Promise((res) => setTimeout(res, 1000));
+        const q = (await b.downloadQueue()).items.find((i) => i.id === qid);
+        if (!q) throw new Error(`The download of ${r.def.name} was removed from the queue.`);
+        if (q.status === 'waitingForNxm') {
+          say('Click "Mod Manager Download" on the Nexus page (needed without Premium).');
+          if (!opened) this.open(q.pageUrl);
+          opened = true;
+        } else if (q.status === 'queued' || q.status === 'downloading') {
+          say(q.total ? `Downloading… ${Math.floor((q.bytes / q.total) * 100)} %` : 'Downloading…');
+        } else if (q.status === 'done') {
+          say('Installing…');
+          await this.installer.install([`${q.dir}/${q.fileName}`]);
+          break;
+        } else {
+          throw new Error(q.error ?? `The download of ${r.def.name} is ${q.status}.`);
+        }
+      }
+    } catch (e) {
+      this.error.set((e as Error).message);
+    } finally {
+      this.fetching.update((m) => {
+        const next = { ...m };
+        delete next[id];
+        return next;
+      });
+      await this.reload();
+    }
   }
 
   open(url: string) {

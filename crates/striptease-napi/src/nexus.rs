@@ -968,6 +968,38 @@ pub fn download_add(handle: u32, mod_id: i64, file_id: i64, purpose: String) -> 
     .map(|id| id as u32)
 }
 
+/// Queues the newest main file of a tool's resource mod (e.g. DynDOLOD Resources SE).
+/// Without Premium the item waits for a click on "Mod Manager Download" on its page.
+#[napi(ts_return_type = "Promise<number>")]
+pub fn tool_resource_download(handle: u32, mod_id: i64) -> AsyncTask<Job<u32>> {
+    Job::new(move || {
+        if !striptease_tools::catalog::RESOURCES
+            .iter()
+            .any(|r| r.mod_id == mod_id)
+        {
+            return Err(err(format!("{mod_id} is not a known tool resource")));
+        }
+        let s = session(handle)?;
+        let game = game_of(&s)?;
+        let files = client()?.mod_files(game, mod_id, true).map_err(err)?;
+        let main = files
+            .files
+            .iter()
+            .filter(|f| f.category_id == striptease_nexus::api::category::MAIN)
+            .max_by_key(|f| (f.is_primary, f.uploaded_timestamp))
+            .ok_or_else(|| err("the mod has no main file on Nexus"))?;
+        queue_file(
+            &s.profile.instance.downloads_dir,
+            game,
+            mod_id,
+            main.file_id,
+            None,
+            "tool-resource",
+        )
+        .map(|id| id as u32)
+    })
+}
+
 #[napi(catch_unwind)]
 pub fn download_pause(id: u32) -> napi::Result<()> {
     manager()?.pause(id as u64).map_err(err)

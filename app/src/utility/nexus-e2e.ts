@@ -12,7 +12,6 @@ import { type IncomingMessage, createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { crc32 } from 'node:zlib';
 
 if (!process.env.STRIPTEASE_CONFIG_DIR) {
   console.error('set STRIPTEASE_CONFIG_DIR to a test folder');
@@ -22,52 +21,14 @@ process.env.STRIPTEASE_CUSTOM_CONFIG = '1';
 process.env.STRIPTEASE_NEXUS_MEMORY_KEY = '1';
 
 import type { ChangeSet, DownloadRow, ModUpdate, QueueItem, UpdateCheckResult } from '../shared/backend-api';
-
-// ----- a stored (uncompressed) zip -------------------------------------------------------------
-
-function zip(files: Record<string, string>): Buffer {
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
-  let offset = 0;
-  for (const [name, text] of Object.entries(files)) {
-    const data = Buffer.from(text);
-    const n = Buffer.from(name);
-    const crc = crc32(data);
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(data.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(n.length, 26);
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 4);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(data.length, 20);
-    central.writeUInt32LE(data.length, 24);
-    central.writeUInt16LE(n.length, 28);
-    central.writeUInt32LE(offset, 42);
-    locals.push(local, n, data);
-    centrals.push(central, n);
-    offset += 30 + n.length + data.length;
-  }
-  const dir = Buffer.concat(centrals);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(centrals.length / 2, 8);
-  end.writeUInt16LE(centrals.length / 2, 10);
-  end.writeUInt32LE(dir.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, dir, end]);
-}
+import { zip } from './test-zip';
 
 // ----- mock Nexus ------------------------------------------------------------------------------
 
 const KEY = 'mock-key-for-tests';
 const seen: { path: string; headers: IncomingMessage['headers'] }[] = [];
 const archives: Record<string, Buffer> = {
+  'DynDOLOD Resources SE-52897-9.zip': zip({ 'Meshes/LOD/x.nif': 'lod' }),
   'TestMod-1234-2-0.zip': zip({ 'TestMod.esp': 'v2 plugin', 'textures/new.dds': 'new' }),
   'Extra-1234-3.zip': zip({ 'Extra.esp': 'extra' }),
 };
@@ -100,6 +61,29 @@ const files = [
     uploaded_timestamp: 3,
   },
 ];
+
+/** A tool resource (DynDOLOD Resources SE): an old and the current main file. */
+const resourceFiles = [
+  {
+    file_id: 8,
+    name: 'Resources',
+    version: '3.0',
+    category_id: 4,
+    category_name: 'OLD_VERSION',
+    file_name: 'old.zip',
+    uploaded_timestamp: 1,
+  },
+  {
+    file_id: 9,
+    name: 'DynDOLOD Resources SE',
+    version: '3.1',
+    category_id: 1,
+    category_name: 'MAIN',
+    file_name: 'DynDOLOD Resources SE-52897-9.zip',
+    uploaded_timestamp: 2,
+  },
+];
+const allFiles = () => [...files, ...resourceFiles];
 
 /** While set, the CDN holds its answers (a download that runs long enough to cancel). */
 let slowCdn = false;
@@ -154,14 +138,21 @@ const server = createServer((req, res) => {
       { files, file_updates: [{ old_file_id: 1, new_file_id: 2, old_file_name: 'a', new_file_name: 'b', uploaded_timestamp: 2 }] },
       rl,
     );
+  if (url.pathname === `${g}/52897/files.json`) return send(200, { files: resourceFiles, file_updates: [] }, rl);
+  if (url.pathname === `${g}/52897.json`)
+    return send(
+      200,
+      { mod_id: 52897, name: 'DynDOLOD Resources SE', version: '3.1', category_id: 39, available: true, status: 'published' },
+      rl,
+    );
   if (url.pathname === `${g}/1234/changelogs.json`)
     return send(200, { '1.5': ['Fixed a crash'], '2.0': ['Now requires SKSE 2.2.6', 'Start a new game'] }, rl);
   if (m && m[2] === '.json') {
-    const f = files.find((x) => x.file_id === Number(m[1]));
+    const f = allFiles().find((x) => x.file_id === Number(m[1]));
     return f ? send(200, f, rl) : send(404, { message: 'Not found' });
   }
   if (m) {
-    const f = files.find((x) => x.file_id === Number(m[1]));
+    const f = allFiles().find((x) => x.file_id === Number(m[1]));
     return f
       ? send(200, [{ name: 'Mock CDN', short_name: 'Mock', URI: `${base}/cdn/${encodeURIComponent(f.file_name)}/Test Mod [SE] ü.zip` }], rl)
       : send(404, {});
@@ -331,6 +322,20 @@ async function main() {
   check('expired link refused', !!nxmEvents(0)[bad]?.error, nxmEvents(0)[bad]);
   nxmLink('nxm://fallout4/mods/1/files/1?key=abc&expires=' + expires);
   check('other games refused', /another game/.test(nxmEvents(0)[bad + 1]?.error ?? ''), nxmEvents(0)[bad + 1]);
+
+  // Tool resources: the newest main file of a known resource mod is queued.
+  const rid = await native.toolResourceDownload(s.handle, 52897);
+  const resource = (await native.downloadWait(rid, 20_000)) as QueueItem | null;
+  check(
+    'tool resource: newest main file downloaded',
+    resource?.status === 'done' && resource.info.fileId === 9 && resource.purpose === 'tool-resource',
+    resource,
+  );
+  const unknown = await native.toolResourceDownload(s.handle, 1234).then(
+    () => false,
+    () => true,
+  );
+  check('only known tool resources', unknown);
 
   // Tags and delete protection (nothing reaches the trash here).
   const tag = native.downloadTagSave(s.handle, { name: 'Keep', color: '#ff0000', protected: true, match: ['extra'] });

@@ -24,7 +24,7 @@ use striptease_tools::command::{self, Context, Game};
 use striptease_tools::detect::{self, DetectedTool, ExeInput};
 use striptease_tools::records::{self, FormKey, PluginFile};
 use striptease_tools::run::{self, Destinations, Provider, RunDir, RunRecord, RunStatus};
-use striptease_tools::{Params, logs, sidecar};
+use striptease_tools::{Params, logs, setup, sidecar};
 
 use crate::edit::{EditResult, check_writable, commit, result};
 use crate::{Job, Json, Session, err, session};
@@ -67,11 +67,52 @@ fn detected(p: &LoadedProfile) -> Vec<DetectedTool> {
 pub fn tools_list(handle: u32) -> napi::Result<Json> {
     let s = session(handle)?;
     let installed = detected(&s.profile);
+    // Resource mods a tool needs, and whether a mod of the list comes from them.
+    let resources: Vec<Value> = catalog::RESOURCES
+        .iter()
+        .map(|r| {
+            let m = s
+                .profile
+                .mods
+                .iter()
+                .find(|m| !m.is_separator && m.meta.mod_id == Some(r.mod_id));
+            json!({
+                "def": r,
+                "mod": m.map(|m| m.name.clone()),
+            })
+        })
+        .collect();
     Ok(Json(json!({
         "catalog": catalog::TOOLS,
         "installed": installed,
+        "resources": resources,
+        "toolsDir": setup::tools_dir(&s.profile.instance.base_dir),
         "recordsHelper": helper_path().map(|p| p.to_string_lossy().into_owned()),
     })))
+}
+
+/// What a downloaded tool archive holds and where it would be installed.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn tool_archive_inspect(handle: u32, file: String) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let ar = striptease_installer::Archive::open(&file).map_err(err)?;
+    let plan =
+        setup::inspect(&ar, &setup::tools_dir(&s.profile.instance.base_dir)).map_err(terr)?;
+    Ok(Json(serde_json::to_value(plan).map_err(err)?))
+}
+
+/// Installs a tool from its archive into the instance's tools folder. Returns the
+/// programs with their paths (the caller adds them to the Run page).
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn tool_archive_install(handle: u32, file: String) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let dir = setup::tools_dir(&s.profile.instance.base_dir);
+        let ar = striptease_installer::Archive::open(&file).map_err(err)?;
+        let plan = setup::inspect(&ar, &dir).map_err(terr)?;
+        let programs = setup::install(&ar, &plan, &dir).map_err(terr)?;
+        Ok(Json(json!({ "folder": plan.target, "programs": programs })))
+    })
 }
 
 // ----- helpers -----------------------------------------------------------------------------

@@ -18,6 +18,8 @@ xxhash-rust = { version = "0.8", features = ["xxh3"] }
 striptease-core.workspace = true
 striptease-tree.workspace = true
 striptease-plugins.workspace = true
+striptease-installer.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

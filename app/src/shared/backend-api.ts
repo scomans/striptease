@@ -378,9 +378,30 @@ export interface InstalledTool {
   outputModPath: string | null;
 }
 
+/** A Nexus mod a tool needs next to it, and the mod of the list that comes from it. */
+export interface ToolResource {
+  def: { tool: string; name: string; modId: number; required: boolean; hint: string };
+  mod: string | null;
+}
+
+/** What a downloaded tool archive holds (`toolArchiveInspect`). */
+export interface ToolArchive {
+  programs: { id: string; name: string; path: string }[];
+  /** Distributed as a mod (BodySlide, Pandora, Nemesis): install it like a mod. */
+  asMod: boolean;
+  root: string;
+  folder: string;
+  target: string;
+  /** Already installed there: installing updates it. */
+  exists: boolean;
+}
+
 export interface ToolsInfo {
   catalog: ToolDef[];
   installed: InstalledTool[];
+  resources: ToolResource[];
+  /** Where tools installed from archives go (`<instance>/tools`). */
+  toolsDir: string;
   /** Path of the Mutagen helper `striptease-records`, if found. */
   recordsHelper: string | null;
 }
@@ -1112,6 +1133,11 @@ export type BackendApi = {
   // Tool adapters (PLAN Phase 7).
   toolsInfo(handle: number): ToolsInfo;
   toolCandidates(handle: number): Promise<ToolCandidates>;
+  toolArchiveInspect(handle: number, file: string): ToolArchive;
+  /** Extracts a tool into the tools folder; returns its programs (for the Run page). */
+  toolArchiveInstall(handle: number, file: string): Promise<{ folder: string; programs: { id: string; name: string; binary: string }[] }>;
+  /** Queues the newest main file of a tool resource mod; returns the queue id. */
+  toolResourceDownload(handle: number, modId: number): Promise<number>;
   /** Starts a tool action (built-in ones run at once); resolves when it was started. */
   toolRun(dir: string, profile: string, request: ToolRunRequest): Promise<ToolRun>;
   toolRuns(dir: string, limit: number): ToolRun[];

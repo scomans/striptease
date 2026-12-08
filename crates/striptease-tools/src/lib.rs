@@ -12,6 +12,7 @@
 //! - [`sidecar`]: client for the Mutagen helper `striptease-records` (field-level diffs).
 //! - [`esl`], [`bsa`]: the built-in ESL flagging and BSA packing.
 //! - [`logs`]: SKSE plugin logs and crash logs, mapped to mods.
+//! - [`setup`]: installs a tool from its downloaded archive into the instance's tools folder.
 
 pub mod bsa;
 pub mod catalog;
@@ -21,6 +22,7 @@ pub mod esl;
 pub mod logs;
 pub mod records;
 pub mod run;
+pub mod setup;
 pub mod sidecar;
 
 use serde_json::{Map, Value};

@@ -14,11 +14,12 @@ import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-import type { ToolRun, ToolsInfo } from '../shared/backend-api';
+import type { Executable, ToolArchive, ToolRun, ToolsInfo } from '../shared/backend-api';
 import * as changes from './changes';
 import { startMcpServer } from './mcp';
 import { native } from './native';
 import { openUiSession } from './sessions';
+import { zip } from './test-zip';
 import * as tools from './tools';
 
 const root = process.env.STRIPTEASE_TEST_ROOT ?? '';
@@ -212,6 +213,52 @@ async function main() {
   };
   const p = rc.conflicts.find((c) => c.plugin === 'Patch.esp');
   check('real conflict Base.esp ↔ Patch.esp (1 differing, 1 identical)', p?.differing === 1 && p?.identical === 1, rc);
+
+  // Installing a tool from its downloaded archive (tools folder, Run page).
+  const dyn = join(root, 'DynDOLOD 3.00-68518-3-00.zip');
+  writeFileSync(dyn, zip({ 'DynDOLOD/DynDOLODx64.exe': 'dyn', 'DynDOLOD/TexGenx64.exe': 'tex', 'readme.txt': 'r' }));
+  const plan = native.toolArchiveInspect(ui.handle, dyn) as ToolArchive;
+  check(
+    'tool archive: DynDOLOD and TexGen found',
+    !plan.asMod && plan.programs.map((p) => p.id).join() === 'dyndolod,texgen' && plan.target === join(dir, 'tools', 'DynDOLOD'),
+    plan,
+  );
+  const inst = (await native.toolArchiveInstall(ui.handle, dyn)) as { programs: { binary: string }[] };
+  check(
+    'tool archive installed into the tools folder',
+    existsSync(join(dir, 'tools', 'DynDOLOD', 'TexGenx64.exe')) &&
+      inst.programs[0]?.binary === join(dir, 'tools', 'DynDOLOD', 'DynDOLODx64.exe'),
+    inst,
+  );
+  const exes = native.listExecutables(dir, profile) as Executable[];
+  native.saveExecutables(dir, profile, [
+    ...exes,
+    ...inst.programs.map((p, i) => ({
+      title: i ? 'TexGen' : 'DynDOLOD',
+      binary: p.binary,
+      arguments: '',
+      workingDirectory: null,
+      steamAppId: '',
+      hide: false,
+      toolbar: false,
+      outputMod: null,
+      cpuAffinity: '',
+    })),
+  ]);
+  const again = await openUiSession(dir);
+  const found = (native.toolsList(again.handle) as ToolsInfo).installed.filter((t) => t.source.kind === 'executable');
+  check(
+    'installed tools detected from the Run page',
+    ['dyndolod', 'texgen'].every((id) => found.some((t) => t.id === id && t.exists)),
+    found,
+  );
+  const bsZip = join(root, 'BodySlide.zip');
+  writeFileSync(bsZip, zip({ 'CalienteTools/BodySlide/BodySlide x64.exe': 'b' }));
+  check('mod tools are installed as mods', (native.toolArchiveInspect(ui.handle, bsZip) as ToolArchive).asMod);
+  check(
+    'resources listed with their state',
+    (native.toolsList(ui.handle) as ToolsInfo).resources.some((r) => r.def.modId === 52897 && r.mod === null),
+  );
 
   // MCP.
   const mcp = await startMcpServer(0);

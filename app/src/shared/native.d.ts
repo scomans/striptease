@@ -990,6 +990,15 @@ export interface TagCount {
   mods: number
 }
 
+/** What a downloaded tool archive holds and where it would be installed. */
+export declare function toolArchiveInspect(handle: number, file: string): unknown
+
+/**
+ * Installs a tool from its archive into the instance's tools folder. Returns the
+ * programs with their paths (the caller adds them to the Run page).
+ */
+export declare function toolArchiveInstall(handle: number, file: string): Promise<unknown>
+
 /** ESL flag or Auto BSA, done here; recorded as a run so it can be reverted. */
 export declare function toolBuiltin(handle: number, tool: string, action: string, params: unknown, by: string): Promise<unknown>
 
@@ -999,6 +1008,12 @@ export declare function toolBuiltin(handle: number, tool: string, action: string
  * Auto BSA, from the file tree, without touching the disk).
  */
 export declare function toolCandidates(handle: number): Promise<unknown>
+
+/**
+ * Queues the newest main file of a tool's resource mod (e.g. DynDOLOD Resources SE).
+ * Without Premium the item waits for a click on "Mod Manager Download" on its page.
+ */
+export declare function toolResourceDownload(handle: number, modId: number): Promise<number>
 
 export declare function toolRun(dir: string, id: string): unknown
 

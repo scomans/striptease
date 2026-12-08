@@ -301,7 +301,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "dyndolod",
-        url: "https://www.nexusmods.com/skyrimspecialedition/search/?gsearch=DynDOLOD",
+        url: "https://www.nexusmods.com/skyrimspecialedition/mods/68518",
         name: "DynDOLOD",
         purpose: "Distant LOD for objects and trees",
         exe_names: &["dyndolodx64.exe", "dyndolod.exe"],
@@ -322,7 +322,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "texgen",
-        url: "https://www.nexusmods.com/skyrimspecialedition/search/?gsearch=DynDOLOD",
+        url: "https://www.nexusmods.com/skyrimspecialedition/mods/68518",
         name: "TexGen",
         purpose: "Textures for DynDOLOD",
         exe_names: &["texgenx64.exe", "texgen.exe"],
@@ -341,7 +341,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "xlodgen",
-        url: "https://www.nexusmods.com/skyrimspecialedition/search/?gsearch=xLODGen",
+        url: "https://stepmodifications.org/forum/topic/13451-xlodgen-terrain-lod-beta-132-for-fnv-fo3-fo4-fo4vr-tes5-sse-tes5vr-enderal-enderalse/",
         name: "xLODGen",
         purpose: "Terrain LOD",
         exe_names: &["xlodgenx64.exe", "xlodgen.exe"],
@@ -477,6 +477,47 @@ pub static TOOLS: &[ToolDef] = &[
             modifies_targets: false,
         }],
         notes: "Built in. Archives are written uncompressed (SSE format 105).",
+    },
+];
+
+/// Tools that are distributed as mods (their program lives inside `Data`): their archives
+/// are installed like any other mod, not into the tools folder.
+pub const INSTALLED_AS_MOD: &[&str] = &["bodyslide", "outfitstudio", "pandora", "nemesis"];
+
+/// A Nexus mod a tool needs next to it (installed as a normal mod).
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceDef {
+    pub tool: &'static str,
+    pub name: &'static str,
+    /// Skyrim Special Edition mod id.
+    pub mod_id: i64,
+    /// Without it the tool does not work (otherwise: recommended).
+    pub required: bool,
+    pub hint: &'static str,
+}
+
+pub static RESOURCES: &[ResourceDef] = &[
+    ResourceDef {
+        tool: "dyndolod",
+        name: "DynDOLOD Resources SE",
+        mod_id: 52897,
+        required: true,
+        hint: "Meshes and textures DynDOLOD builds its LOD from",
+    },
+    ResourceDef {
+        tool: "dyndolod",
+        name: "DynDOLOD DLL NG and Scripts",
+        mod_id: 97720,
+        required: false,
+        hint: "SKSE plugin for dynamic LOD (large references, glow and moving LOD)",
+    },
+    ResourceDef {
+        tool: "xlodgen",
+        name: "xLODGen Resource - SSE Terrain Tamriel",
+        mod_id: 54680,
+        required: false,
+        hint: "Better terrain LOD textures and meshes for xLODGen",
     },
 ];
 
