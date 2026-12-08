@@ -279,12 +279,27 @@ pub static TOOLS: &[ToolDef] = &[
             "pandora.exe",
         ],
         automation: Automation::Assisted,
-        actions: &[gui_open(
-            "Run Pandora",
-            "Starts Pandora; press Launch there. Its output lands in the output mod or overwrite.",
-        )],
-        notes: "Started with its window; its command line options are not stable enough to rely \
-            on, so the user presses Launch. Output is collected through the overlay.",
+        actions: &[
+            gui_open(
+                "Run Pandora",
+                "Starts Pandora; press Launch there. Its output lands in the output mod or overwrite.",
+            ),
+            ActionDef {
+                id: "generate",
+                title: "Generate",
+                automation: Automation::Cli,
+                description: "Runs Pandora with the mods selected in its last run and closes it \
+                    when done (--auto_run --auto_close; its window shows meanwhile). Output lands \
+                    in the output mod or overwrite.",
+                params: &[],
+                output: OutputPolicy::Data,
+                output_mod: None,
+                modifies_targets: false,
+            },
+        ],
+        notes: "Run with its window (choose mods, press Launch) or unattended with --auto_run \
+            --auto_close, which uses the selection Pandora saved last time. The game folder and \
+            Data are passed explicitly (--tesv, -o). Output is collected through the overlay.",
     },
     ToolDef {
         id: "nemesis",

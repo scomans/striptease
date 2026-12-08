@@ -221,6 +221,27 @@ pub fn invocation(
             }
             args.push(format!("-o:{}", ctx.tool_path(&ctx.output_dir)));
         }
+        ("pandora", "generate") => {
+            args.extend(configured.into_iter().filter(|a| {
+                let l = a.to_ascii_lowercase();
+                !["-o", "--output", "--tesv", "--auto_run", "--auto_close"]
+                    .iter()
+                    .any(|f| {
+                        l == *f
+                            || l.starts_with(&format!("{f}:"))
+                            || l.starts_with(&format!("{f}="))
+                    })
+            }));
+            let game = ctx.data_dir.parent().unwrap_or(&ctx.data_dir);
+            args.extend([
+                "--tesv".into(),
+                ctx.tool_path(game),
+                "-o".into(),
+                ctx.tool_path(&ctx.data_dir),
+                "--auto_run".into(),
+                "--auto_close".into(),
+            ]);
+        }
         ("bodyslide", "batchBuild") => {
             let groups = params.required("groups")?;
             let preset = params.required("preset")?;
@@ -378,6 +399,26 @@ mod tests {
         let real = detected("xlodgen", "/tools/xLODGen/xLODGenx64.exe", "");
         let inv = invocation(&real, a, &Params::default(), &[], &ctx()).unwrap();
         assert!(!inv.args.iter().any(|a| a == "-lodgen"));
+    }
+
+    #[test]
+    fn pandora_runs_unattended() {
+        let t = detected(
+            "pandora",
+            "/game/Data/Pandora Behaviour Engine+.exe",
+            "-o:C:\\old --foo",
+        );
+        let a = tool("pandora").unwrap().action("generate").unwrap();
+        let inv = invocation(&t, a, &params(serde_json::json!({})), &[], &ctx()).unwrap();
+        assert_eq!(inv.args[0], "--foo");
+        assert!(
+            inv.args
+                .windows(2)
+                .any(|w| w[0] == "-o" && w[1].ends_with("\\Data"))
+        );
+        assert!(inv.args.contains(&"--auto_run".to_string()));
+        assert!(inv.args.contains(&"--auto_close".to_string()));
+        assert!(!inv.args.iter().any(|a| a.contains("old")));
     }
 
     #[test]

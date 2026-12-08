@@ -133,6 +133,16 @@ interface ToolState {
                     <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
                   </div>
                   @if (tool(id)?.installed) {
+                    @if (id === 'pandora') {
+                      <button
+                        class="st-button"
+                        [disabled]="blocked()"
+                        title="Runs Pandora with the mods chosen in its last run and closes it when done"
+                        (click)="start({ tool: id, action: 'generate', params: {} })"
+                      >
+                        Generate
+                      </button>
+                    }
                     <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
                     <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: id }" />
                   } @else {
@@ -274,8 +284,8 @@ interface ToolState {
               <h2>Animations and Bashed Patch</h2>
             </div>
             <p class="muted">
-              Run the animation generator after installing animation or behavior mods, Wrye Bash for a Bashed Patch. Each opens its window:
-              start it there, close it when it is done.
+              Run the animation generator after installing animation or behavior mods, Wrye Bash for a Bashed Patch. Open starts the window:
+              run it there, close it when it is done. Pandora's Generate runs on its own with the mods chosen in its last run.
             </p>
             <ul class="items">
               @for (id of generatorTools; track id) {
@@ -285,6 +295,16 @@ interface ToolState {
                     <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
                   </div>
                   @if (tool(id)?.installed) {
+                    @if (id === 'pandora') {
+                      <button
+                        class="st-button"
+                        [disabled]="blocked()"
+                        title="Runs Pandora with the mods chosen in its last run and closes it when done"
+                        (click)="start({ tool: id, action: 'generate', params: {} })"
+                      >
+                        Generate
+                      </button>
+                    }
                     <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
                     <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: id }" />
                   } @else {
