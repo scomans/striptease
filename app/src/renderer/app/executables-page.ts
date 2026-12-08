@@ -174,6 +174,13 @@ const EMPTY: Executable = {
       padding: var(--st-space-3);
       overflow: auto;
     }
+    /* Narrow window: the editor goes below the list. */
+    @media (max-width: 780px) {
+      .body {
+        grid-template-columns: minmax(0, 1fr);
+        align-content: start;
+      }
+    }
     .list {
       display: flex;
       flex-direction: column;

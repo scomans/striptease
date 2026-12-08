@@ -142,8 +142,10 @@ h2 {
 
 .st-toolbar {
   display: flex;
+  /* Narrow windows: the controls wrap to a second line instead of running off. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--st-space-2);
+  gap: var(--st-space-1) var(--st-space-2);
   padding: var(--st-space-2) var(--st-space-3);
   border-bottom: 1px solid var(--st-color-border);
   background: var(--st-color-surface);

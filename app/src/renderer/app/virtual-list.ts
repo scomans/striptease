@@ -59,7 +59,8 @@ const TEMPLATE = `
 const STYLES = `
   :host { display: block; min-height: 0; contain: strict; }
   .viewport { height: 100%; overflow: auto; overscroll-behavior: contain; }
-  .canvas { position: relative; width: 100%; }
+  /* --vl-min-width: lists with wide columns scroll sideways below it (rows span the canvas). */
+  .canvas { position: relative; width: 100%; min-width: var(--vl-min-width, 0); }
   .row { position: absolute; top: 0; left: 0; right: 0; contain: layout style paint; will-change: transform; }
   .row.alt { background: var(--st-color-row-alt); }
   .row:hover { background: var(--st-color-row-hover); }

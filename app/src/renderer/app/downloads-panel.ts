@@ -270,6 +270,25 @@ const KIND_BADGE: Record<string, { title: string }> = {
       min-height: 0;
       border-left: 1px solid var(--st-color-border);
       background: var(--st-color-surface);
+      container: dlpanel / inline-size;
+    }
+    /* Narrow window: the panel floats over the mod list instead of squeezing it. */
+    @media (max-width: 900px) {
+      :host {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 5;
+        max-width: calc(100% - 48px);
+        box-shadow: -8px 0 24px rgb(0 0 0 / 0.4);
+        transition: opacity 0.15s;
+      }
+      /* While a download is dragged onto the list, the list below must be visible. */
+      :host-context(.file-dragging) {
+        opacity: 0.15;
+        pointer-events: none;
+      }
     }
     .grip {
       position: absolute;
@@ -294,6 +313,20 @@ const KIND_BADGE: Record<string, { title: string }> = {
     .tools .st-input {
       flex: 1;
       min-width: 0;
+    }
+    /* A narrow panel: compact icon buttons, and no title (the tabs say where you are). */
+    .head > .st-button.ghost {
+      flex: none;
+      padding: 0 5px;
+    }
+    @container dlpanel (max-width: 420px) {
+      .head > strong {
+        display: none;
+      }
+    }
+    .tools select.st-input {
+      flex: 0 1 auto;
+      min-width: 72px;
     }
     .foot {
       border-top: 1px solid var(--st-color-border);

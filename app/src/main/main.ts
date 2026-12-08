@@ -86,6 +86,9 @@ async function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
+    // Pages are laid out down to this size; the wide lists scroll sideways below theirs.
+    minWidth: 600,
+    minHeight: 480,
     show: false,
     backgroundColor: '#15161a',
     title: 'S.T.R.I.P.T.E.A.S.E.',

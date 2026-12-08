@@ -3,7 +3,7 @@
 // link to the SKSE analysis), ignore / fix versions, and updating selected mods as one
 // change set (downloads first, old folders to the trash, undoable). "Plan with Claude"
 // hands the judgement to the AI CLI (/update-mods), which proposes a change set.
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 
 import type { ModUpdate, UpdateCheckResult, UpdateRisk } from '../../shared/backend-api';
 import { Installer } from './install-ui';
@@ -181,15 +181,17 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
         }
       </div>
     }
-    <div class="head-row cols">
-      <span class="c-check" title="Select every shown update that has a file to install"
-        ><input type="checkbox" [checked]="allSelected()" (change)="selectAll($any($event.target).checked)"
-      /></span>
-      <span class="c-name">Mod</span>
-      <span class="c-ver">Installed ➔ Nexus</span>
-      <span class="c-risk">Assessment</span>
-      <span class="c-file">File to install</span>
-      <span class="c-act"></span>
+    <div class="head-clip">
+      <div class="head-row cols" [style.transform]="'translateX(' + -scrollLeft() + 'px)'">
+        <span class="c-check" title="Select every shown update that has a file to install"
+          ><input type="checkbox" [checked]="allSelected()" (change)="selectAll($any($event.target).checked)"
+        /></span>
+        <span class="c-name">Mod</span>
+        <span class="c-ver">Installed ➔ Nexus</span>
+        <span class="c-risk">Assessment</span>
+        <span class="c-file">File to install</span>
+        <span class="c-act"></span>
+      </div>
     </div>
     @if (mods().length) {
       <st-virtual-list class="list" [count]="mods().length" [rowHeight]="rowHeight()">
@@ -331,18 +333,22 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
     .small {
       font-size: var(--st-font-size-small);
     }
-    .head-row {
+    /* The header follows the list's horizontal scroll (below 930px). */
+    .head-clip {
       flex: none;
       overflow: hidden;
       /* Same width as the list below, which has a vertical scrollbar. */
       scrollbar-gutter: stable;
-      padding: 4px var(--st-space-3);
       border-bottom: 1px solid var(--st-color-border);
+    }
+    .head-row {
+      padding: 4px var(--st-space-3);
       color: var(--st-color-fg-muted);
       font-size: var(--st-font-size-small);
     }
     .list {
       flex: 1;
+      --vl-min-width: 930px;
     }
     .cols {
       display: grid;
@@ -352,6 +358,7 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       box-sizing: border-box;
       height: 100%;
       padding: 0 var(--st-space-3);
+      min-width: 930px;
     }
     .head-row.cols {
       height: auto;
@@ -697,7 +704,20 @@ export class UpdatesPage {
     return parts.join(' · ');
   });
 
+  private readonly list = viewChild(VirtualList);
+  /** Horizontal scroll of the list, mirrored by the header. */
+  readonly scrollLeft = signal(0);
+
   constructor() {
+    effect((onCleanup) => {
+      const el = this.list()?.scrollElement;
+      if (!el) return;
+      const onScroll = () => {
+        if (el.scrollLeft !== this.scrollLeft()) this.scrollLeft.set(el.scrollLeft);
+      };
+      el.addEventListener('scroll', onScroll, { passive: true });
+      onCleanup(() => el.removeEventListener('scroll', onScroll));
+    });
     this.nexus.start();
     void this.nexus.refresh();
     effect(() => {

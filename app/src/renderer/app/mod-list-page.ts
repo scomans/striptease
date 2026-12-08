@@ -85,6 +85,9 @@ const MOD_COLUMNS: ModColumn[] = [
   { id: 'id', key: 'nexus', label: 'Nexus ID', menuLabel: 'Nexus ID', cls: 'c-id', display: 'block' },
 ];
 
+/** The mod list scrolls sideways below this width instead of squeezing its columns. */
+const MOD_LIST_MIN_WIDTH = 980;
+
 /** Default layout: widths in px (the Mod column's is its minimum; it takes the rest). */
 export const MOD_COLUMN_DEFAULTS: ColumnPref[] = [
   { id: 'check', visible: true, width: 24 },
@@ -256,7 +259,7 @@ interface MenuState {
         <button class="st-button ghost" (click)="endFocus()">Show all (Ctrl+Shift+Space)</button>
       </div>
     }
-    <div class="main">
+    <div class="main" [class.file-dragging]="!!fileDrag()?.active">
       <div class="left" (dragover)="osDragOver($event)" (dragleave)="osDragLeave($event)" (drop)="osDrop($event)">
         <div class="header-clip">
           <div
@@ -700,6 +703,7 @@ interface MenuState {
     }
     .list {
       flex: 1;
+      --vl-min-width: var(--mod-min-width);
     }
     .cols {
       cursor: default;
@@ -806,6 +810,7 @@ interface MenuState {
       max-height: 42%;
     }
     .main {
+      position: relative;
       flex: 1;
       min-height: 0;
       display: flex;
@@ -1072,7 +1077,9 @@ export class ModListPage implements AfterViewInit {
       tracks.push(p.id === 'name' ? `minmax(${width}px, 1fr)` : `${width}px`);
       min += width + 8;
     }
-    vars.push(`--mod-cols: ${tracks.join(' ')}`, `--mod-min-width: ${min + 32}px`);
+    // Never narrower than 980px: below that the list scrolls sideways (the Mod column
+    // takes the extra room when columns are hidden).
+    vars.push(`--mod-cols: ${tracks.join(' ')}`, `--mod-min-width: ${Math.max(min + 32, MOD_LIST_MIN_WIDTH)}px`);
     return vars.join('; ');
   });
   readonly columnMenu = signal<{ x: number; y: number } | null>(null);

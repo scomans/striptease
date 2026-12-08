@@ -39,36 +39,49 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
         <span class="st-icon" style="--icon: var(--st-icon-search)"></span>
         <input class="st-input" placeholder="Filter plugins or mods" [value]="text()" (input)="setText($any($event.target).value)" />
       </label>
-      <div class="modes">
+      <select
+        class="st-select mode"
+        title="Which plugins to show"
+        [class.on]="mode() !== 'all'"
+        [value]="mode()"
+        (change)="setMode($any($event.target).value)"
+      >
         @for (m of modes; track m.mode) {
-          <button class="st-button" [class.primary]="mode() === m.mode" (click)="setMode(m.mode)">{{ m.label }}</button>
+          <option [value]="m.mode" [selected]="mode() === m.mode">{{ m.label }}</option>
         }
-      </div>
+      </select>
+      <span class="counts muted">
+        {{ cache.count() }}
+        @if (status(); as st) {
+          ·
+          <span class="limits" [class.bad]="st.activeRegular > st.maxRegular" title="Active regular plugins (the game loads at most 254)"
+            >{{ st.activeRegular }}/{{ st.maxRegular }}</span
+          >
+          ·
+          <span class="limits" [class.bad]="st.activeLight > st.maxLight" title="Active light plugins (ESL, at most 4096)"
+            >{{ st.activeLight }}/{{ st.maxLight }} ESL</span
+          >
+        }
+      </span>
       <span class="st-spacer"></span>
-      @if (status(); as st) {
-        <span class="limits" [class.bad]="st.activeRegular > st.maxRegular" title="Active regular plugins (the game loads at most 254)">
-          {{ st.activeRegular }}/{{ st.maxRegular }} regular
-        </span>
-        <span class="limits" [class.bad]="st.activeLight > st.maxLight" title="Active light plugins (ESL, at most 4096)">
-          {{ st.activeLight }}/{{ st.maxLight }} light
-        </span>
-      }
-      <span class="muted">{{ cache.count() }} plugins</span>
-      <button
-        class="st-button"
-        [disabled]="readOnly() || sorting() || !ws.analysis()"
-        title="Sort the load order with LOOT (preview first)"
-        (click)="lootPreview()"
-      >
-        {{ sorting() ? 'Sorting…' : 'Sort with LOOT' }}
-      </button>
-      <button
-        class="st-button st-claude"
-        title="Opens the terminal: Claude Code looks at the load order and proposes LOOT rules with reasons (/sort-plugins). You approve them on the Changes page."
-        (click)="ws.runInTerminal('/sort-plugins')"
-      >
-        Sort with Claude
-      </button>
+      <span class="sort-group">
+        <span class="muted">Sort</span>
+        <button
+          class="st-button"
+          [disabled]="readOnly() || sorting() || !ws.analysis()"
+          title="Sort the load order with LOOT (preview first)"
+          (click)="lootPreview()"
+        >
+          {{ sorting() ? 'Sorting…' : 'LOOT' }}
+        </button>
+        <button
+          class="st-button st-claude"
+          title="Opens the terminal: Claude Code looks at the load order and proposes LOOT rules with reasons (/sort-plugins). You approve them on the Changes page."
+          (click)="ws.runInTerminal('/sort-plugins')"
+        >
+          Claude
+        </button>
+      </span>
     </div>
     @for (w of status()?.warnings ?? []; track w) {
       <div class="st-banner warnbar">{{ w }}</div>
@@ -91,22 +104,24 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
         {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
       </div>
     }
-    <div class="header cols">
-      @for (c of columns; track c.cls) {
-        @if (!c.key) {
-          <span [class]="c.cls"></span>
-        } @else {
-          <button
-            type="button"
-            [class]="'sort ' + c.cls"
-            [attr.aria-sort]="sort().key === c.key ? (sort().desc ? 'descending' : 'ascending') : null"
-            [title]="c.key === 'index' ? 'Load order' : 'Sort by ' + c.label"
-            (click)="sortBy(c.key)"
-          >
-            {{ c.label }}<span class="arrow">{{ sort().key === c.key ? (sort().desc ? '▼' : '▲') : '' }}</span>
-          </button>
+    <div class="header-clip">
+      <div class="header cols" [style.transform]="'translateX(' + -scrollLeft() + 'px)'">
+        @for (c of columns; track c.cls) {
+          @if (!c.key) {
+            <span [class]="c.cls"></span>
+          } @else {
+            <button
+              type="button"
+              [class]="'sort ' + c.cls"
+              [attr.aria-sort]="sort().key === c.key ? (sort().desc ? 'descending' : 'ascending') : null"
+              [title]="c.key === 'index' ? 'Load order' : 'Sort by ' + c.label"
+              (click)="sortBy(c.key)"
+            >
+              {{ c.label }}<span class="arrow">{{ sort().key === c.key ? (sort().desc ? '▼' : '▲') : '' }}</span>
+            </button>
+          }
         }
-      }
+      </div>
     </div>
     @if (ws.analysis()) {
       <st-virtual-list class="list" [count]="cache.count()" [rowHeight]="themes.rowHeight()" (rangeChange)="cache.load($event)">
@@ -311,16 +326,25 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
       gap: var(--st-space-1);
       color: var(--st-color-fg-muted);
     }
+    .filter {
+      flex: 1 1 160px;
+      max-width: 260px;
+    }
     .filter .st-input {
-      width: 240px;
+      flex: 1;
+      min-width: 0;
     }
-    .modes {
+    .mode.on {
+      border-color: var(--st-color-accent);
+    }
+    .counts {
+      white-space: nowrap;
+      font-size: var(--st-font-size-small);
+    }
+    .sort-group {
       display: flex;
-      gap: 2px;
-    }
-    .modes .st-button {
-      height: 24px;
-      padding: 0 var(--st-space-2);
+      align-items: center;
+      gap: var(--st-space-1);
     }
     .c-check {
       display: flex;
@@ -330,7 +354,6 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
       margin: 0;
     }
     .limits {
-      font-size: var(--st-font-size-small);
       color: var(--st-color-fg-muted);
     }
     .limits.bad {
@@ -360,11 +383,20 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
     }
     .cols {
       display: grid;
-      grid-template-columns: 24px 56px minmax(220px, 2fr) 90px 70px 80px 190px minmax(140px, 1fr);
+      grid-template-columns: 24px 48px minmax(176px, 2fr) 84px 64px 72px 150px minmax(100px, 1fr);
       align-items: center;
       gap: var(--st-space-2);
       padding: 0 var(--st-space-3);
       height: 100%;
+      /* Below 800px the list scrolls sideways; the header follows (scrollLeft). */
+      min-width: 800px;
+      box-sizing: border-box;
+    }
+    .header-clip {
+      flex: none;
+      overflow: hidden;
+      border-bottom: 1px solid var(--st-color-border);
+      background: var(--st-color-surface);
     }
     .header .sort {
       all: unset;
@@ -391,14 +423,13 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
     }
     .header {
       height: 26px;
-      flex: none;
-      border-bottom: 1px solid var(--st-color-border);
       color: var(--st-color-fg-muted);
       font-size: var(--st-font-size-small);
       background: var(--st-color-surface);
     }
     .list {
       flex: 1;
+      --vl-min-width: 800px;
     }
     .center {
       display: grid;
@@ -511,6 +542,8 @@ export class PluginsPage {
   private dragging: { names: string[]; startY: number; y: number; active: boolean; row: PluginRow; target: number | null } | null = null;
   private autoScroll?: ReturnType<typeof setInterval>;
   private readonly list = viewChild(VirtualList);
+  /** Horizontal scroll of the list, mirrored by the header. */
+  readonly scrollLeft = signal(0);
   readonly modes = MODES;
 
   readonly text = signal('');
@@ -533,6 +566,16 @@ export class PluginsPage {
   });
 
   constructor() {
+    // The header follows the list's horizontal scroll (the list exists once analyzed).
+    effect((onCleanup) => {
+      const el = this.list()?.scrollElement;
+      if (!el) return;
+      const onScroll = () => {
+        if (el.scrollLeft !== this.scrollLeft()) this.scrollLeft.set(el.scrollLeft);
+      };
+      el.addEventListener('scroll', onScroll, { passive: true });
+      onCleanup(() => el.removeEventListener('scroll', onScroll));
+    });
     effect(() => {
       if (this.ws.analysis()) {
         untracked(() => {

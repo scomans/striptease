@@ -293,14 +293,16 @@ const KIND: Record<string, string> = {
     .offer {
       flex-direction: row;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: var(--st-space-2);
+      gap: var(--st-space-1) var(--st-space-2);
       padding: var(--st-space-2) var(--st-space-3);
     }
     .autonomy {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: var(--st-space-2);
+      gap: var(--st-space-1) var(--st-space-2);
     }
     .num {
       width: 64px;
