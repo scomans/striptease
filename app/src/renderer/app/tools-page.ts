@@ -1,441 +1,700 @@
-// Tools page (PLAN Phase 7): the modding tools found in the instance with what the app can
-// do with each of them, starting actions, and the history of runs with their result
-// (files the tool wrote, logs, summary), applying and reverting them.
+// Tools page (PLAN Phase 7), organized by task: clean plugins, run patchers, generate LOD,
+// build bodies, animations, free plugin slots, pack archives, edit plugins. Each task says
+// whether its tool is there (or where to get it), what will happen, and offers one clear
+// action. Below: recent activity in plain words, each entry with Undo.
 //
 // Loaded on first use (see app.ts).
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 
-import type { InstalledTool, ToolActionDef, ToolAutomation, ToolDef, ToolRun, ToolsInfo } from '../../shared/backend-api';
-import { formatSize } from './mod-overlays';
-import { Backend } from './services';
+import type { LootPlugin, ToolCandidates, ToolDef, ToolRun, ToolRunRequest, ToolsInfo } from '../../shared/backend-api';
+import { Backend, Trpc } from './services';
 import { Workspace } from './workspace';
 
-const AUTOMATION: Record<ToolAutomation, { label: string; hint: string }> = {
-  builtin: { label: 'built in', hint: 'Done by the app itself, no external program' },
-  cli: { label: 'automatic', hint: 'Runs without a window; the result is evaluated and applied' },
-  assisted: { label: 'assisted', hint: 'Opens prepared (plugins, mode); you work in the tool, the result is collected when it closes' },
-  gui: { label: 'manual', hint: 'Opens the tool; the result is collected when it closes' },
-};
-
-interface Picked {
-  tool: ToolDef;
-  action: ToolActionDef;
-  install: InstalledTool | null;
+/** A tool a task uses, with its state in this instance. */
+interface ToolState {
+  def: ToolDef;
+  installed: boolean;
+  missingFile: boolean;
 }
 
 @Component({
   selector: 'st-tools-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [NgTemplateOutlet],
   template: `
-    <div class="st-toolbar">
-      <strong>Tools</strong>
-      <span class="muted">{{ installed().length }} found</span>
-      <span class="st-spacer"></span>
-      <span
-        class="st-badge"
-        [title]="info()?.recordsHelper ?? 'Field-level record diffs need the Mutagen helper'"
-      >
-        Record helper: {{ info()?.recordsHelper ? 'found' : 'not installed' }}
-      </span>
-      <button class="st-button" (click)="reload()">Refresh</button>
-    </div>
-    @if (error()) {
-      <div class="st-banner msg">
-        {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
-      </div>
-    }
-    <div class="body">
-      <section class="tools">
-        @for (t of installedDefs(); track t.def.id) {
-          <div class="tool">
-            <div class="tool-head">
-              <span class="name">{{ t.def.name }}</span>
-              <span class="muted small">{{ t.def.purpose }}</span>
-            </div>
-            @for (i of t.installs; track i.binary) {
-              <div class="muted small mono" [class.bad]="!i.exists" [title]="i.binary">
-                {{ i.source.kind === 'executable' ? i.source.title : i.source.mod }}{{ i.exists ? '' : ' (file missing)' }}
-              </div>
-            }
-            <div class="actions">
-              @for (a of t.def.actions; track a.id) {
-                <button
-                  class="st-button"
-                  [class.active]="picked()?.tool?.id === t.def.id && picked()?.action?.id === a.id"
-                  [title]="a.description"
-                  (click)="pick(t.def, a, t.installs[0] ?? null)"
-                >
-                  {{ a.title }} <span class="auto">{{ auto[a.automation].label }}</span>
-                </button>
-              }
-            </div>
-          </div>
-        } @empty {
-          <p class="muted pad">No tools found in the executables or mods of this instance.</p>
-        }
-        @if (builtins().length) {
-          <div class="tool">
-            <div class="tool-head"><span class="name">Built in</span></div>
-            <div class="actions">
-              @for (b of builtins(); track b.def.id + b.action.id) {
-                <button
-                  class="st-button"
-                  [class.active]="picked()?.action === b.action"
-                  [title]="b.action.description"
-                  (click)="pick(b.def, b.action, null)"
-                >
-                  {{ b.def.name }}: {{ b.action.title }}
-                </button>
-              }
-            </div>
-          </div>
-        }
-        @if (missing().length) {
-          <details class="missing">
-            <summary class="muted">Supported, not found ({{ missing().length }})</summary>
-            @for (t of missing(); track t.id) {
-              <div class="tool">
-                <div class="tool-head">
-                  <span class="name">{{ t.name }}</span>
-                  <span class="st-badge" [title]="auto[t.automation].hint">{{ auto[t.automation].label }}</span>
-                </div>
-                <div class="muted small">{{ t.purpose }}</div>
-                <div class="small">{{ t.notes }}</div>
-              </div>
-            }
-          </details>
-        }
-      </section>
-
-      <section class="form">
-        @if (picked(); as p) {
-          <h3>{{ p.tool.name }}: {{ p.action.title }}</h3>
-          <p class="small">
-            <span class="st-badge" [title]="auto[p.action.automation].hint">{{ auto[p.action.automation].label }}</span>
-            {{ p.action.description }}
+    <div class="page">
+      <header>
+        <div>
+          <h1>Tools</h1>
+          <p class="muted">
+            Common modding jobs. Tools run inside the virtual Data folder; what they write lands in your mods and can be undone below.
           </p>
-          @if (p.tool.notes) {
-            <p class="muted small">{{ p.tool.notes }}</p>
-          }
-          @for (prm of p.action.params; track prm.id) {
-            @if (prm.kind === 'flag') {
-              <label class="param check">
-                <input type="checkbox" [checked]="!!params()[prm.id]" (change)="setParam(prm.id, $any($event.target).checked)" />
-                {{ prm.description }}
-              </label>
-            } @else {
-              <label class="param">
-                {{ prm.description }}{{ prm.required ? '' : ' (optional)' }}
-                <input
-                  class="st-input"
-                  [attr.list]="prm.kind === 'mod' ? 'st-tools-mods' : null"
-                  [placeholder]="prm.kind === 'plugins' ? 'A.esp, B.esp' : prm.kind === 'plugin' ? 'Plugin.esp' : ''"
-                  [value]="params()[prm.id] ?? ''"
-                  (input)="setParam(prm.id, $any($event.target).value)"
-                />
-              </label>
-            }
-          }
-          <datalist id="st-tools-mods">
-            @for (m of modNames(); track m) {
-              <option [value]="m"></option>
-            }
-          </datalist>
-          @if (p.action.automation === 'builtin' && p.action.output !== 'none') {
-            <p class="muted small">This runs from the plugin list (Sort with LOOT).</p>
-          } @else {
-            <div class="row">
-              <button class="st-button primary" [disabled]="readOnly() || busy() || !canRun()" (click)="run()">
-                {{ p.action.automation === 'builtin' ? 'Do it' : 'Start' }}
-              </button>
-              @if (p.action.outputMod) {
-                <span class="muted small">Output goes to the mod "{{ p.action.outputMod }}".</span>
-              }
-            </div>
-          }
-        } @else {
-          <p class="muted pad">Pick an action on the left.</p>
-        }
-      </section>
+        </div>
+        <button class="st-button ghost" (click)="reload()">Refresh</button>
+      </header>
 
-      <section class="runs">
-        <div class="runs-head">
-          <strong>Runs</strong>
-          <span class="st-spacer"></span>
-          <span class="muted small">Tools run with their own output folder: nothing reaches your mods until the run is applied.</span>
+      @if (running(); as r) {
+        <div class="running">
+          <span class="spinner"></span>
+          <div>
+            <strong>{{ toolName(r.tool) }} is running.</strong>
+            {{
+              waitsForUser(r) ? 'Work in its window and close it when you are done; the result is collected then.' : 'This takes a moment.'
+            }}
+          </div>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Started</th>
-                <th>Action</th>
-                <th>By</th>
-                <th>Status</th>
-                <th class="num">Files</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (r of runs(); track r.id) {
-                <tr [class.picked]="openRun()?.id === r.id" (click)="openRun.set(r)">
-                  <td class="muted">{{ time(r.startedAt) }}</td>
-                  <td>{{ r.title }}</td>
-                  <td class="muted">{{ r.by }}</td>
-                  <td [class]="'status ' + r.status">{{ r.status }}</td>
-                  <td class="num muted">{{ r.files.length }}</td>
-                </tr>
-              } @empty {
-                <tr>
-                  <td colspan="5" class="muted pad">No runs yet.</td>
-                </tr>
-              }
-            </tbody>
-          </table>
+      }
+      @if (error()) {
+        <div class="st-banner">
+          {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
         </div>
-        @if (openRun(); as r) {
-          <div class="run">
-            <div class="row">
-              <strong>{{ r.title }}</strong>
-              <span [class]="'status ' + r.status">{{ r.status }}</span>
-              @if (r.exitCode !== null) {
-                <span class="muted small">exit code {{ r.exitCode }}</span>
-              }
-              <span class="st-spacer"></span>
-              @if (r.status === 'finished') {
-                <button class="st-button primary" [disabled]="readOnly() || busy()" (click)="apply(r)">Apply</button>
-              }
-              @if (r.status === 'applied') {
-                <button class="st-button" [disabled]="readOnly() || busy()" (click)="revert(r)">Revert</button>
-              }
-              <button class="st-button ghost" (click)="openRun.set(null)">Close</button>
-            </div>
-            @if (r.error) {
-              <p class="bad">{{ r.error }}</p>
-            }
-            @for (n of r.notes; track $index) {
-              <p class="warn small">{{ n }}</p>
-            }
-            @if (r.invocation; as inv) {
-              <p class="mono small muted cmd">{{ inv.program }} {{ inv.args.join(' ') }}</p>
-            }
-            @if (r.summary) {
-              <pre class="small">{{ json(r.summary) }}</pre>
-            }
-            @if (r.files.length) {
-              <h4>Files ({{ r.files.length }})</h4>
-              <table class="files">
-                @for (f of r.files.slice(0, 300); track f.path) {
-                  <tr>
-                    <td [class]="'change ' + f.change">{{ f.change }}</td>
-                    <td class="mono">{{ f.path }}</td>
-                    <td class="muted">{{ f.destination ?? f.origin ?? '' }}</td>
-                    <td class="num muted">{{ size(f.size) }}</td>
-                  </tr>
+      }
+      @if (readOnly()) {
+        <div class="st-banner warn">The instance is open in another program (e.g. MO2). Tools can only run when it is closed there.</div>
+      }
+
+      <div class="grid">
+        <!-- Clean plugins -->
+        <section class="card">
+          <div class="card-head">
+            <h2>Clean dirty plugins</h2>
+            <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('xedit') }" />
+          </div>
+          <p class="muted">
+            Removes leftovers from mod authors (identical-to-master records, deleted references) with xEdit's Quick Auto Clean. Runs on its
+            own.
+          </p>
+          @if (tool('xedit')?.installed) {
+            @if (dirty().length) {
+              <ul class="items scroll">
+                @for (d of dirty(); track d.name) {
+                  <li>
+                    <div class="label">
+                      <span class="item-name">{{ d.name }}</span>
+                      <span class="muted small sub">{{ dirtyText(d) }}</span>
+                    </div>
+                    @if (navmeshes(d)) {
+                      <span class="warn small" title="xEdit cannot fix deleted navmeshes; look for a patch on Nexus">needs a patch</span>
+                    }
+                    <button class="st-button" [disabled]="blocked()" (click)="clean([d.name])">Clean</button>
+                  </li>
                 }
-              </table>
-              @if (r.files.length > 300) {
-                <p class="muted small">… {{ r.files.length - 300 }} more</p>
+              </ul>
+              @if (dirty().length > 1) {
+                <div class="actions">
+                  <button class="st-button primary" [disabled]="blocked()" (click)="clean(dirtyNames())">
+                    Clean all {{ dirty().length }}
+                  </button>
+                  @if (queue(); as q) {
+                    <span class="muted small">{{ q.done }} of {{ q.total }} done</span>
+                  }
+                </div>
               }
+            } @else {
+              <p class="ok">LOOT reports no dirty plugins.</p>
             }
-            @for (l of r.logs; track l.path) {
-              <details>
-                <summary class="small">{{ l.name }} ({{ l.lines }} lines)</summary>
-                <pre class="small">{{ l.tail.join('\\n') }}</pre>
-              </details>
+          } @else {
+            <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('xedit') }" />
+          }
+        </section>
+
+        <!-- Synthesis -->
+        <section class="card">
+          <div class="card-head">
+            <h2>Run Synthesis patchers</h2>
+            <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('synthesis') }" />
+          </div>
+          <p class="muted">
+            Builds the patch from your Synthesis pipeline without opening its window. Set up the patchers in Synthesis first.
+          </p>
+          @if (tool('synthesis')?.installed) {
+            <div class="actions">
+              <button
+                class="st-button primary"
+                [disabled]="blocked()"
+                (click)="start({ tool: 'synthesis', action: 'runPipeline', params: {} })"
+              >
+                Run patchers
+              </button>
+              <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'synthesis', action: 'open', params: {} })">
+                Open Synthesis
+              </button>
+            </div>
+          } @else {
+            <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('synthesis') }" />
+          }
+        </section>
+
+        <!-- LOD -->
+        <section class="card">
+          <div class="card-head">
+            <h2>Generate LOD</h2>
+          </div>
+          <p class="muted">
+            Distant terrain, objects and trees. Each step opens its tool: choose the options there, start it, close it when it is done. The
+            output becomes its own mod at the top of your list.
+          </p>
+          <ol class="steps">
+            @for (step of lodSteps; track step.id) {
+              <li>
+                <div class="label">
+                  <span class="item-name">{{ step.label }}</span>
+                  <span class="muted small sub">{{ step.hint }}</span>
+                </div>
+                @if (tool(step.id)?.installed) {
+                  <button class="st-button" [disabled]="blocked()" (click)="start({ tool: step.id, action: 'generate', params: {} })">
+                    Start
+                  </button>
+                } @else {
+                  <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(step.id) }" />
+                }
+              </li>
+            }
+          </ol>
+        </section>
+
+        <!-- BodySlide -->
+        <section class="card">
+          <div class="card-head">
+            <h2>Build bodies and outfits</h2>
+            <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('bodyslide') }" />
+          </div>
+          <p class="muted">Builds the meshes of a BodySlide group with a preset, without opening BodySlide.</p>
+          @if (tool('bodyslide')?.installed) {
+            <div class="fields">
+              <label
+                >Groups
+                <input class="st-input" placeholder="e.g. CBBE, 3BA" [value]="groups()" (input)="groups.set($any($event.target).value)"
+              /></label>
+              <label
+                >Preset
+                <input class="st-input" placeholder="e.g. CBBE Curvy" [value]="preset()" (input)="preset.set($any($event.target).value)"
+              /></label>
+            </div>
+            <div class="actions">
+              <button class="st-button primary" [disabled]="blocked() || !groups().trim() || !preset().trim()" (click)="buildBodies()">
+                Build
+              </button>
+              <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'bodyslide', action: 'open', params: {} })">
+                Open BodySlide
+              </button>
+              @if (tool('outfitstudio')?.installed) {
+                <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'outfitstudio', action: 'open', params: {} })">
+                  Open Outfit Studio
+                </button>
+              }
+            </div>
+          } @else {
+            <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('bodyslide') }" />
+          }
+        </section>
+
+        <!-- Animations, Bashed Patch -->
+        <section class="card">
+          <div class="card-head">
+            <h2>Animations and Bashed Patch</h2>
+          </div>
+          <p class="muted">
+            Run the animation generator after installing animation or behavior mods, Wrye Bash for a Bashed Patch. Each opens its window:
+            start it there, close it when it is done.
+          </p>
+          <ul class="items">
+            @for (id of generatorTools; track id) {
+              <li>
+                <div class="label">
+                  <span class="item-name">{{ tool(id)?.def?.name }}</span>
+                  <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
+                </div>
+                @if (tool(id)?.installed) {
+                  <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
+                } @else {
+                  <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
+                }
+              </li>
+            }
+          </ul>
+        </section>
+
+        <!-- ESL -->
+        <section class="card">
+          <div class="card-head">
+            <h2>Free plugin slots</h2>
+            <span class="pill builtin">built in</span>
+          </div>
+          <p class="muted">
+            Small plugins can load as light plugins (ESL) and stop counting against the limit of 254. Nothing is renumbered, so saves and
+            patches keep working.
+          </p>
+          @if (!candidates()?.analyzed) {
+            <p class="muted">Needs an analysis of the profile first.</p>
+          } @else if (candidates()?.esl?.length) {
+            <ul class="items scroll">
+              @for (c of candidates()!.esl; track c.plugin) {
+                <li>
+                  <div class="label">
+                    <span class="item-name">{{ c.plugin }}</span>
+                    <span class="muted small sub">{{ c.mod }}</span>
+                  </div>
+                  <button class="st-button" [disabled]="blocked()" (click)="flagEsl([c.plugin])">Make light</button>
+                </li>
+              }
+            </ul>
+            @if (candidates()!.esl.length > 1) {
+              <div class="actions">
+                <button class="st-button primary" [disabled]="blocked()" (click)="flagEsl(eslNames())">
+                  Make all {{ candidates()!.esl.length }} light
+                </button>
+                @if (queue(); as q) {
+                  <span class="muted small">{{ q.done }} of {{ q.total }} done</span>
+                }
+              </div>
+            }
+          } @else {
+            <p class="ok">No plugin needs it.</p>
+          }
+        </section>
+
+        <!-- BSA -->
+        <section class="card">
+          <div class="card-head">
+            <h2>Pack loose files into archives</h2>
+            <span class="pill builtin">built in</span>
+          </div>
+          <p class="muted">
+            Mods with many loose files load faster from a BSA. Only mods whose files do not override other mods are listed, so nothing
+            changes in game.
+          </p>
+          @if (candidates()?.bsa?.length) {
+            <ul class="items scroll">
+              @for (c of candidates()!.bsa; track c.mod) {
+                <li>
+                  <div class="label">
+                    <span class="item-name">{{ c.mod }}</span>
+                    <span class="muted small sub"
+                      >{{ c.files }} {{ c.files === 1 ? 'file' : 'files' }}{{ c.textures ? ', ' + c.textures + ' textures' : '' }}</span
+                    >
+                  </div>
+                  <button class="st-button" [disabled]="blocked()" (click)="pack(c.mod)">Pack</button>
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="ok">No mod to pack.</p>
+          }
+        </section>
+
+        <!-- Editing -->
+        <section class="card">
+          <div class="card-head">
+            <h2>Edit plugins</h2>
+          </div>
+          <p class="muted">
+            To open specific plugins, use <em>Open in xEdit</em> in a plugin's details or a mod's right-click menu: it can also load every
+            plugin that conflicts with them.
+          </p>
+          <ul class="items">
+            @for (id of editTools; track id) {
+              <li>
+                <div class="label">
+                  <span class="item-name">{{ tool(id)?.def?.name }}</span>
+                  <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
+                </div>
+                @if (tool(id)?.installed) {
+                  <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
+                } @else {
+                  <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
+                }
+              </li>
+            }
+          </ul>
+        </section>
+      </div>
+
+      <section class="activity">
+        <h2>Recent activity</h2>
+        @for (r of runs(); track r.id) {
+          <div class="entry" [class.undone]="r.status === 'reverted'">
+            <span class="dot" [class]="r.status"></span>
+            <div class="entry-text">
+              <div>{{ describe(r) }}</div>
+              <div class="muted small">{{ ago(r.startedAt) }}{{ r.by === 'ai' ? ' · started by Claude' : '' }}</div>
+            </div>
+            @if (r.status === 'finished') {
+              <button class="st-button primary" [disabled]="busy() || readOnly()" (click)="apply(r)">Apply</button>
+            }
+            @if (r.status === 'applied') {
+              <button class="st-button" [disabled]="busy() || readOnly()" (click)="revert(r)">Undo</button>
+            }
+            @if (r.files.length || r.logs.length) {
+              <button class="st-button ghost" (click)="toggle(r.id)">{{ expanded().has(r.id) ? 'Hide' : 'Details' }}</button>
             }
           </div>
+          @if (expanded().has(r.id)) {
+            <div class="details">
+              @for (f of r.files.slice(0, 200); track f.path) {
+                <div class="file">
+                  <span [class]="'change ' + f.change">{{ changeWord(f.change) }}</span>
+                  <span class="mono">{{ f.path }}</span>
+                  @if (f.destination ?? f.origin; as where) {
+                    <span class="muted">→ {{ where }}</span>
+                  }
+                </div>
+              }
+              @if (r.files.length > 200) {
+                <div class="muted small">… and {{ r.files.length - 200 }} more</div>
+              }
+              @for (l of r.logs; track l.path) {
+                <details>
+                  <summary class="small">{{ l.name }}</summary>
+                  <pre>{{ l.tail.join('\\n') }}</pre>
+                </details>
+              }
+            </div>
+          }
+        } @empty {
+          <p class="muted">Nothing yet.</p>
         }
       </section>
     </div>
+
+    <ng-template #status let-t>
+      @if (t) {
+        @if (t.installed) {
+          <span class="pill ready">ready</span>
+        } @else {
+          <span class="pill missing">not installed</span>
+        }
+      }
+    </ng-template>
+
+    <ng-template #missing let-t>
+      @if (t) {
+        <div class="missing-box">
+          <span
+            >{{ t.def.name }} {{ t.missingFile ? 'is set up, but its program file is missing.' : 'was not found in this instance.' }}</span
+          >
+          <div class="actions">
+            @if (t.def.url) {
+              <button class="st-button" (click)="open(t.def.url)">Get {{ t.def.name }}</button>
+            }
+            <button class="st-button ghost" (click)="ws.page.set('executables')">Add the program…</button>
+          </div>
+        </div>
+      }
+    </ng-template>
+
+    <ng-template #getIt let-t>
+      @if (t?.def?.url) {
+        <button class="st-button ghost" title="Not installed in this instance" (click)="open(t.def.url)">Get it</button>
+      } @else {
+        <span class="muted small">not installed</span>
+      }
+    </ng-template>
   `,
   styles: `
     :host {
-      display: flex;
-      flex-direction: column;
+      display: block;
       height: 100%;
-      min-height: 0;
-    }
-    .msg {
-      margin: var(--st-space-2) var(--st-space-3) 0;
-    }
-    .body {
-      flex: 1;
-      min-height: 0;
-      display: grid;
-      grid-template-columns: minmax(280px, 1fr) minmax(260px, 1fr) minmax(360px, 1.4fr);
-      gap: var(--st-space-3);
-      padding: var(--st-space-3);
-    }
-    section {
-      min-height: 0;
       overflow: auto;
     }
-    .tool {
-      padding: var(--st-space-2) 0;
-      border-bottom: 1px solid var(--st-color-border);
-    }
-    .tool-head {
+    .page {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: var(--st-space-4);
       display: flex;
-      align-items: baseline;
+      flex-direction: column;
+      gap: var(--st-space-3);
+    }
+    header {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--st-space-3);
+    }
+    header > div {
+      flex: 1;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 1.4em;
+    }
+    h2 {
+      margin: 0;
+      font-size: 1.05em;
+    }
+    p {
+      margin: 0;
+    }
+    .running {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-3);
+      padding: var(--st-space-3);
+      border-radius: var(--st-radius-large);
+      background: color-mix(in srgb, var(--st-color-accent) 16%, transparent);
+    }
+    .spinner {
+      flex: none;
+      width: 16px;
+      height: 16px;
+      border: 2px solid var(--st-color-accent);
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+    .st-banner.warn {
+      background: color-mix(in srgb, var(--st-color-warning) 18%, transparent);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: start;
+      gap: var(--st-space-3);
+    }
+    .card {
+      display: flex;
+      flex-direction: column;
+      gap: var(--st-space-2);
+      padding: var(--st-space-3);
+      border: 1px solid var(--st-color-border);
+      border-radius: var(--st-radius-large);
+      background: var(--st-color-surface);
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
       gap: var(--st-space-2);
     }
-    .name {
-      font-weight: 600;
+    .card-head h2 {
+      flex: 1;
+    }
+    .pill {
+      padding: 1px 8px;
+      border-radius: 10px;
+      font-size: var(--st-font-size-small);
+      white-space: nowrap;
+    }
+    .pill.ready {
+      background: color-mix(in srgb, var(--st-color-success) 20%, transparent);
+      color: var(--st-color-success);
+    }
+    .pill.missing {
+      background: var(--st-color-surface-2);
+      color: var(--st-color-fg-muted);
+    }
+    .pill.builtin {
+      background: color-mix(in srgb, var(--st-color-info) 20%, transparent);
+      color: var(--st-color-info);
+    }
+    .items,
+    .steps {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .steps {
+      counter-reset: step;
+    }
+    .items li,
+    .steps li {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+      padding: 3px 0;
+      border-bottom: 1px solid color-mix(in srgb, var(--st-color-border) 50%, transparent);
+    }
+    .label {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .label > * {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .steps li::before {
+      counter-increment: step;
+      content: counter(step);
+      flex: none;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: var(--st-font-size-small);
+      background: var(--st-color-surface-2);
+    }
+    .items.scroll {
+      max-height: 260px;
+      overflow: auto;
+    }
+    .item-name {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
     .actions {
       display: flex;
       flex-wrap: wrap;
-      gap: 4px;
-      margin-top: 4px;
+      align-items: center;
+      gap: var(--st-space-2);
+      margin-top: auto;
+      padding-top: 4px;
     }
-    .st-button.active {
-      outline: 2px solid var(--st-color-accent);
+    .fields {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--st-space-2);
     }
-    .auto {
-      color: var(--st-color-fg-muted);
-      font-size: var(--st-font-size-small);
+    .fields input {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
     }
-    .missing {
-      margin-top: var(--st-space-3);
-    }
-    .param {
+    .fields label {
+      min-width: 0;
       display: flex;
       flex-direction: column;
       gap: 2px;
-      margin-bottom: var(--st-space-2);
+      font-size: var(--st-font-size-small);
+      color: var(--st-color-fg-muted);
     }
-    .param.check {
-      flex-direction: row;
-      align-items: center;
-      gap: var(--st-space-2);
-    }
-    .row {
-      display: flex;
-      align-items: center;
-      gap: var(--st-space-2);
-    }
-    .runs {
+    .missing-box {
       display: flex;
       flex-direction: column;
-    }
-    .runs-head {
-      display: flex;
-      align-items: center;
       gap: var(--st-space-2);
-    }
-    .table-wrap {
-      max-height: 40%;
-      overflow: auto;
-      flex: none;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-    }
-    th {
-      position: sticky;
-      top: 0;
-      text-align: left;
-      font-weight: normal;
-      color: var(--st-color-fg-muted);
-      background: var(--st-color-bg);
-      font-size: var(--st-font-size-small);
-    }
-    td,
-    th {
-      padding: 2px var(--st-space-2);
-    }
-    tbody tr {
-      cursor: pointer;
-    }
-    tbody tr:hover {
-      background: var(--st-color-row-hover);
-    }
-    tr.picked {
-      background: var(--st-color-selection);
-    }
-    .num {
-      text-align: right;
-      font-variant-numeric: tabular-nums;
-    }
-    .run {
-      margin-top: var(--st-space-3);
-      padding-top: var(--st-space-2);
-      border-top: 1px solid var(--st-color-border);
-    }
-    .files td {
-      padding: 0 var(--st-space-2);
-    }
-    pre {
-      white-space: pre-wrap;
-      word-break: break-word;
-      max-height: 300px;
-      overflow: auto;
-      background: var(--st-color-surface);
       padding: var(--st-space-2);
       border-radius: var(--st-radius);
+      background: var(--st-color-surface-2);
     }
-    .cmd {
-      word-break: break-all;
+    .ok {
+      color: var(--st-color-success);
     }
-    .status.failed,
-    .bad {
-      color: var(--st-color-danger);
-    }
-    .status.running,
     .warn {
       color: var(--st-color-warning);
     }
-    .status.applied,
+    .small {
+      font-size: var(--st-font-size-small);
+    }
+    .activity {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .activity h2 {
+      margin-bottom: var(--st-space-2);
+    }
+    .entry {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+      padding: var(--st-space-2);
+      border-radius: var(--st-radius);
+    }
+    .entry:hover {
+      background: var(--st-color-row-hover);
+    }
+    .entry.undone .entry-text {
+      opacity: 0.6;
+    }
+    .entry-text {
+      flex: 1;
+      min-width: 0;
+    }
+    .dot {
+      flex: none;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--st-color-fg-muted);
+    }
+    .dot.applied {
+      background: var(--st-color-success);
+    }
+    .dot.failed {
+      background: var(--st-color-danger);
+    }
+    .dot.running,
+    .dot.finished {
+      background: var(--st-color-warning);
+    }
+    .details {
+      margin: 0 0 var(--st-space-2) 26px;
+      padding: var(--st-space-2);
+      border-left: 2px solid var(--st-color-border);
+      font-size: var(--st-font-size-small);
+    }
+    .file {
+      display: flex;
+      gap: var(--st-space-2);
+    }
+    .change {
+      width: 60px;
+      flex: none;
+    }
     .change.new {
       color: var(--st-color-success);
     }
     .change.deleted {
       color: var(--st-color-danger);
     }
-    .small {
-      font-size: var(--st-font-size-small);
-    }
-    .pad {
-      padding: var(--st-space-3) 0;
+    pre {
+      white-space: pre-wrap;
+      max-height: 240px;
+      overflow: auto;
+      margin: 4px 0;
     }
   `,
 })
 export class ToolsPage {
   readonly ws = inject(Workspace);
   private readonly backend = inject(Backend);
-  readonly auto = AUTOMATION;
-  readonly size = formatSize;
+  private readonly trpc = inject(Trpc).client;
   readonly info = signal<ToolsInfo | null>(null);
   readonly runs = signal<ToolRun[]>([]);
-  readonly modNames = signal<string[]>([]);
-  readonly picked = signal<Picked | null>(null);
-  readonly params = signal<Record<string, string | boolean>>({});
-  readonly openRun = signal<ToolRun | null>(null);
+  readonly candidates = signal<ToolCandidates | null>(null);
+  readonly loot = signal<LootPlugin[]>([]);
+  readonly expanded = signal<ReadonlySet<string>>(new Set());
+  readonly queue = signal<{ done: number; total: number } | null>(null);
   readonly busy = signal(false);
   readonly error = signal('');
+  readonly groups = signal('');
+  readonly preset = signal('');
   readonly readOnly = computed(() => this.ws.writeStatus()?.readOnly ?? false);
-  readonly installed = computed(() => this.info()?.installed ?? []);
-  readonly installedDefs = computed(() => {
+  readonly running = computed(() => this.runs().find((r) => r.status === 'running') ?? null);
+  /** Something is going on: no second start. */
+  readonly blocked = computed(() => this.busy() || this.readOnly() || !!this.running() || !!this.queue());
+  readonly dirty = computed(() => this.loot().filter((p) => p.dirty.length && !p.verifiedClean));
+  readonly dirtyNames = computed(() => this.dirty().map((p) => p.name));
+  readonly eslNames = computed(() => (this.candidates()?.esl ?? []).map((c) => c.plugin));
+  private readonly tools = computed(() => {
     const info = this.info();
-    if (!info) return [];
-    return info.catalog
-      .map((def) => ({ def, installs: info.installed.filter((i) => i.id === def.id) }))
-      .filter((t) => t.installs.length && t.def.automation !== 'builtin');
+    const m = new Map<string, ToolState>();
+    for (const def of info?.catalog ?? []) {
+      const found = info!.installed.filter((i) => i.id === def.id);
+      m.set(def.id, { def, installed: found.some((i) => i.exists), missingFile: found.length > 0 && !found.some((i) => i.exists) });
+    }
+    return m;
   });
-  readonly builtins = computed(() =>
-    (this.info()?.catalog ?? []).filter((t) => t.automation === 'builtin').flatMap((def) => def.actions.map((action) => ({ def, action }))),
-  );
-  readonly missing = computed(() => {
-    const info = this.info();
-    if (!info) return [];
-    return info.catalog.filter((t) => t.automation !== 'builtin' && !info.installed.some((i) => i.id === t.id));
-  });
-  readonly canRun = computed(() => {
-    const p = this.picked();
-    if (!p) return false;
-    return p.action.params.every((prm) => !prm.required || String(this.params()[prm.id] ?? '').trim());
-  });
+  readonly lodSteps = [
+    { id: 'texgen', label: 'TexGen', hint: 'Textures for object LOD; run it before DynDOLOD' },
+    { id: 'dyndolod', label: 'DynDOLOD', hint: 'Object and tree LOD' },
+    { id: 'xlodgen', label: 'xLODGen', hint: 'Terrain LOD (optional, any order)' },
+  ];
+  readonly generatorTools = ['pandora', 'nemesis', 'wryebash'];
+  readonly editTools = ['xedit', 'zedit', 'smash'];
   private pollTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {
@@ -446,6 +705,15 @@ export class ToolsPage {
       this.ws.ai();
       if (s) untracked(() => void this.reload());
     });
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.pollTimer));
+  }
+
+  tool(id: string): ToolState | undefined {
+    return this.tools().get(id);
+  }
+
+  toolName(id: string): string {
+    return this.tool(id)?.def.name ?? id;
   }
 
   async reload() {
@@ -453,54 +721,86 @@ export class ToolsPage {
     if (!s) return;
     const b = await this.backend.ready;
     try {
-      const [info, runs, mods] = await Promise.all([b.toolsInfo(s.handle), b.toolRuns(s.instanceDir, 50), b.modNames(s.handle)]);
+      const [info, runs, candidates, loot] = await Promise.all([
+        b.toolsInfo(s.handle),
+        b.toolRuns(s.instanceDir, 30),
+        b.toolCandidates(s.handle),
+        b.lootReport(s.handle),
+      ]);
       this.info.set(info);
       this.runs.set(runs);
-      this.modNames.set(mods);
-      const open = this.openRun();
-      if (open) this.openRun.set(runs.find((r) => r.id === open.id) ?? null);
-      else if (runs[0]?.status === 'running') this.openRun.set(runs[0]);
-      // A running tool: look again in a moment (the backend also signals the end).
+      this.candidates.set(candidates);
+      this.loot.set(loot.ok ? loot.report.plugins : []);
       clearTimeout(this.pollTimer);
-      if (runs.some((r) => r.status === 'running')) this.pollTimer = setTimeout(() => void this.reload(), 3000);
+      if (runs.some((r) => r.status === 'running')) this.pollTimer = setTimeout(() => void this.reload(), 2000);
     } catch (e) {
       this.error.set((e as Error).message);
     }
   }
 
-  pick(tool: ToolDef, action: ToolActionDef, install: InstalledTool | null) {
-    this.picked.set({ tool, action, install });
-    this.params.set({});
-  }
-
-  setParam(id: string, v: string | boolean) {
-    this.params.update((p) => ({ ...p, [id]: v }));
-  }
-
-  async run() {
-    const p = this.picked();
-    if (!p) return;
-    const params: Record<string, unknown> = {};
-    for (const prm of p.action.params) {
-      const v = this.params()[prm.id];
-      if (v === undefined || v === '') continue;
-      params[prm.id] =
-        prm.kind === 'plugins' && typeof v === 'string'
-          ? v
-              .split(',')
-              .map((x) => x.trim())
-              .filter(Boolean)
-          : v;
-    }
-    this.busy.set(true);
+  /** Starts an action; errors go to the banner. */
+  async start(req: ToolRunRequest): Promise<ToolRun | undefined> {
     this.error.set('');
+    this.busy.set(true);
     try {
-      const r = await this.ws.runTool({ tool: p.tool.id, action: p.action.id, params, binary: p.install?.binary });
-      if (r) this.openRun.set(r);
-      else this.error.set(this.ws.editError());
+      const run = await this.ws.runTool(req);
+      if (!run) this.error.set(this.ws.editError());
+      await this.reload();
+      return run;
     } finally {
       this.busy.set(false);
     }
+  }
+
+  /** Waits until a started run is no longer running. */
+  private async settle(id: string): Promise<ToolRun | undefined> {
+    const s = this.ws.session();
+    if (!s) return undefined;
+    const b = await this.backend.ready;
+    for (;;) {
+      const r = (await b.toolRuns(s.instanceDir, 30)).find((x) => x.id === id);
+      if (!r || r.status !== 'running') return r;
+      await new Promise((ok) => setTimeout(ok, 1000));
+    }
+  }
+
+  /** Runs one action per item, one after the other (one tool at a time per instance). */
+  private async each(items: string[], req: (item: string) => ToolRunRequest) {
+    this.queue.set({ done: 0, total: items.length });
+    try {
+      for (const [i, item] of items.entries()) {
+        this.queue.set({ done: i, total: items.length });
+        const run = await this.start(req(item));
+        if (!run) break;
+        const end = run.status === 'running' ? await this.settle(run.id) : run;
+        if (end?.status === 'failed') {
+          this.error.set(`${item}: ${end.error ?? 'failed'}`);
+          break;
+        }
+      }
+    } finally {
+      this.queue.set(null);
+      await this.reload();
+    }
+  }
+
+  async clean(plugins: string[]) {
+    const what = plugins.length === 1 ? plugins[0] : `${plugins.length} plugins`;
+    if (!confirm(`Clean ${what} with xEdit?\n\nEach plugin is backed up first; every cleaning can be undone.`)) return;
+    await this.each(plugins, (plugin) => ({ tool: 'xedit', action: 'quickAutoClean', params: { plugin } }));
+  }
+
+  async flagEsl(plugins: string[]) {
+    await this.each(plugins, (plugin) => ({ tool: 'eslflag', action: 'flag', params: { plugin } }));
+  }
+
+  async pack(mod: string) {
+    if (!confirm(`Pack the loose files of ${mod} into archives?\n\nThe loose files are kept in the backup; this can be undone.`)) return;
+    await this.start({ tool: 'autobsa', action: 'pack', params: { mod } });
+  }
+
+  async buildBodies() {
+    await this.start({ tool: 'bodyslide', action: 'batchBuild', params: { groups: this.groups().trim(), preset: this.preset().trim() } });
   }
 
   private async act(f: (dir: string, profile: string) => Promise<ToolRun>) {
@@ -509,13 +809,14 @@ export class ToolsPage {
     this.busy.set(true);
     this.error.set('');
     try {
-      this.openRun.set(await f(s.instanceDir, s.profile));
+      await f(s.instanceDir, s.profile);
       this.ws.afterEdit();
     } catch (e) {
       this.error.set((e as Error).message);
       void this.ws.pollWriteStatus();
     } finally {
       this.busy.set(false);
+      await this.reload();
     }
   }
 
@@ -525,16 +826,82 @@ export class ToolsPage {
   }
 
   async revert(r: ToolRun) {
-    if (!confirm(`Revert "${r.title}"?\n\nFiles the run added are removed and the files it replaced come back.`)) return;
+    if (!confirm(`Undo: ${this.describe(r)}?`)) return;
     const b = await this.backend.ready;
     await this.act((dir, profile) => b.toolRunRevert(dir, profile, r.id));
   }
 
-  time(ms: number): string {
-    return new Date(ms).toLocaleString();
+  toggle(id: string) {
+    const next = new Set(this.expanded());
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    this.expanded.set(next);
   }
 
-  json(v: unknown): string {
-    return JSON.stringify(v, null, 2);
+  open(url: string) {
+    void this.trpc.openExternal.mutate(url);
+  }
+
+  /** The program waits for the user (a window to work in), as opposed to running alone. */
+  waitsForUser(r: ToolRun): boolean {
+    const action = this.tool(r.tool)?.def.actions.find((a) => a.id === r.action);
+    return action?.automation === 'assisted' || action?.automation === 'gui';
+  }
+
+  dirtyText(p: LootPlugin): string {
+    const d = p.dirty[0]!;
+    const parts = [];
+    if (d.itm) parts.push(`${d.itm} identical records`);
+    if (d.deletedReferences) parts.push(`${d.deletedReferences} deleted references`);
+    if (d.deletedNavmeshes) parts.push(`${d.deletedNavmeshes} deleted navmeshes`);
+    return parts.join(', ');
+  }
+
+  navmeshes(p: LootPlugin): boolean {
+    return p.dirty.some((d) => d.deletedNavmeshes > 0);
+  }
+
+  changeWord(c: string): string {
+    return c === 'new' ? 'added' : c === 'modified' ? 'changed' : 'deleted';
+  }
+
+  /** One sentence about a run. */
+  describe(r: ToolRun): string {
+    const name = this.toolName(r.tool);
+    const plugin = typeof r.params['plugin'] === 'string' ? (r.params['plugin'] as string) : '';
+    const undone = r.status === 'reverted' ? ' (undone)' : '';
+    if (r.status === 'running') return `${name} is running…`;
+    if (r.status === 'failed') return `${r.title} failed: ${r.error ?? 'unknown error'}`;
+    if (r.tool === 'xedit' && r.action === 'quickAutoClean') {
+      const s = (r.summary ?? {}) as { itmRemoved?: number; udrFixed?: number; deletedNavmeshes?: number; saved?: boolean };
+      if (!s.saved) return `${plugin} was already clean${undone}`;
+      const parts = [];
+      if (s.itmRemoved) parts.push(`${s.itmRemoved} identical records removed`);
+      if (s.udrFixed) parts.push(`${s.udrFixed} deleted references fixed`);
+      const nav = s.deletedNavmeshes ? `; ${s.deletedNavmeshes} deleted navmeshes still need a patch` : '';
+      return `Cleaned ${plugin}${parts.length ? ': ' + parts.join(', ') : ''}${nav}${undone}`;
+    }
+    if (r.tool === 'eslflag') return `${plugin} now loads as a light plugin${undone}`;
+    if (r.tool === 'autobsa') {
+      const n = r.files.filter((f) => f.change === 'deleted').length;
+      return `Packed ${n} loose files of ${String(r.params['mod'] ?? '')} into archives${undone}`;
+    }
+    const added = r.files.filter((f) => f.change === 'new').length;
+    const changed = r.files.filter((f) => f.change === 'modified').length;
+    if (!added && !changed) return `${r.title}: no files changed${undone}`;
+    const where = r.outputMod ?? 'Overwrite';
+    const parts = [];
+    if (added) parts.push(`${added} files added to ${where}`);
+    if (changed) parts.push(`${changed} files changed in their mods`);
+    if (r.status === 'finished') return `${r.title}: ${parts.join(', ')}, not applied yet`;
+    return `${r.title}: ${parts.join(', ')}${undone}`;
+  }
+
+  ago(ms: number): string {
+    const s = Math.round((Date.now() - ms) / 1000);
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    return new Date(ms).toLocaleDateString();
   }
 }

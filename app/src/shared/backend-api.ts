@@ -351,6 +351,18 @@ export interface ToolDef {
   automation: ToolAutomation;
   actions: ToolActionDef[];
   notes: string;
+  /** Where to get it (empty for built-in actions). */
+  url: string;
+}
+
+/** What the built-in actions could be used on. */
+export interface ToolCandidates {
+  /** Active plugins that could get the ESL flag. */
+  esl: { plugin: string; mod: string; records: number }[];
+  /** Enabled mods whose loose files could go into BSAs. */
+  bsa: { mod: string; plugin: string; files: number; textures: number }[];
+  /** An analysis exists (the ESL list needs one). */
+  analyzed: boolean;
 }
 
 export interface InstalledTool {
@@ -1099,6 +1111,7 @@ export type BackendApi = {
 
   // Tool adapters (PLAN Phase 7).
   toolsInfo(handle: number): ToolsInfo;
+  toolCandidates(handle: number): Promise<ToolCandidates>;
   /** Starts a tool action (built-in ones run at once); resolves when it was started. */
   toolRun(dir: string, profile: string, request: ToolRunRequest): Promise<ToolRun>;
   toolRuns(dir: string, limit: number): ToolRun[];

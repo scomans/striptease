@@ -38,6 +38,7 @@ import type {
   NxmHandlerStatus,
   QueueItem,
   UpdateCheckResult,
+  ToolCandidates,
   ToolsInfo,
   LogFileInfo,
 } from '../shared/backend-api';
@@ -182,6 +183,7 @@ const api: BackendApi = {
   launches: () => launches(),
 
   toolsInfo: (h) => native.toolsList(h) as ToolsInfo,
+  toolCandidates: async (h) => (await native.toolCandidates(h)) as ToolCandidates,
   toolRun: (dir, profile, request) => tools.startRun(dir, profile, request, 'user'),
   toolRuns: (dir, limit) => tools.runs(dir, limit),
   toolRunApply: (dir, profile, id) => tools.applyRun(dir, profile, id),

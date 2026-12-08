@@ -993,6 +993,13 @@ export interface TagCount {
 /** ESL flag or Auto BSA, done here; recorded as a run so it can be reverted. */
 export declare function toolBuiltin(handle: number, tool: string, action: string, params: unknown, by: string): Promise<unknown>
 
+/**
+ * What the built-in actions could be used on: active plugins that could get the ESL flag
+ * (from the last analysis) and mods whose loose files could go into BSAs (same checks as
+ * Auto BSA, from the file tree, without touching the disk).
+ */
+export declare function toolCandidates(handle: number): Promise<unknown>
+
 export declare function toolRun(dir: string, id: string): unknown
 
 /** Applies a run that finished while the instance could not be written. */

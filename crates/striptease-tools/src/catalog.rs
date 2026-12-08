@@ -87,6 +87,8 @@ pub struct ToolDef {
     pub actions: &'static [ActionDef],
     /// What could and could not be automated, shown to the user and the AI.
     pub notes: &'static str,
+    /// Where to get it (empty for built-in actions).
+    pub url: &'static str,
 }
 
 const PLUGIN: ParamDef = ParamDef {
@@ -130,6 +132,7 @@ const fn gui_open(title: &'static str, description: &'static str) -> ActionDef {
 pub static TOOLS: &[ToolDef] = &[
     ToolDef {
         id: "xedit",
+        url: "https://www.nexusmods.com/skyrimspecialedition/mods/164",
         name: "SSEEdit / xEdit",
         purpose: "Inspect and edit plugins, clean them (ITM/UDR), run scripts",
         exe_names: &[
@@ -193,6 +196,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "loot",
+        url: "https://loot.github.io/",
         name: "LOOT",
         purpose: "Load order sorting and messages",
         exe_names: &["loot.exe"],
@@ -219,6 +223,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "synthesis",
+        url: "https://github.com/Mutagen-Modding/Synthesis",
         name: "Synthesis",
         purpose: "Mutagen patcher pipelines",
         exe_names: &["synthesis.exe", "synthesis.cli.exe"],
@@ -250,6 +255,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "wryebash",
+        url: "https://www.nexusmods.com/skyrimspecialedition/mods/6837",
         name: "Wrye Bash",
         purpose: "Bashed Patch (leveled lists, tags)",
         exe_names: &["wrye bash.exe", "wryebash.exe"],
@@ -264,6 +270,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "pandora",
+        url: "https://www.nexusmods.com/skyrimspecialedition/search/?gsearch=Pandora%20Behaviour%20Engine",
         name: "Pandora Behaviour Engine+",
         purpose: "Animation and behavior generation",
         exe_names: &[
@@ -281,6 +288,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "nemesis",
+        url: "https://www.nexusmods.com/skyrimspecialedition/mods/60033",
         name: "Nemesis Unlimited Behavior Engine",
         purpose: "Animation and behavior generation (older)",
         exe_names: &["nemesis unlimited behavior engine.exe"],
@@ -293,6 +301,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "dyndolod",
+        url: "https://www.nexusmods.com/skyrimspecialedition/search/?gsearch=DynDOLOD",
         name: "DynDOLOD",
         purpose: "Distant LOD for objects and trees",
         exe_names: &["dyndolodx64.exe", "dyndolod.exe"],
@@ -313,6 +322,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "texgen",
+        url: "https://www.nexusmods.com/skyrimspecialedition/search/?gsearch=DynDOLOD",
         name: "TexGen",
         purpose: "Textures for DynDOLOD",
         exe_names: &["texgenx64.exe", "texgen.exe"],
@@ -331,6 +341,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "xlodgen",
+        url: "https://www.nexusmods.com/skyrimspecialedition/search/?gsearch=xLODGen",
         name: "xLODGen",
         purpose: "Terrain LOD",
         exe_names: &["xlodgenx64.exe", "xlodgen.exe"],
@@ -350,6 +361,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "bodyslide",
+        url: "https://www.nexusmods.com/skyrimspecialedition/mods/201",
         name: "BodySlide",
         purpose: "Build bodies and outfits",
         exe_names: &["bodyslide x64.exe", "bodyslide.exe"],
@@ -392,6 +404,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "outfitstudio",
+        url: "https://www.nexusmods.com/skyrimspecialedition/mods/201",
         name: "Outfit Studio",
         purpose: "Edit and convert outfits",
         exe_names: &["outfitstudio x64.exe", "outfitstudio.exe"],
@@ -401,6 +414,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "zedit",
+        url: "https://github.com/z-edit/zedit",
         name: "zEdit / zMerge",
         purpose: "Merge plugins",
         exe_names: &["zedit.exe"],
@@ -414,6 +428,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "smash",
+        url: "https://www.nexusmods.com/skyrimspecialedition/search/?gsearch=Mator%20Smash",
         name: "Mator Smash",
         purpose: "Conflict resolution patch",
         exe_names: &["matorsmash.exe", "mator smash.exe"],
@@ -423,6 +438,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "eslflag",
+        url: "",
         name: "ESL flag (built in)",
         purpose: "Flag ESL-capable plugins as light (like ESLifier, without renumbering)",
         exe_names: &[],
@@ -443,6 +459,7 @@ pub static TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         id: "autobsa",
+        url: "",
         name: "Auto BSA (built in)",
         purpose: "Pack a mod's loose files into BSA archives",
         exe_names: &[],

@@ -774,6 +774,96 @@ fn remove_empty_dirs(dir: &Path) {
 
 // ----- record conflicts ------------------------------------------------------------------
 
+/// What the built-in actions could be used on: active plugins that could get the ESL flag
+/// (from the last analysis) and mods whose loose files could go into BSAs (same checks as
+/// Auto BSA, from the file tree, without touching the disk).
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn tool_candidates(handle: u32) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let p = &s.profile;
+        let overwrite = p
+            .tree
+            .origins
+            .get(p.overwrite_origin as usize)
+            .map(|o| o.name.clone())
+            .unwrap_or_default();
+        let analysis = s.analysis.read().map_err(err)?.clone();
+        let esl: Vec<Value> = analysis
+            .as_ref()
+            .map(|a| {
+                a.plugins
+                    .plugins
+                    .iter()
+                    .filter(|i| i.active && !i.is_light && i.esl_eligible && !i.missing_file)
+                    .filter_map(|i| {
+                        let o = i.origin.as_ref()?;
+                        (!o.eq_ignore_ascii_case("overwrite") && *o != overwrite)
+                            .then(|| json!({ "plugin": i.name, "mod": o, "records": i.records }))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        // Per mod origin: top-level plugins and archives, packable files, files that win
+        // over a lower-priority mod (an archive would lose them).
+        #[derive(Default)]
+        struct Acc {
+            plugins: Vec<String>,
+            archives: bool,
+            files: u32,
+            textures: u32,
+            beats: u32,
+        }
+        let mut acc: Vec<Acc> = (0..p.tree.origins.len()).map(|_| Acc::default()).collect();
+        for node in p.tree.files() {
+            let provs = p.tree.providers(node);
+            let rel = p.tree.path(node);
+            let top = !rel.contains('/');
+            let lower = rel.to_ascii_lowercase();
+            for (pos, &o) in provs.iter().enumerate() {
+                let a = &mut acc[o as usize];
+                if top && striptease_tools::is_plugin_name(&rel) {
+                    a.plugins.push(rel.clone());
+                } else if top && (lower.ends_with(".bsa") || lower.ends_with(".ba2")) {
+                    a.archives = true;
+                } else if striptease_tools::bsa::packable(&rel) {
+                    a.files += 1;
+                    if lower.starts_with("textures/") {
+                        a.textures += 1;
+                    }
+                    if pos > 0 {
+                        a.beats += 1;
+                    }
+                }
+            }
+        }
+        let mut bsa: Vec<Value> = p
+            .mods
+            .iter()
+            .filter(|m| !m.is_separator && m.state == EntryState::Enabled)
+            .filter_map(|m| {
+                let o = m.origin?;
+                if o == p.overwrite_origin {
+                    return None;
+                }
+                let a = &acc[o as usize];
+                if a.archives || a.files == 0 || a.beats > 0 {
+                    return None;
+                }
+                let mut plugins = a.plugins.clone();
+                plugins.sort_by_key(|n| (!n.to_ascii_lowercase().ends_with(".esp"), n.to_ascii_lowercase()));
+                let plugin = plugins.first()?;
+                Some(json!({ "mod": m.name, "plugin": plugin, "files": a.files, "textures": a.textures }))
+            })
+            .collect();
+        bsa.sort_by_key(|v| std::cmp::Reverse(v["files"].as_u64().unwrap_or(0)));
+        Ok(Json(
+            json!({ "esl": esl, "bsa": bsa, "analyzed": analysis.is_some() }),
+        ))
+    })
+}
+
 /// Plugins that really change the same records as `plugin` (content differs), with
 /// counts; with `other`, the shared differing records of the two (at most `limit`).
 #[napi(ts_return_type = "Promise<unknown>")]
