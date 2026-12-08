@@ -59,7 +59,11 @@ const KIND: Record<string, string> = {
           }
         </div>
         <span class="st-spacer"></span>
-        <button class="st-button st-claude" title="Opens the terminal and starts Claude Code in the instance folder" (click)="ws.runInTerminal('')">
+        <button
+          class="st-button st-claude"
+          title="Opens the terminal and starts Claude Code in the instance folder"
+          (click)="ws.runInTerminal('')"
+        >
           Start Claude Code
         </button>
         <button
@@ -69,7 +73,11 @@ const KIND: Record<string, string> = {
         >
           Sort plugins with Claude
         </button>
-        <button class="st-button st-claude" title="Claude proposes a better mod priority (/sort-mods)" (click)="ws.runInTerminal('/sort-mods')">
+        <button
+          class="st-button st-claude"
+          title="Claude proposes a better mod priority (/sort-mods)"
+          (click)="ws.runInTerminal('/sort-mods')"
+        >
           Sort mods with Claude
         </button>
       </section>
