@@ -109,26 +109,33 @@ export class Shortcuts {
         <tbody>
           @for (s of list; track s.id) {
             <tr>
-              <td>
-                <kbd>{{ keys.key(s.id) || '—' }}</kbd>
+              <td class="combo">
+                @for (k of parts(keys.key(s.id)); track $index; let first = $first) {
+                  @if (!first) {
+                    <span class="plus">+</span>
+                  }
+                  <kbd>{{ k }}</kbd>
+                } @empty {
+                  <span class="muted">—</span>
+                }
               </td>
               <td>{{ s.label }}</td>
               <td class="muted">{{ s.scope }}</td>
             </tr>
           }
           <tr>
-            <td><kbd>Shift</kbd> + wheel</td>
+            <td class="combo"><kbd>Shift</kbd><span class="plus">+</span><kbd>Wheel</kbd></td>
             <td>Scroll the mod list sideways</td>
             <td class="muted">Mod list</td>
           </tr>
           <tr>
-            <td>Middle click</td>
+            <td class="combo"><kbd>Middle click</kbd></td>
             <td>Pin or unpin a mod</td>
             <td class="muted">Mod list</td>
           </tr>
         </tbody>
       </table>
-      <p class="muted">Change them under Settings → Keyboard shortcuts.</p>
+      <p class="muted">Change them under Settings → Shortcuts.</p>
       <div class="buttons"><button class="st-button primary" (click)="ref.close()">Close</button></div>
     </div>
   `,
@@ -143,11 +150,31 @@ export class Shortcuts {
     td {
       padding: 2px var(--st-space-3) 2px 0;
     }
+    table {
+      border-collapse: collapse;
+    }
+    .combo {
+      white-space: nowrap;
+    }
+    /* Key caps: raised border at the bottom like a keyboard key. */
     kbd {
-      font-family: var(--st-font-mono, monospace);
-      padding: 0 4px;
+      display: inline-block;
+      min-width: 1.6em;
+      padding: 1px 6px;
       border: 1px solid var(--st-color-border);
-      border-radius: var(--st-radius);
+      border-bottom-width: 3px;
+      border-radius: 5px;
+      background: var(--st-color-surface-2, var(--st-color-row-alt));
+      color: var(--st-color-fg);
+      font: inherit;
+      font-size: var(--st-font-size-small);
+      font-weight: 600;
+      line-height: 1.5;
+      text-align: center;
+    }
+    .plus {
+      margin: 0 3px;
+      color: var(--st-color-fg-muted);
     }
     .buttons {
       display: flex;
@@ -159,4 +186,10 @@ export class ShortcutsHelp {
   readonly ref = inject(DialogRef);
   readonly keys = inject(Shortcuts);
   readonly list = SHORTCUTS;
+
+  /** `Ctrl+Shift+G` → keys; a lone `+` key stays one key. */
+  parts(combo: string): string[] {
+    if (!combo) return [];
+    return combo.split(/\+(?!$)/).map((k) => k || '+');
+  }
 }

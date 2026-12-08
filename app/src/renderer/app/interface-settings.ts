@@ -1,7 +1,7 @@
 // "Interface" part of the settings (PLAN Phase 8 / 4.10): which header tabs show, small
 // toggles (idle Updates/Changes tabs, overwrite warning), keyboard shortcuts and the
 // layout of the mod list's context menu. Everything is saved right away.
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 
 import type { MenuPref } from '../../shared/app-api';
 import { MORE, type MenuCatalog } from './context-menu';
@@ -18,157 +18,154 @@ const ALWAYS = new Set(['overview', 'mods']);
   selector: 'st-interface-settings',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section>
-      <h2>Interface</h2>
-      <div class="field">
-        <span class="label">Tabs</span>
-        <div class="tab-grid">
-          @for (p of pages; track p.id) {
-            <label
-              class="tab-tile"
-              [class.on]="!prefs.hiddenTabs().has(p.id)"
-              [class.fixed]="always.has(p.id)"
-              [title]="always.has(p.id) ? 'Always shown' : ''"
-            >
-              <input
-                type="checkbox"
-                [checked]="!prefs.hiddenTabs().has(p.id)"
-                [disabled]="always.has(p.id)"
-                (change)="prefs.setTabHidden(p.id, !$any($event.target).checked)"
-              />
-              {{ p.label }}
-            </label>
-          }
-        </div>
-        <span class="muted hint">Hidden tabs keep working: links from other pages still open them.</span>
-      </div>
-      <div class="field">
-        <span class="label">Small things</span>
-        <label>
-          <input
-            type="checkbox"
-            [checked]="prefs.hideIdleUpdates()"
-            (change)="prefs.update({ hideIdleUpdates: $any($event.target).checked })"
-          />
-          Hide the Updates tab while no update is known
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            [checked]="prefs.hideIdleChanges()"
-            (change)="prefs.update({ hideIdleChanges: $any($event.target).checked })"
-          />
-          Hide the Changes tab while no change set waits
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            [checked]="prefs.overwriteWarning()"
-            (change)="prefs.update({ overwriteWarning: $any($event.target).checked })"
-          />
-          Warn when the overwrite folder is not empty
-        </label>
-        <div>
-          <button class="st-button" (click)="prefs.update({ modColumns: undefined })">Reset the mod list columns</button>
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <h2>Keyboard shortcuts</h2>
-      <table class="keys">
-        <tbody>
-          @for (s of shortcuts; track s.id) {
-            @let combo = keys.key(s.id);
-            <tr>
-              <td class="nowrap">{{ s.label }}</td>
-              <td class="muted nowrap">{{ s.scope }}</td>
-              <td class="fill">
-                <div class="key-row">
-                  <button
-                    class="st-button key"
-                    [class.primary]="recording() === s.id"
-                    [title]="'Click, then press the new key combination (Esc cancels)'"
-                    (click)="recording.set(recording() === s.id ? '' : s.id)"
-                    (keydown)="record($event, s.id)"
-                  >
-                    {{ recording() === s.id ? 'Press keys…' : combo || '—' }}
-                  </button>
-                  @if (keys.clashes(s.id, combo).length) {
-                    <span class="warn" [title]="'Also used by: ' + keys.clashes(s.id, combo).join(', ')">clash</span>
-                  }
-                  @if (combo !== s.default) {
-                    <button class="st-button ghost" [title]="'Back to ' + s.default" (click)="keys.set(s.id, null)">Reset</button>
-                  }
-                </div>
-              </td>
-            </tr>
-          }
-        </tbody>
-      </table>
-    </section>
-
-    <section>
-      <h2>Context menus</h2>
-      <nav class="menu-tabs" role="tablist" aria-label="Menu">
-        @for (m of menus; track m.id) {
-          <button
-            role="tab"
-            class="menu-tab"
-            [class.active]="menuId() === m.id"
-            [attr.aria-selected]="menuId() === m.id"
-            (click)="menuId.set(m.id)"
-          >
-            {{ m.label }}
-          </button>
-        }
-      </nav>
-      <div class="field">
-        <span class="muted hint"
-          >Reorder entries, put them into submenus, or move them under "{{ more }}" to hide them. Nothing is removed. Entries that do not
-          apply to the clicked row are left out as before.</span
-        >
-      </div>
-      <datalist id="st-menu-subs">
-        <option [value]="more"></option>
-        @for (n of submenus(); track n) {
-          <option [value]="n"></option>
-        }
-      </datalist>
-      <table class="menu-edit">
-        <tbody>
-          @for (e of layout(); track e.id; let i = $index; let last = $last) {
-            <tr>
-              <td class="order">
-                <button class="st-button ghost" [disabled]="i === 0" title="Up" (click)="move(i, -1)">▲</button>
-                <button class="st-button ghost" [disabled]="last" title="Down" (click)="move(i, 1)">▼</button>
-              </td>
-              <td [class.muted]="e.place === more">{{ e.label }}</td>
-              <td>
+    @if (part() === 'interface') {
+      <section>
+        <div class="field">
+          <span class="label">Tabs</span>
+          <div class="tab-grid">
+            @for (p of pages; track p.id) {
+              <label
+                class="tab-tile"
+                [class.on]="!prefs.hiddenTabs().has(p.id)"
+                [class.fixed]="always.has(p.id)"
+                [title]="always.has(p.id) ? 'Always shown' : ''"
+              >
                 <input
-                  class="st-input place"
-                  list="st-menu-subs"
-                  placeholder="top level"
-                  [value]="e.place"
-                  (change)="place(e.id, $any($event.target).value)"
+                  type="checkbox"
+                  [checked]="!prefs.hiddenTabs().has(p.id)"
+                  [disabled]="always.has(p.id)"
+                  (change)="prefs.setTabHidden(p.id, !$any($event.target).checked)"
                 />
-              </td>
-            </tr>
+                {{ p.label }}
+              </label>
+            }
+          </div>
+          <span class="muted hint">Hidden tabs keep working: links from other pages still open them.</span>
+        </div>
+        <div class="field">
+          <span class="label">Small things</span>
+          <label>
+            <input
+              type="checkbox"
+              [checked]="prefs.hideIdleUpdates()"
+              (change)="prefs.update({ hideIdleUpdates: $any($event.target).checked })"
+            />
+            Hide the Updates tab while no update is known
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              [checked]="prefs.hideIdleChanges()"
+              (change)="prefs.update({ hideIdleChanges: $any($event.target).checked })"
+            />
+            Hide the Changes tab while no change set waits
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              [checked]="prefs.overwriteWarning()"
+              (change)="prefs.update({ overwriteWarning: $any($event.target).checked })"
+            />
+            Warn when the overwrite folder is not empty
+          </label>
+          <div>
+            <button class="st-button" (click)="prefs.update({ modColumns: undefined })">Reset the mod list columns</button>
+          </div>
+        </div>
+      </section>
+    }
+    @if (part() === 'shortcuts') {
+      <section>
+        <table class="keys">
+          <tbody>
+            @for (s of shortcuts; track s.id) {
+              @let combo = keys.key(s.id);
+              <tr>
+                <td class="nowrap">{{ s.label }}</td>
+                <td class="muted nowrap">{{ s.scope }}</td>
+                <td class="fill">
+                  <div class="key-row">
+                    <button
+                      class="st-button key"
+                      [class.primary]="recording() === s.id"
+                      [title]="'Click, then press the new key combination (Esc cancels)'"
+                      (click)="recording.set(recording() === s.id ? '' : s.id)"
+                      (keydown)="record($event, s.id)"
+                    >
+                      {{ recording() === s.id ? 'Press keys…' : combo || '—' }}
+                    </button>
+                    @if (keys.clashes(s.id, combo).length) {
+                      <span class="warn" [title]="'Also used by: ' + keys.clashes(s.id, combo).join(', ')">clash</span>
+                    }
+                    @if (combo !== s.default) {
+                      <button class="st-button ghost" [title]="'Back to ' + s.default" (click)="keys.set(s.id, null)">Reset</button>
+                    }
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </section>
+    }
+    @if (part() === 'menus') {
+      <section>
+        <nav class="menu-tabs" role="tablist" aria-label="Menu">
+          @for (m of menus; track m.id) {
+            <button
+              role="tab"
+              class="menu-tab"
+              [class.active]="menuId() === m.id"
+              [attr.aria-selected]="menuId() === m.id"
+              (click)="menuId.set(m.id)"
+            >
+              {{ m.label }}
+            </button>
           }
-        </tbody>
-      </table>
-      <button class="st-button" [disabled]="!prefs.menu(menuId())" (click)="prefs.setMenu(menuId(), null)">Reset this menu</button>
-    </section>
+        </nav>
+        <div class="field">
+          <span class="muted hint"
+            >Reorder entries, put them into submenus, or move them under "{{ more }}" to hide them. Nothing is removed. Entries that do not
+            apply to the clicked row are left out as before.</span
+          >
+        </div>
+        <datalist id="st-menu-subs">
+          <option [value]="more"></option>
+          @for (n of submenus(); track n) {
+            <option [value]="n"></option>
+          }
+        </datalist>
+        <table class="menu-edit">
+          <tbody>
+            @for (e of layout(); track e.id; let i = $index; let last = $last) {
+              <tr>
+                <td class="order">
+                  <button class="st-button ghost" [disabled]="i === 0" title="Up" (click)="move(i, -1)">▲</button>
+                  <button class="st-button ghost" [disabled]="last" title="Down" (click)="move(i, 1)">▼</button>
+                </td>
+                <td class="label-cell" [class.muted]="e.place === more">{{ e.label }}</td>
+                <td class="place-cell">
+                  <input
+                    class="st-input place"
+                    list="st-menu-subs"
+                    placeholder="top level"
+                    [value]="e.place"
+                    (change)="place(e.id, $any($event.target).value)"
+                  />
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+        <button class="st-button" [disabled]="!prefs.menu(menuId())" (click)="prefs.setMenu(menuId(), null)">Reset this menu</button>
+      </section>
+    }
   `,
   styles: `
     section {
       display: flex;
       flex-direction: column;
       gap: var(--st-space-2);
-    }
-    h2 {
-      margin: var(--st-space-3) 0 0;
-      font-size: var(--st-font-size-large);
     }
     .field {
       display: flex;
@@ -273,12 +270,24 @@ const ALWAYS = new Set(['overview', 'mods']);
     .order .st-button {
       padding: 0 4px;
     }
+    .menu-edit {
+      width: 100%;
+    }
+    .menu-edit .label-cell {
+      white-space: nowrap;
+    }
+    .menu-edit .place-cell {
+      width: 100%;
+    }
     .place {
-      width: 160px;
+      width: 100%;
+      box-sizing: border-box;
     }
   `,
 })
 export class InterfaceSettings {
+  /** Which part to show (the settings dialog has one tab per part). */
+  readonly part = input.required<'interface' | 'shortcuts' | 'menus'>();
   readonly prefs = inject(Prefs);
   readonly keys = inject(Shortcuts);
   readonly pages = PAGES;

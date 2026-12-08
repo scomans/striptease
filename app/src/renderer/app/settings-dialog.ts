@@ -4,12 +4,22 @@
 // downloads, nxm:// handler). Changes apply immediately and are
 // saved right away, so the dialog has no Save button.
 import { DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 
 import { InterfaceSettings } from './interface-settings';
 import { Nexus } from './nexus-service';
 import { Backend, Themes, Trpc } from './services';
 import { Workspace } from './workspace';
+
+type SettingsTab = 'appearance' | 'interface' | 'shortcuts' | 'menus' | 'goals' | 'nexus';
+const TABS: { id: SettingsTab; label: string }[] = [
+  { id: 'appearance', label: 'Appearance' },
+  { id: 'interface', label: 'Interface' },
+  { id: 'shortcuts', label: 'Shortcuts' },
+  { id: 'menus', label: 'Context menus' },
+  { id: 'goals', label: 'Goals' },
+  { id: 'nexus', label: 'Nexus Mods' },
+];
 
 const API_KEY_PAGE = 'https://www.nexusmods.com/settings/api-keys';
 
@@ -28,205 +38,233 @@ const ACCENTS: { color: string; name: string }[] = [
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [InterfaceSettings],
   template: `
-    <div class="st-dialog" role="dialog" aria-label="Settings">
+    <div class="st-dialog settings" role="dialog" aria-label="Settings">
       <h1>Settings</h1>
-
-      <section>
-        <h2>Appearance</h2>
-        <div class="field">
-          <span class="label">Theme</span>
-          <div class="themes" role="radiogroup" aria-label="Theme">
-            @for (t of themes.available(); track t.id) {
-              <button
-                class="theme"
-                role="radio"
-                [attr.aria-checked]="t.id === themes.current()"
-                [class.active]="t.id === themes.current()"
-                (click)="themes.select(t.id)"
-              >
-                <strong>{{ t.name }}</strong>
-                <span class="muted">{{ t.base === 'light' ? 'light' : 'dark' }}{{ t.author ? ' · ' + t.author : '' }}</span>
-              </button>
-            }
-          </div>
-        </div>
-
-        <div class="field">
-          <span class="label">Accent color</span>
-          <div class="accents" role="radiogroup" aria-label="Accent color">
-            <button
-              class="swatch default"
-              role="radio"
-              title="Theme default"
-              [attr.aria-checked]="!themes.accent()"
-              [class.active]="!themes.accent()"
-              (click)="themes.setAccent(null)"
-            >
-              Theme
-            </button>
-            @for (a of accents; track a.color) {
-              <button
-                class="swatch"
-                role="radio"
-                [title]="a.name"
-                [attr.aria-label]="a.name"
-                [attr.aria-checked]="themes.accent() === a.color"
-                [class.active]="themes.accent() === a.color"
-                [style.background]="a.color"
-                (click)="themes.setAccent(a.color)"
-              ></button>
-            }
-            <label class="custom" title="Custom color">
-              <input type="color" [value]="themes.accent() ?? '#3f7fd0'" (change)="themes.setAccent($any($event.target).value)" />
-              <span class="muted">Custom</span>
-            </label>
-          </div>
-          <span class="muted hint">Some themes (High contrast) set their own selection and focus colors.</span>
-        </div>
-      </section>
-
-      <st-interface-settings />
-
-      @if (ws.session(); as ses) {
-        <section>
-          <h2>Goals of this setup</h2>
-          <label class="goals">
-            <span class="muted hint"
-              >What should the mod setup of {{ ses.instanceDir }} be? Style, focus, what to avoid, hardware limits. Claude follows this when
-              it suggests updates, installer options or an order.</span
-            >
-            <textarea
-              class="st-input"
-              rows="8"
-              placeholder="e.g. Lore-friendly Vanilla+, survival and immersion, no anime or sci-fi, 4K textures only for landscapes, keep it stable for a 300-hour playthrough"
-              [value]="goals()"
-              (input)="editGoals($any($event.target).value)"
-              (blur)="saveGoals()"
-            ></textarea>
-          </label>
-          <span class="muted hint">{{ goalsState() }}</span>
-        </section>
-      }
-
-      <section>
-        <h2>Nexus Mods</h2>
-        @let st = nexus.status();
-        <div class="field">
-          <span class="label">Account</span>
-          @if (st?.account; as a) {
-            <span>
-              {{ a.name }}
-              <span class="tag" [class.premium]="a.isPremium">{{ a.isPremium ? 'Premium' : a.isSupporter ? 'Supporter' : 'Free' }}</span>
-            </span>
-            @if (!a.isPremium) {
-              <span class="muted hint"
-                >Free accounts download through the website: click "Mod Manager Download" on a file page (needs the nxm:// handler below).
-                Updates and re-downloads wait for that click.</span
-              >
-            }
-          } @else if (st?.hasKey) {
-            <span class="muted">Key stored{{ st.accountError ? ' · ' + st.accountError : ' · checking…' }}</span>
-          } @else {
-            <span class="muted">Not connected.</span>
-          }
-          @if (st?.accountError && st?.account) {
-            <span class="error hint">{{ st.accountError }}</span>
-          }
-        </div>
-        <div class="field">
-          <span class="label">Personal API key</span>
-          <div class="row">
-            <input
-              class="st-input grow"
-              type="password"
-              autocomplete="off"
-              spellcheck="false"
-              [placeholder]="st?.hasKey ? 'Replace the stored key' : 'Paste your personal API key'"
-              [value]="keyInput()"
-              (input)="keyInput.set($any($event.target).value)"
-              (keydown.enter)="saveKey()"
-            />
-            <button class="st-button primary" [disabled]="!keyInput().trim() || busy()" (click)="saveKey()">Save</button>
-            @if (st?.hasKey) {
-              <button class="st-button" [disabled]="busy()" (click)="clearKey()">Remove</button>
-            }
-          </div>
-          @if (keyError()) {
-            <span class="error hint">{{ keyError() }}</span>
-          }
-          <span class="muted hint">
-            Checked with Nexus, then kept in the system keyring ({{
-              st?.keystore === 'memory' ? 'memory only in this setup' : 'never in a file'
-            }}).
-            <a href="#" (click)="$event.preventDefault(); openKeyPage()">Get your key on nexusmods.com</a>
-          </span>
-        </div>
-        @if (st?.rate; as r) {
-          <div class="field">
-            <span class="label">Rate limits</span>
-            <span class="muted">
-              @if (r.dailyLimit !== null) {
-                Daily {{ r.dailyRemaining }} / {{ r.dailyLimit }} · hourly {{ r.hourlyRemaining }} / {{ r.hourlyLimit }}
-              } @else {
-                Not known yet (shown after the first request).
-              }
-              · {{ r.requests }} requests since start
-            </span>
-            <span class="muted hint">Background checks always leave 20 requests for your own actions.</span>
-          </div>
-        }
-        <div class="field">
-          <span class="label">Downloads</span>
-          <div class="row">
-            <label class="muted"
-              >At once
-              <select class="st-input" (change)="setParallel($any($event.target).value)">
-                @for (n of [1, 2, 3, 4]; track n) {
-                  <option [value]="n" [selected]="n === nexus.options().parallel">{{ n }}</option>
-                }
-              </select>
-            </label>
-            <label class="muted grow"
-              >Preferred server
-              <input
-                class="st-input"
-                placeholder="Nexus default (e.g. Amsterdam)"
-                [value]="nexus.options().cdn"
-                (change)="setCdn($any($event.target).value)"
-              />
-            </label>
-          </div>
-        </div>
-        <div class="field">
-          <span class="label">nxm:// links ("Mod Manager Download")</span>
-          @if (nexus.nxm(); as h) {
-            <span class="muted">
-              @if (h.isOurs) {
-                This app opens Nexus download links.
-              } @else if (h.current) {
-                Opened by {{ h.current }}.
-              } @else {
-                No program opens them yet.
-              }
-            </span>
-            <div class="row">
-              @if (!h.isOurs) {
-                <button class="st-button" (click)="nexus.registerNxm()">Open them with this app</button>
-              } @else {
-                <button class="st-button" (click)="nexus.unregisterNxm()">
-                  {{ nexus.previousNxm() ? 'Give them back to ' + nexus.previousNxm() : 'Stop handling them' }}
-                </button>
-              }
-            </div>
-          } @else {
-            <span class="muted">Not available on this system.</span>
-          }
-          <span class="muted hint"
-            >Mod Organizer 2 can only handle them while it is not registered itself; the previous handler is restored on request.</span
+      <nav class="settings-tabs" role="tablist" aria-label="Settings">
+        @for (t of tabs(); track t.id) {
+          <button
+            role="tab"
+            class="settings-tab"
+            [class.active]="tab() === t.id"
+            [attr.aria-selected]="tab() === t.id"
+            (click)="tab.set(t.id)"
           >
-        </div>
-        <span class="muted hint">Requests identify as {{ st?.userAgent }}.</span>
-      </section>
+            {{ t.label }}
+          </button>
+        }
+      </nav>
+
+      <div class="content">
+        @switch (tab()) {
+          @case ('appearance') {
+            <section>
+              <div class="field">
+                <span class="label">Theme</span>
+                <div class="themes" role="radiogroup" aria-label="Theme">
+                  @for (t of themes.available(); track t.id) {
+                    <button
+                      class="theme"
+                      role="radio"
+                      [attr.aria-checked]="t.id === themes.current()"
+                      [class.active]="t.id === themes.current()"
+                      (click)="themes.select(t.id)"
+                    >
+                      <strong>{{ t.name }}</strong>
+                      <span class="muted">{{ t.base === 'light' ? 'light' : 'dark' }}{{ t.author ? ' · ' + t.author : '' }}</span>
+                    </button>
+                  }
+                </div>
+              </div>
+
+              <div class="field">
+                <span class="label">Accent color</span>
+                <div class="accents" role="radiogroup" aria-label="Accent color">
+                  <button
+                    class="swatch default"
+                    role="radio"
+                    title="Theme default"
+                    [attr.aria-checked]="!themes.accent()"
+                    [class.active]="!themes.accent()"
+                    (click)="themes.setAccent(null)"
+                  >
+                    Theme
+                  </button>
+                  @for (a of accents; track a.color) {
+                    <button
+                      class="swatch"
+                      role="radio"
+                      [title]="a.name"
+                      [attr.aria-label]="a.name"
+                      [attr.aria-checked]="themes.accent() === a.color"
+                      [class.active]="themes.accent() === a.color"
+                      [style.background]="a.color"
+                      (click)="themes.setAccent(a.color)"
+                    ></button>
+                  }
+                  <label class="custom" title="Custom color">
+                    <input type="color" [value]="themes.accent() ?? '#3f7fd0'" (change)="themes.setAccent($any($event.target).value)" />
+                    <span class="muted">Custom</span>
+                  </label>
+                </div>
+                <span class="muted hint">Some themes (High contrast) set their own selection and focus colors.</span>
+              </div>
+            </section>
+          }
+          @case ('interface') {
+            <st-interface-settings part="interface" />
+          }
+          @case ('shortcuts') {
+            <st-interface-settings part="shortcuts" />
+          }
+          @case ('menus') {
+            <st-interface-settings part="menus" />
+          }
+          @case ('goals') {
+            @if (ws.session(); as ses) {
+              <section>
+                <label class="goals">
+                  <span class="muted hint"
+                    >What should the mod setup of {{ ses.instanceDir }} be? Style, focus, what to avoid, hardware limits. Claude follows
+                    this when it suggests updates, installer options or an order.</span
+                  >
+                  <textarea
+                    class="st-input"
+                    rows="8"
+                    placeholder="e.g. Lore-friendly Vanilla+, survival and immersion, no anime or sci-fi, 4K textures only for landscapes, keep it stable for a 300-hour playthrough"
+                    [value]="goals()"
+                    (input)="editGoals($any($event.target).value)"
+                    (blur)="saveGoals()"
+                  ></textarea>
+                </label>
+                <span class="muted hint">{{ goalsState() }}</span>
+              </section>
+            }
+          }
+          @case ('nexus') {
+            <section>
+              @let st = nexus.status();
+              <div class="field">
+                <span class="label">Account</span>
+                @if (st?.account; as a) {
+                  <span>
+                    {{ a.name }}
+                    <span class="tag" [class.premium]="a.isPremium">{{
+                      a.isPremium ? 'Premium' : a.isSupporter ? 'Supporter' : 'Free'
+                    }}</span>
+                  </span>
+                  @if (!a.isPremium) {
+                    <span class="muted hint"
+                      >Free accounts download through the website: click "Mod Manager Download" on a file page (needs the nxm:// handler
+                      below). Updates and re-downloads wait for that click.</span
+                    >
+                  }
+                } @else if (st?.hasKey) {
+                  <span class="muted">Key stored{{ st.accountError ? ' · ' + st.accountError : ' · checking…' }}</span>
+                } @else {
+                  <span class="muted">Not connected.</span>
+                }
+                @if (st?.accountError && st?.account) {
+                  <span class="error hint">{{ st.accountError }}</span>
+                }
+              </div>
+              <div class="field">
+                <span class="label">Personal API key</span>
+                <div class="row">
+                  <input
+                    class="st-input grow"
+                    type="password"
+                    autocomplete="off"
+                    spellcheck="false"
+                    [placeholder]="st?.hasKey ? 'Replace the stored key' : 'Paste your personal API key'"
+                    [value]="keyInput()"
+                    (input)="keyInput.set($any($event.target).value)"
+                    (keydown.enter)="saveKey()"
+                  />
+                  <button class="st-button primary" [disabled]="!keyInput().trim() || busy()" (click)="saveKey()">Save</button>
+                  @if (st?.hasKey) {
+                    <button class="st-button" [disabled]="busy()" (click)="clearKey()">Remove</button>
+                  }
+                </div>
+                @if (keyError()) {
+                  <span class="error hint">{{ keyError() }}</span>
+                }
+                <span class="muted hint">
+                  Checked with Nexus, then kept in the system keyring ({{
+                    st?.keystore === 'memory' ? 'memory only in this setup' : 'never in a file'
+                  }}).
+                  <a href="#" (click)="$event.preventDefault(); openKeyPage()">Get your key on nexusmods.com</a>
+                </span>
+              </div>
+              @if (st?.rate; as r) {
+                <div class="field">
+                  <span class="label">Rate limits</span>
+                  <span class="muted">
+                    @if (r.dailyLimit !== null) {
+                      Daily {{ r.dailyRemaining }} / {{ r.dailyLimit }} · hourly {{ r.hourlyRemaining }} / {{ r.hourlyLimit }}
+                    } @else {
+                      Not known yet (shown after the first request).
+                    }
+                    · {{ r.requests }} requests since start
+                  </span>
+                  <span class="muted hint">Background checks always leave 20 requests for your own actions.</span>
+                </div>
+              }
+              <div class="field">
+                <span class="label">Downloads</span>
+                <div class="row">
+                  <label class="muted"
+                    >At once
+                    <select class="st-input" (change)="setParallel($any($event.target).value)">
+                      @for (n of [1, 2, 3, 4]; track n) {
+                        <option [value]="n" [selected]="n === nexus.options().parallel">{{ n }}</option>
+                      }
+                    </select>
+                  </label>
+                  <label class="muted grow"
+                    >Preferred server
+                    <input
+                      class="st-input"
+                      placeholder="Nexus default (e.g. Amsterdam)"
+                      [value]="nexus.options().cdn"
+                      (change)="setCdn($any($event.target).value)"
+                    />
+                  </label>
+                </div>
+              </div>
+              <div class="field">
+                <span class="label">nxm:// links ("Mod Manager Download")</span>
+                @if (nexus.nxm(); as h) {
+                  <span class="muted">
+                    @if (h.isOurs) {
+                      This app opens Nexus download links.
+                    } @else if (h.current) {
+                      Opened by {{ h.current }}.
+                    } @else {
+                      No program opens them yet.
+                    }
+                  </span>
+                  <div class="row">
+                    @if (!h.isOurs) {
+                      <button class="st-button" (click)="nexus.registerNxm()">Open them with this app</button>
+                    } @else {
+                      <button class="st-button" (click)="nexus.unregisterNxm()">
+                        {{ nexus.previousNxm() ? 'Give them back to ' + nexus.previousNxm() : 'Stop handling them' }}
+                      </button>
+                    }
+                  </div>
+                } @else {
+                  <span class="muted">Not available on this system.</span>
+                }
+                <span class="muted hint"
+                  >Mod Organizer 2 can only handle them while it is not registered itself; the previous handler is restored on
+                  request.</span
+                >
+              </div>
+              <span class="muted hint">Requests identify as {{ st?.userAgent }}.</span>
+            </section>
+          }
+        }
+      </div>
 
       <div class="buttons">
         <button class="st-button primary" (click)="ref.close()">Close</button>
@@ -236,6 +274,41 @@ const ACCENTS: { color: string; name: string }[] = [
   styles: `
     h1 {
       font-size: var(--st-font-size-large);
+    }
+    /* Fixed size, so switching tabs does not resize the dialog; only the content scrolls. */
+    .settings {
+      width: min(780px, 92vw);
+      height: calc((100vh - var(--st-terminal-h, 0px)) * 0.85);
+      overflow: hidden;
+    }
+    .settings-tabs {
+      display: flex;
+      flex: none;
+      gap: 2px;
+      border-bottom: 1px solid var(--st-color-border);
+    }
+    .settings-tab {
+      height: 32px;
+      padding: 0 var(--st-space-3);
+      border: none;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--st-color-fg-muted);
+      font: inherit;
+      cursor: pointer;
+    }
+    .settings-tab:hover {
+      color: var(--st-color-fg);
+    }
+    .settings-tab.active {
+      border-bottom-color: var(--st-color-accent);
+      color: var(--st-color-fg);
+    }
+    .content {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding-right: var(--st-space-2);
     }
     .goals {
       display: flex;
@@ -251,14 +324,6 @@ const ACCENTS: { color: string; name: string }[] = [
       display: flex;
       flex-direction: column;
       gap: var(--st-space-3);
-    }
-    h2 {
-      padding-bottom: var(--st-space-1);
-      border-bottom: 1px solid var(--st-color-border);
-      color: var(--st-color-fg-muted);
-      font-size: var(--st-font-size-small);
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
     }
     .field {
       display: flex;
@@ -396,6 +461,9 @@ export class SettingsDialog {
   readonly keyInput = signal('');
   readonly keyError = signal('');
   readonly busy = signal(false);
+  readonly tab = signal<SettingsTab>('appearance');
+  /** Goals belong to the open instance; without one the tab is left out. */
+  readonly tabs = computed(() => TABS.filter((t) => t.id !== 'goals' || !!this.ws.session()));
 
   constructor() {
     void this.loadGoals();
