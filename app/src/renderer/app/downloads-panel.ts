@@ -181,7 +181,13 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
                 <span title="Protected by a tag">🔒</span>
               }
               @if (d.modId && endorse.endorsed(d.modId)) {
-                <span class="endorsed" title="Endorsed on Nexus">♥</span>
+                <span class="endorsed" title="Endorsed on Nexus"
+                  ><svg class="thumb" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+                    <path
+                      fill="currentColor"
+                      d="M2 21h4V9H2v12zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 7.9 6 8.4 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7v-2z"
+                    /></svg
+                ></span>
               }
               @if (d.installedAs || d.installed) {
                 <span class="mark" [title]="d.installedAs ? 'Installed as ' + d.installedAs : 'Installed (MO2)'">✓</span>
@@ -216,7 +222,7 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
               [disabled]="endorse.busy().has(m.row.modId)"
               (click)="act(m, (m) => endorse.toggle(m.row.modId!, m.row.modName || label(m.row)))"
             >
-              {{ endorse.endorsed(m.row.modId) ? 'Withdraw endorsement' : '♡ Endorse on Nexus' }}
+              {{ endorse.endorsed(m.row.modId) ? 'Withdraw endorsement' : 'Endorse on Nexus' }}
             </button>
           }
         }

@@ -11,6 +11,9 @@
 //!   install-compat-tool --instance DIR [--outside-container]
 //!   uninstall-compat-tool
 //!
+//!   prefix-run <instance> -- <exe> [args…]
+//!         runs a program in the game's Wine prefix (no overlay) and waits for it,
+//!         e.g. a .NET runtime installer (Linux)
 //!   tool  <instance> [--profile P] [--upper DIR] [--cwd DIR] [--steam-app-id N]
 //!         [--affinity CPUS] -- <exe> [args…]
 //!         runs a Windows program of the instance through the game's runner

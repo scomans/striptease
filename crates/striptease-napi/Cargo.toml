@@ -34,6 +34,7 @@ striptease-nexus.workspace = true
 striptease-tools.workspace = true
 striptease-skse.workspace = true
 trash = "5"
+sha2 = "0.10"
 rayon.workspace = true
 serde.workspace = true
 portable-pty = "0.9.0"

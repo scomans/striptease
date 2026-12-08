@@ -14,26 +14,47 @@ import type {
   ToolCandidates,
   ToolDef,
   ToolRun,
+  ToolDotnet,
   ToolRunRequest,
   ToolResource,
   ToolsInfo,
 } from '../../shared/backend-api';
 import { EndorseButton } from './endorse';
 import { Installer } from './install-ui';
+import { MenuAt } from './menu-at';
 import { Backend, Trpc } from './services';
 import { Workspace } from './workspace';
+
+/** The gear menu of an installed tool. */
+interface Gear {
+  x: number;
+  y: number;
+  id: string;
+  name: string;
+  via: string | null;
+  nexusId: number | null;
+  /** A Run page entry (not a program inside a mod). */
+  executable: boolean;
+  /** Installed into `<instance>/tools` (uninstalling moves the folder to the trash). */
+  inTools: boolean;
+  folder: string | null;
+  binary: string;
+  dotnet: ToolDotnet | null;
+}
 
 /** A tool a task uses, with its state in this instance. */
 interface ToolState {
   def: ToolDef;
   installed: boolean;
   missingFile: boolean;
+  /** Provided by another tool's program (xLODGen by SSEEdit). */
+  via: string | null;
 }
 
 @Component({
   selector: 'st-tools-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgTemplateOutlet, EndorseButton],
+  imports: [NgTemplateOutlet, EndorseButton, MenuAt],
   host: { '(scroll)': 'onScroll()' },
   template: `
     <div class="page">
@@ -95,48 +116,31 @@ interface ToolState {
         }
 
         <div class="grid">
-          <!-- Clean plugins -->
-          <section class="card" id="job-clean">
+          <!-- Editing -->
+          <section class="card" id="job-edit">
             <div class="card-head">
-              <h2>Clean dirty plugins</h2>
-              <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('xedit') }" />
+              <h2>Edit plugins</h2>
             </div>
             <p class="muted">
-              Removes leftovers from mod authors (identical-to-master records, deleted references) with xEdit's Quick Auto Clean. Runs on
-              its own.
+              To open specific plugins, use <em>Open in xEdit</em> in a plugin's details or a mod's right-click menu: it can also load every
+              plugin that conflicts with them.
             </p>
-            @if (tool('xedit')?.installed) {
-              @if (dirty().length) {
-                <ul class="items scroll">
-                  @for (d of dirty(); track d.name) {
-                    <li>
-                      <div class="label">
-                        <span class="item-name">{{ d.name }}</span>
-                        <span class="muted small sub">{{ dirtyText(d) }}</span>
-                      </div>
-                      @if (navmeshes(d)) {
-                        <span class="warn small" title="xEdit cannot fix deleted navmeshes; look for a patch on Nexus">needs a patch</span>
-                      }
-                      <button class="st-button" [disabled]="blocked()" (click)="clean([d.name])">Clean</button>
-                    </li>
-                  }
-                </ul>
-                @if (dirty().length > 1) {
-                  <div class="actions">
-                    <button class="st-button primary" [disabled]="blocked()" (click)="clean(dirtyNames())">
-                      Clean all {{ dirty().length }}
-                    </button>
-                    @if (queue(); as q) {
-                      <span class="muted small">{{ q.done }} of {{ q.total }} done</span>
-                    }
+            <ul class="items">
+              @for (id of editTools; track id) {
+                <li>
+                  <div class="label">
+                    <span class="item-name">{{ tool(id)?.def?.name }}</span>
+                    <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
                   </div>
-                }
-              } @else {
-                <p class="ok">LOOT reports no dirty plugins.</p>
+                  @if (tool(id)?.installed) {
+                    <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
+                    <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: id }" />
+                  } @else {
+                    <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
+                  }
+                </li>
               }
-            } @else {
-              <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('xedit') }" />
-            }
+            </ul>
           </section>
 
           <!-- Synthesis -->
@@ -180,7 +184,9 @@ interface ToolState {
                 <li>
                   <div class="label">
                     <span class="item-name">{{ step.label }}</span>
-                    <span class="muted small sub">{{ step.hint }}</span>
+                    <span class="muted small sub">{{
+                      tool(step.id)?.via ? 'Runs SSEEdit in its LODGen mode (the xLODGen beta has the newest terrain features)' : step.hint
+                    }}</span>
                   </div>
                   @if (tool(step.id)?.installed) {
                     @if (step.id === 'dyndolod') {
@@ -189,6 +195,7 @@ interface ToolState {
                     <button class="st-button" [disabled]="blocked()" (click)="start({ tool: step.id, action: 'generate', params: {} })">
                       Start
                     </button>
+                    <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: step.id }" />
                   } @else {
                     <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(step.id) }" />
                   }
@@ -279,12 +286,76 @@ interface ToolState {
                   </div>
                   @if (tool(id)?.installed) {
                     <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
+                    <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: id }" />
                   } @else {
                     <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
                   }
                 </li>
               }
             </ul>
+          </section>
+
+          <!-- Clean plugins -->
+          <section class="card" id="job-clean">
+            <div class="card-head">
+              <h2>Clean dirty plugins</h2>
+              <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('xedit') }" />
+            </div>
+            <p class="muted">
+              Removes leftovers from mod authors (identical-to-master records, deleted references) with xEdit's Quick Auto Clean. Runs on
+              its own.
+            </p>
+            @if (dirty().length) {
+              <ul class="items scroll">
+                @for (d of dirty(); track d.name) {
+                  <li>
+                    <div class="label">
+                      <span class="item-name">{{ d.name }}</span>
+                      <span class="muted small sub">{{ dirtyText(d) }}</span>
+                    </div>
+                    @if (navmeshes(d)) {
+                      <span class="warn small" title="xEdit cannot fix deleted navmeshes; look for a patch on Nexus">needs a patch</span>
+                    }
+                    <button class="st-button ghost" title="Leave this plugin as it is and hide it here" (click)="ignoreDirty(d.name, true)">
+                      Ignore
+                    </button>
+                    @if (tool('xedit')?.installed) {
+                      <button class="st-button" [disabled]="blocked()" (click)="clean([d.name])">Clean</button>
+                    }
+                  </li>
+                }
+              </ul>
+              @if (tool('xedit')?.installed && dirty().length > 1) {
+                <div class="actions">
+                  <button class="st-button primary" [disabled]="blocked()" (click)="clean(dirtyNames())">
+                    Clean all {{ dirty().length }}
+                  </button>
+                  @if (queue(); as q) {
+                    <span class="muted small">{{ q.done }} of {{ q.total }} done</span>
+                  }
+                </div>
+              }
+            } @else {
+              <p class="ok">LOOT reports no dirty plugins{{ ignored().length ? ' apart from the ignored ones' : '' }}.</p>
+            }
+            @if (ignored().length) {
+              <details class="ignored">
+                <summary class="muted small">{{ ignored().length }} ignored</summary>
+                <ul class="items">
+                  @for (name of ignored(); track name) {
+                    <li>
+                      <div class="label">
+                        <span class="item-name">{{ name }}</span>
+                      </div>
+                      <button class="st-button ghost" (click)="ignoreDirty(name, false)">Show again</button>
+                    </li>
+                  }
+                </ul>
+              </details>
+            }
+            @if (!tool('xedit')?.installed) {
+              <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('xedit') }" />
+            }
           </section>
 
           <!-- ESL -->
@@ -354,32 +425,6 @@ interface ToolState {
               <p class="ok">No mod to pack.</p>
             }
           </section>
-
-          <!-- Editing -->
-          <section class="card" id="job-edit">
-            <div class="card-head">
-              <h2>Edit plugins</h2>
-            </div>
-            <p class="muted">
-              To open specific plugins, use <em>Open in xEdit</em> in a plugin's details or a mod's right-click menu: it can also load every
-              plugin that conflicts with them.
-            </p>
-            <ul class="items">
-              @for (id of editTools; track id) {
-                <li>
-                  <div class="label">
-                    <span class="item-name">{{ tool(id)?.def?.name }}</span>
-                    <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
-                  </div>
-                  @if (tool(id)?.installed) {
-                    <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
-                  } @else {
-                    <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
-                  }
-                </li>
-              }
-            </ul>
-          </section>
         </div>
 
         <section class="activity" id="job-activity">
@@ -430,12 +475,52 @@ interface ToolState {
       </div>
     </div>
 
+    @if (gear(); as g) {
+      <div class="menu-backdrop" (mousedown)="gear.set(null)" (contextmenu)="$event.preventDefault(); gear.set(null)"></div>
+      <div class="menu" role="menu" [stMenuAt]="g">
+        <div class="menu-head muted">{{ g.name }}</div>
+        @if (g.via) {
+          <div class="menu-head muted">Provided by SSEEdit (LODGen mode)</div>
+        }
+        @if (g.nexusId) {
+          <button role="menuitem" [disabled]="blocked()" (click)="gearAction(g, 'nexus')">Update from Nexus</button>
+        }
+        @if (g.executable) {
+          <button role="menuitem" [disabled]="blocked()" (click)="gearAction(g, 'archive')">Update from a download…</button>
+        }
+        @if (g.folder) {
+          <button role="menuitem" (click)="gearAction(g, 'folder')">Open folder</button>
+        }
+        @if (g.dotnet?.prefix) {
+          <hr />
+          <div class="menu-head muted">.NET in the Wine prefix</div>
+          @for (n of g.dotnet!.needs; track n.framework) {
+            <button role="menuitem" [disabled]="n.installed || blocked()" (click)="gearAction(g, 'dotnet', n.framework, n.major)">
+              {{ n.installed ? '✓ .NET ' + n.major + ' is installed' : 'Install .NET ' + n.major + ' (needed)' }}
+            </button>
+          }
+          @for (m of otherDotnet(g.dotnet!); track m) {
+            <button role="menuitem" [disabled]="blocked()" (click)="gearAction(g, 'dotnet', 'Microsoft.WindowsDesktop.App', m)">
+              Install .NET {{ m }} Desktop Runtime
+            </button>
+          }
+        }
+        @if (g.executable) {
+          <hr />
+          <button role="menuitem" class="danger" [disabled]="blocked()" (click)="gearAction(g, 'uninstall')">
+            {{ g.inTools ? 'Uninstall…' : 'Remove from the Run page…' }}
+          </button>
+        }
+      </div>
+    }
+
     <ng-template #status let-t>
       @if (t) {
         @if (t.installed) {
           <span class="head-right">
             <st-endorse [modId]="nexusId(t.def.id)" [name]="t.def.name" />
             <span class="pill ready">ready</span>
+            <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: t.def.id }" />
           </span>
         } @else {
           <span class="pill missing">not installed</span>
@@ -470,6 +555,18 @@ interface ToolState {
           </div>
         </div>
       }
+    </ng-template>
+
+    <ng-template #gearBtn let-id>
+      <button type="button" class="st-button ghost gear" title="Update, uninstall, .NET runtime…" (click)="openGear($event, id)">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.3 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.8 1.7 1l.3 2.6h4l.3-2.6c.6-.2 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"
+            transform="translate(-1 0)"
+          />
+        </svg>
+      </button>
     </ng-template>
 
     <ng-template #getIt let-t>
@@ -641,6 +738,57 @@ interface ToolState {
     h3 {
       margin: var(--st-space-2) 0 0;
       font-size: 0.95em;
+    }
+    .gear {
+      padding: 2px 6px;
+      line-height: 0;
+    }
+    .ignored summary {
+      cursor: pointer;
+      margin-top: var(--st-space-2);
+    }
+    .menu-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 999;
+    }
+    .menu {
+      position: fixed;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      min-width: 240px;
+      padding: 4px;
+      border: 1px solid var(--st-color-border);
+      border-radius: var(--st-radius-large);
+      background: var(--st-color-surface);
+      box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
+    }
+    .menu button {
+      all: unset;
+      padding: 4px var(--st-space-2);
+      border-radius: var(--st-radius);
+      cursor: pointer;
+    }
+    .menu button:hover:not(:disabled) {
+      background: var(--st-color-selection);
+    }
+    .menu button:disabled {
+      color: var(--st-color-fg-disabled);
+      cursor: default;
+    }
+    .menu button.danger {
+      color: var(--st-color-danger, #e5534b);
+    }
+    .menu hr {
+      width: 100%;
+      margin: 3px 0;
+      border: none;
+      border-top: 1px solid var(--st-color-border);
+    }
+    .menu-head {
+      padding: 3px var(--st-space-2);
+      font-size: var(--st-font-size-small);
     }
     .head-right {
       display: flex;
@@ -897,7 +1045,13 @@ export class ToolsPage {
   readonly running = computed(() => this.runs().find((r) => r.status === 'running') ?? null);
   /** Something is going on: no second start. */
   readonly blocked = computed(() => this.busy() || this.readOnly() || !!this.running() || !!this.queue());
-  readonly dirty = computed(() => this.loot().filter((p) => p.dirty.length && !p.verifiedClean));
+  /** Dirty plugins the user chose not to clean. */
+  readonly ignored = signal<string[]>([]);
+  readonly dirty = computed(() => {
+    const skip = new Set(this.ignored().map((n) => n.toLowerCase()));
+    return this.loot().filter((p) => p.dirty.length && !p.verifiedClean && !skip.has(p.name.toLowerCase()));
+  });
+  readonly gear = signal<Gear | null>(null);
   readonly dirtyNames = computed(() => this.dirty().map((p) => p.name));
   readonly eslNames = computed(() => (this.candidates()?.esl ?? []).map((c) => c.plugin));
   private readonly tools = computed(() => {
@@ -905,7 +1059,12 @@ export class ToolsPage {
     const m = new Map<string, ToolState>();
     for (const def of info?.catalog ?? []) {
       const found = info!.installed.filter((i) => i.id === def.id);
-      m.set(def.id, { def, installed: found.some((i) => i.exists), missingFile: found.length > 0 && !found.some((i) => i.exists) });
+      m.set(def.id, {
+        def,
+        installed: found.some((i) => i.exists),
+        missingFile: found.length > 0 && !found.some((i) => i.exists),
+        via: found.find((i) => i.exists)?.via ?? null,
+      });
     }
     return m;
   });
@@ -921,18 +1080,18 @@ export class ToolsPage {
     const st = (...ids: string[]) => (ids.some((id) => this.tool(id)?.installed) ? 'ready' : 'missing');
     const c = this.candidates();
     return [
-      { id: 'clean', title: 'Clean dirty plugins', state: st('xedit'), count: this.dirty().length },
+      { id: 'edit', title: 'Edit plugins', state: st(...this.editTools), count: 0 },
       { id: 'synthesis', title: 'Synthesis patchers', state: st('synthesis'), count: 0 },
       { id: 'lod', title: 'Generate LOD', state: st('texgen', 'dyndolod', 'xlodgen'), count: 0 },
       { id: 'bodies', title: 'Bodies and outfits', state: st('bodyslide', 'outfitstudio'), count: 0 },
       { id: 'animations', title: 'Animations, Bashed Patch', state: st(...this.generatorTools), count: 0 },
+      { id: 'clean', title: 'Clean dirty plugins', state: st('xedit'), count: this.dirty().length },
       { id: 'esl', title: 'Free plugin slots', state: 'builtin', count: c?.esl.length ?? 0 },
       { id: 'bsa', title: 'Pack into archives', state: 'builtin', count: c?.bsa.length ?? 0 },
-      { id: 'edit', title: 'Edit plugins', state: st(...this.editTools), count: 0 },
       { id: 'activity', title: 'Recent activity', state: '', count: 0 },
     ];
   });
-  readonly active = signal('clean');
+  readonly active = signal('edit');
   private readonly host = inject(ElementRef<HTMLElement>).nativeElement as HTMLElement;
   private jumping = false;
   private pollTimer?: ReturnType<typeof setTimeout>;
@@ -964,7 +1123,7 @@ export class ToolsPage {
       return;
     }
     const top = h.getBoundingClientRect().top + 80;
-    let current = 'clean';
+    let current = 'edit';
     for (const j of this.jobs()) {
       const el = h.querySelector(`#job-${j.id}`);
       if (el && el.getBoundingClientRect().top <= top) current = j.id;
@@ -992,6 +1151,7 @@ export class ToolsPage {
         b.lootReport(s.handle),
       ]);
       this.info.set(info);
+      this.ignored.set(await b.toolIgnoredDirty(s.handle));
       this.runs.set(runs);
       this.candidates.set(candidates);
       this.loot.set(loot.ok ? loot.report.plugins : []);
@@ -1231,6 +1391,127 @@ export class ToolsPage {
       });
       await this.reload();
     }
+  }
+
+  async ignoreDirty(plugin: string, ignore: boolean) {
+    const s = this.ws.session();
+    if (!s) return;
+    try {
+      this.ignored.set(await (await this.backend.ready).toolIgnoreDirty(s.handle, plugin, ignore));
+    } catch (e) {
+      this.error.set((e as Error).message);
+    }
+  }
+
+  async openGear(ev: MouseEvent, id: string) {
+    const s = this.ws.session();
+    const t = this.tool(id);
+    if (!s || !t?.installed) return;
+    const b = await this.backend.ready;
+    const inst = this.info()?.installed.find((i) => i.id === id && i.exists);
+    const norm = (p: string) => p.replaceAll('\\', '/');
+    const bin = norm(inst?.binary ?? '');
+    const toolsDir = norm(this.info()?.toolsDir ?? '');
+    const inTools = !!toolsDir && bin.toLowerCase().startsWith(toolsDir.toLowerCase() + '/');
+    const executable = inst?.source.kind === 'executable' && !inst.via;
+    const folder = !executable
+      ? null
+      : inTools
+        ? `${toolsDir}/${bin.slice(toolsDir.length + 1).split('/')[0]}`
+        : bin.slice(0, bin.lastIndexOf('/')) || null;
+    let dotnet: ToolDotnet | null = null;
+    try {
+      dotnet = await b.toolDotnet(s.handle, id);
+    } catch {
+      dotnet = null;
+    }
+    this.gear.set({
+      x: ev.clientX,
+      y: ev.clientY,
+      id,
+      name: t.def.name,
+      via: inst?.via ?? null,
+      nexusId: inst?.via ? null : this.nexusId(id),
+      executable,
+      inTools,
+      folder,
+      binary: bin,
+      dotnet,
+    });
+  }
+
+  gearAction(g: Gear, action: 'nexus' | 'archive' | 'folder' | 'dotnet' | 'uninstall', framework = '', major = 0) {
+    this.gear.set(null);
+    if (action === 'nexus' && g.nexusId) void this.fetchTool(g.name, g.nexusId);
+    else if (action === 'archive') void this.installTool();
+    else if (action === 'folder' && g.folder) this.openFolder(g.folder);
+    else if (action === 'dotnet') void this.installDotnet(framework, major);
+    else if (action === 'uninstall') void this.uninstall(g);
+  }
+
+  /** .NET Desktop runtimes offered besides the ones a tool asks for. */
+  otherDotnet(d: ToolDotnet): number[] {
+    const needed = new Set(d.needs.map((n) => n.major));
+    const have = new Set((d.installed['Microsoft.WindowsDesktop.App'] ?? []).map((v) => Number(v.split('.')[0])));
+    return [8, 9, 10].filter((m) => !needed.has(m) && !have.has(m));
+  }
+
+  async installDotnet(framework: string, major: number) {
+    const s = this.ws.session();
+    if (!s) return;
+    const what = framework === 'Microsoft.AspNetCore.App' ? 'ASP.NET Core runtime' : 'Desktop Runtime';
+    if (
+      !confirm(
+        `Install the .NET ${major} ${what} into the game's Wine prefix?\n\nThe installer (about 60 MB) comes from Microsoft (builds.dotnet.microsoft.com) and is checked against Microsoft's checksum.`,
+      )
+    )
+      return;
+    this.error.set('');
+    this.busy.set(true);
+    this.notice.set(`Installing .NET ${major}… this takes a minute.`);
+    try {
+      await (await this.backend.ready).installDotnet(s.instanceDir, framework, major);
+      this.notice.set(`.NET ${major} ${what} installed in the Wine prefix.`);
+    } catch (e) {
+      this.notice.set('');
+      this.error.set((e as Error).message);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async uninstall(g: Gear) {
+    const s = this.ws.session();
+    if (!s || !g.folder) return;
+    const text = g.inTools
+      ? `Uninstall ${g.name}?\n\nThe folder ${g.folder} goes to the trash and its programs are removed from the Run page.`
+      : `Remove ${g.name} from the Run page?\n\nIts files in ${g.folder} stay where they are.`;
+    if (!confirm(text)) return;
+    const b = await this.backend.ready;
+    this.error.set('');
+    this.busy.set(true);
+    try {
+      const norm = (p: string) => p.replaceAll('\\', '/').toLowerCase();
+      const prefix = norm(g.folder) + '/';
+      const list = await b.listExecutables(s.instanceDir, s.profile);
+      const keep = list.filter((e) => (g.inTools ? !norm(e.binary).startsWith(prefix) : norm(e.binary) !== norm(g.binary)));
+      if (keep.length !== list.length) {
+        await b.saveExecutables(s.instanceDir, s.profile, keep);
+        this.ws.executablesSeq.update((n) => n + 1);
+      }
+      if (g.inTools) await b.toolFolderTrash(s.handle, g.folder);
+      this.notice.set(g.inTools ? `${g.name} uninstalled (folder moved to the trash).` : `${g.name} removed from the Run page.`);
+    } catch (e) {
+      this.error.set((e as Error).message);
+      void this.ws.pollWriteStatus();
+    } finally {
+      this.busy.set(false);
+      await this.reload();
+    }
+  }
+
+  openFolder(folder: string) {
+    void this.trpc.openFolder.mutate(folder).catch((e: unknown) => this.error.set((e as Error).message));
   }
 
   open(url: string) {

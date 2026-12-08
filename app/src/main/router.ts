@@ -1,6 +1,8 @@
 // tRPC router for Electron-specific, low-traffic calls (renderer ↔ main): dialogs,
 // app settings, instance list and themes. Backend work goes through the MessagePort RPC.
 import { initTRPC } from '@trpc/server';
+import { statSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { BrowserWindow, type OpenDialogOptions, app, dialog, shell } from 'electron';
 import { z } from 'zod';
 
@@ -53,9 +55,24 @@ export function createRouter(deps: RouterDeps) {
     /** Opens a documentation link in the system browser (fixed list of hosts). */
     openExternal: t.procedure.input(z.string().url()).mutation(async ({ input }) => {
       const host = new URL(input).hostname;
-      const allowed = ['docs.anthropic.com', 'docs.claude.com', 'code.claude.com', 'github.com', 'loot.github.io', 'www.nexusmods.com'];
+      const allowed = [
+        'docs.anthropic.com',
+        'docs.claude.com',
+        'code.claude.com',
+        'github.com',
+        'loot.github.io',
+        'www.nexusmods.com',
+        'stepmodifications.org',
+      ];
       if (new URL(input).protocol !== 'https:' || !allowed.includes(host)) throw new Error(`not allowed: ${input}`);
       await shell.openExternal(input);
+    }),
+
+    /** Shows a folder in the file manager (existing folders only). */
+    openFolder: t.procedure.input(z.string()).mutation(async ({ input }) => {
+      if (!isAbsolute(input) || !statSync(input, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`not a folder: ${input}`);
+      const err = await shell.openPath(input);
+      if (err) throw new Error(err);
     }),
 
     /** Opens a link the user clicked in the terminal in the system browser. */

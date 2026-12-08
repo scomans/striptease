@@ -376,6 +376,15 @@ export interface InstalledTool {
   workingDirectory: string | null;
   steamAppId: string;
   outputModPath: string | null;
+  /** Provided by another tool's program (xLODGen by SSEEdit in its LODGen mode). */
+  via?: string;
+}
+
+/** The .NET runtimes a tool needs and the game's Wine prefix (Linux; `prefix` null otherwise). */
+export interface ToolDotnet {
+  prefix: string | null;
+  needs: { framework: string; version: string; major: number; installed: boolean }[];
+  installed: Record<string, string[]>;
 }
 
 /** A Nexus mod a tool needs next to it, and the mod of the list that comes from it. */
@@ -1138,6 +1147,13 @@ export type BackendApi = {
   toolArchiveInspect(handle: number, file: string): ToolArchive;
   /** Extracts a tool into the tools folder; returns its programs (for the Run page). */
   toolArchiveInstall(handle: number, file: string): Promise<{ folder: string; programs: { id: string; name: string; binary: string }[] }>;
+  toolDotnet(handle: number, tool: string): ToolDotnet;
+  /** Downloads Microsoft's .NET runtime installer and runs it in the game's Wine prefix (Linux). */
+  installDotnet(dir: string, framework: string, major: number): Promise<void>;
+  /** Moves a tool folder below `<instance>/tools` to the trash. */
+  toolFolderTrash(handle: number, folder: string): void;
+  toolIgnoredDirty(handle: number): string[];
+  toolIgnoreDirty(handle: number, plugin: string, ignore: boolean): string[];
   /** Queues the newest main file of a Nexus tool or tool resource; returns the queue id. */
   toolNexusDownload(handle: number, modId: number): Promise<number>;
   /** Starts a tool action (built-in ones run at once); resolves when it was started. */

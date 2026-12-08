@@ -119,6 +119,187 @@ pub fn tool_archive_install(handle: u32, file: String) -> AsyncTask<Job<Json>> {
     })
 }
 
+/// Moves a tool's folder below the instance's tools folder to the trash (uninstalling a
+/// tool installed from an archive). Other folders are refused.
+#[napi(catch_unwind)]
+pub fn tool_folder_trash(handle: u32, folder: String) -> napi::Result<()> {
+    let s = session(handle)?;
+    let tools = setup::tools_dir(&s.profile.instance.base_dir);
+    let dir = PathBuf::from(&folder);
+    let inside = dir.parent() == Some(tools.as_path())
+        && dir
+            .file_name()
+            .is_some_and(|n| !n.to_string_lossy().starts_with('.'));
+    if !inside || !dir.is_dir() {
+        return Err(err(format!(
+            "{folder} is not a tool folder of this instance"
+        )));
+    }
+    trash::delete(&dir).map_err(err)
+}
+
+// ----- ignored dirty plugins ----------------------------------------------------------------
+
+fn ignored_file(s: &Session) -> PathBuf {
+    s.profile.instance.data_dir().join("ignored-dirty.json")
+}
+
+fn read_ignored(s: &Session) -> Vec<String> {
+    fs::read(ignored_file(s))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Dirty plugins the user chose not to clean (per instance; plugin file names).
+#[napi(catch_unwind)]
+pub fn tool_ignored_dirty(handle: u32) -> napi::Result<Vec<String>> {
+    let s = session(handle)?;
+    Ok(read_ignored(&s))
+}
+
+/// Marks a dirty plugin as ignored (or not) on the Tools page.
+#[napi(catch_unwind)]
+pub fn tool_ignore_dirty(handle: u32, plugin: String, ignore: bool) -> napi::Result<Vec<String>> {
+    let s = session(handle)?;
+    let mut list = read_ignored(&s);
+    list.retain(|p| !p.eq_ignore_ascii_case(&plugin));
+    if ignore {
+        list.push(plugin);
+        list.sort_by_key(|p| p.to_lowercase());
+    }
+    let path = ignored_file(&s);
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(err)?;
+    }
+    fs::write(&path, serde_json::to_vec_pretty(&list).map_err(err)?).map_err(err)?;
+    Ok(list)
+}
+
+// ----- .NET runtimes in the Wine prefix (Linux) --------------------------------------------
+
+/// Where a detected tool's program really is (programs inside `Data` live in a mod).
+fn real_binary(p: &LoadedProfile, t: &DetectedTool) -> PathBuf {
+    let data = data_dir(p);
+    let rel = t
+        .binary
+        .strip_prefix(&data)
+        .ok()
+        .map(|r| r.to_string_lossy().replace('\\', "/"));
+    if let Some(rel) = rel
+        && let Some(node) = p.tree.lookup(&rel)
+        && let Some(o) = p.tree.winner(node)
+    {
+        return p.origin_dir(o).join(&rel);
+    }
+    t.binary.clone()
+}
+
+fn wine_prefix(p: &LoadedProfile) -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    striptease_game::install_for(&p.instance.game_path, &striptease_game::Env::from_system())
+        .and_then(|i| i.prefix().map(Path::to_path_buf))
+}
+
+/// The .NET runtimes a tool needs and whether the game's Wine prefix has them (Linux).
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn tool_dotnet(handle: u32, tool: String) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let p = &s.profile;
+    let prefix = wine_prefix(p);
+    let have = prefix
+        .as_deref()
+        .map(striptease_tools::dotnet::installed)
+        .unwrap_or_default();
+    let needs: Vec<Value> = detected(p)
+        .iter()
+        .find(|d| d.id == tool && d.exists)
+        .map(|d| striptease_tools::dotnet::requirements(&real_binary(p, d)))
+        .unwrap_or_default()
+        .iter()
+        .map(|r| {
+            json!({
+                "framework": r.framework,
+                "version": r.version,
+                "major": r.major,
+                "installed": striptease_tools::dotnet::satisfied(r, &have),
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "prefix": prefix,
+        "needs": needs,
+        "installed": have,
+    })))
+}
+
+/// Downloads Microsoft's newest installer for a framework's major version (checked against
+/// the SHA-512 of the release metadata) and returns its path. Running it in the prefix is
+/// up to the caller (`striptease-launch prefix-run`).
+#[napi(ts_return_type = "Promise<string>")]
+pub fn dotnet_download(framework: String, major: u32) -> AsyncTask<Job<String>> {
+    use sha2::{Digest, Sha512};
+    use std::io::{Read, Write};
+    Job::new(move || {
+        if !(6..=30).contains(&major) {
+            return Err(err(format!(".NET {major} is not supported")));
+        }
+        let agent = striptease_nexus::api::download_agent(&Default::default());
+        let get = |url: &str| -> napi::Result<_> {
+            let res = agent.get(url).call().map_err(err)?;
+            if !res.status().is_success() {
+                return Err(err(format!("{url}: HTTP {}", res.status())));
+            }
+            Ok(res)
+        };
+        let meta = get(&striptease_tools::dotnet::metadata_url(major))?
+            .body_mut()
+            .read_to_string()
+            .map_err(err)?;
+        let pkg = striptease_tools::dotnet::package(&meta, &framework).ok_or_else(|| {
+            err(format!(
+                "no Windows installer for {framework} {major} found"
+            ))
+        })?;
+        let dir = std::env::temp_dir().join("striptease-dotnet");
+        fs::create_dir_all(&dir).map_err(err)?;
+        let dest = dir.join(&pkg.file_name);
+        let hex = |d: &[u8]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        if dest.is_file() {
+            let have = hex(&Sha512::digest(fs::read(&dest).map_err(err)?));
+            if have == pkg.sha512 {
+                return Ok(dest.to_string_lossy().into_owned());
+            }
+        }
+        let part = dir.join(format!("{}.part", pkg.file_name));
+        let mut res = get(&pkg.url)?;
+        let mut body = res.body_mut().as_reader();
+        let mut out = fs::File::create(&part).map_err(err)?;
+        let mut h = Sha512::new();
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let k = body.read(&mut buf).map_err(err)?;
+            if k == 0 {
+                break;
+            }
+            h.update(&buf[..k]);
+            out.write_all(&buf[..k]).map_err(err)?;
+        }
+        drop(out);
+        if hex(&h.finalize()) != pkg.sha512 {
+            let _ = fs::remove_file(&part);
+            return Err(err(format!(
+                "{} does not match Microsoft's checksum; not installed",
+                pkg.file_name
+            )));
+        }
+        fs::rename(&part, &dest).map_err(err)?;
+        Ok(dest.to_string_lossy().into_owned())
+    })
+}
+
 // ----- helpers -----------------------------------------------------------------------------
 
 fn game(v: GameVariant) -> Game {

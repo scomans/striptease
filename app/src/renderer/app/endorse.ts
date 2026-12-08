@@ -85,13 +85,25 @@ export class Endorsements {
         [title]="e.endorsed(modId()!) ? 'You endorsed this on Nexus; click to withdraw' : 'Endorse ' + name() + ' on Nexus Mods'"
         (click)="$event.stopPropagation(); e.toggle(modId()!, name())"
       >
-        {{ e.endorsed(modId()!) ? '♥ Endorsed' : '♡ Endorse' }}
+        <svg class="thumb" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M2 21h4V9H2v12zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 7.9 6 8.4 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7v-2z"
+          />
+        </svg>
+        {{ e.endorsed(modId()!) ? 'Endorsed' : 'Endorse' }}
       </button>
     }
   `,
   styles: `
     .endorse {
       white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .thumb {
+      flex: none;
     }
     .endorse.on {
       color: var(--st-color-success);

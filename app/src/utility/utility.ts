@@ -40,6 +40,7 @@ import type {
   UpdateCheckResult,
   ToolArchive,
   ToolCandidates,
+  ToolDotnet,
   ToolsInfo,
   LogFileInfo,
 } from '../shared/backend-api';
@@ -189,6 +190,11 @@ const api: BackendApi = {
   toolArchiveInstall: async (h, file) =>
     (await native.toolArchiveInstall(h, file)) as Awaited<ReturnType<BackendApi['toolArchiveInstall']>>,
   toolNexusDownload: (h, modId) => native.toolNexusDownload(h, modId),
+  toolDotnet: (h, tool) => native.toolDotnet(h, tool) as ToolDotnet,
+  installDotnet: (dir, framework, major) => tools.installDotnet(dir, framework, major),
+  toolFolderTrash: (h, folder) => native.toolFolderTrash(h, folder),
+  toolIgnoredDirty: (h) => native.toolIgnoredDirty(h),
+  toolIgnoreDirty: (h, plugin, ignore) => native.toolIgnoreDirty(h, plugin, ignore),
   toolRun: (dir, profile, request) => tools.startRun(dir, profile, request, 'user'),
   toolRuns: (dir, limit) => tools.runs(dir, limit),
   toolRunApply: (dir, profile, id) => tools.applyRun(dir, profile, id),

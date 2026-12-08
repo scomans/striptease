@@ -56,6 +56,9 @@ fn run_main() -> Result<ExitCode> {
         // Runs a Windows program of the instance (tool or game) through the game's
         // runner (Proton, umu-run, Wine) inside the overlay.
         "tool" => tool(rest),
+        // Runs a Windows program in the game's Wine prefix without the overlay (installers
+        // such as Microsoft's .NET runtimes) and waits for it.
+        "prefix-run" => prefix_run(rest),
         // Internal: runs in a fresh single-threaded process (unshare(CLONE_NEWUSER)
         // fails in multi-threaded processes, and staging uses a thread pool).
         "__ns-exec" => ns_exec(rest),
@@ -354,6 +357,37 @@ pub fn overlay_spec(p: &Prepared, upper: Option<PathBuf>) -> OverlaySpec {
 }
 
 /// `tool <instance> [--profile P] [--upper DIR] [--cwd DIR] [--steam-app-id N] -- <exe> [args…]`
+fn prefix_run(args: &[String]) -> Result<ExitCode> {
+    let opts = Opts::parse(args)?;
+    let (exe, exe_args) = opts
+        .program
+        .split_first()
+        .context("missing program after --")?;
+    let instance = Instance::open(&opts.instance)?;
+    let install =
+        striptease_game::install_for(&instance.game_path, &striptease_game::Env::from_system())
+            .context("the game install of this instance was not found")?;
+    let plan = runner::plan(
+        &install,
+        std::path::Path::new(exe),
+        exe_args,
+        opts.steam_app_id,
+    )?;
+    log(&format!(
+        "prefix-run: {:?} env {:?}",
+        plan.program, plan.env
+    ));
+    let (program, rest) = plan.program.split_first().context("empty run plan")?;
+    let status = Command::new(program)
+        .args(rest)
+        .envs(plan.env.iter().map(|(k, v)| (k, v)))
+        .status()
+        .with_context(|| format!("starting {program}"))?;
+    Ok(ExitCode::from(
+        status.code().unwrap_or(1).clamp(0, 255) as u8
+    ))
+}
+
 fn tool(args: &[String]) -> Result<ExitCode> {
     let opts = Opts::parse(args)?;
     let (exe, exe_args) = opts

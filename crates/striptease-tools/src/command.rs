@@ -215,6 +215,10 @@ pub fn invocation(
                 !l.starts_with("-o:") && l != "-sse" && l != "-tes5vr"
             }));
             args.insert(0, game_flag.into());
+            // SSEEdit standing in for xLODGen: its LODGen mode by switch, not by name.
+            if tool.id == "xlodgen" && !stem.contains("lodgen") {
+                args.insert(1, "-lodgen".into());
+            }
             args.push(format!("-o:{}", ctx.tool_path(&ctx.output_dir)));
         }
         ("bodyslide", "batchBuild") => {
@@ -278,6 +282,7 @@ mod tests {
             working_directory: None,
             steam_app_id: String::new(),
             output_mod_path: None,
+            via: None,
         }
     }
 
@@ -361,6 +366,18 @@ mod tests {
             inv.args,
             ["-sse", "-o:Z:\\inst\\.striptease\\tool-runs\\7\\output"]
         );
+    }
+
+    #[test]
+    fn sseedit_stands_in_for_xlodgen() {
+        let mut t = detected("xlodgen", "/tools/SSEEdit/SSEEdit.exe", "");
+        t.via = Some("xedit");
+        let a = tool("xlodgen").unwrap().action("generate").unwrap();
+        let inv = invocation(&t, a, &Params::default(), &[], &ctx()).unwrap();
+        assert_eq!(inv.args[..2], ["-sse", "-lodgen"]);
+        let real = detected("xlodgen", "/tools/xLODGen/xLODGenx64.exe", "");
+        let inv = invocation(&real, a, &Params::default(), &[], &ctx()).unwrap();
+        assert!(!inv.args.iter().any(|a| a == "-lodgen"));
     }
 
     #[test]

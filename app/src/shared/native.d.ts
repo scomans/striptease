@@ -159,6 +159,13 @@ export interface DetectedGame {
 /** Finds installed Skyrim SE/VR copies (Steam, GOG, Epic, Heroic, Lutris, Bottles). */
 export declare function detectGames(): Promise<DetectedGame[]>
 
+/**
+ * Downloads Microsoft's newest installer for a framework's major version (checked against
+ * the SHA-512 of the release metadata) and returns its path. Running it in the prefix is
+ * up to the caller (`striptease-launch prefix-run`).
+ */
+export declare function dotnetDownload(framework: string, major: number): Promise<string>
+
 /** Queues a Nexus file for the session's downloads folder. Returns the item id. */
 export declare function downloadAdd(handle: number, modId: number, fileId: number, purpose: string): number
 
@@ -1021,6 +1028,21 @@ export declare function toolBuiltin(handle: number, tool: string, action: string
  * Auto BSA, from the file tree, without touching the disk).
  */
 export declare function toolCandidates(handle: number): Promise<unknown>
+
+/** The .NET runtimes a tool needs and whether the game's Wine prefix has them (Linux). */
+export declare function toolDotnet(handle: number, tool: string): unknown
+
+/**
+ * Moves a tool's folder below the instance's tools folder to the trash (uninstalling a
+ * tool installed from an archive). Other folders are refused.
+ */
+export declare function toolFolderTrash(handle: number, folder: string): void
+
+/** Dirty plugins the user chose not to clean (per instance; plugin file names). */
+export declare function toolIgnoredDirty(handle: number): Array<string>
+
+/** Marks a dirty plugin as ignored (or not) on the Tools page. */
+export declare function toolIgnoreDirty(handle: number, plugin: string, ignore: boolean): Array<string>
 
 /**
  * Queues the newest main file of a tool (SSEEdit, DynDOLOD) or of a tool's resource mod

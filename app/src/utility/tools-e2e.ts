@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-import type { Executable, ToolArchive, ToolRun, ToolsInfo } from '../shared/backend-api';
+import type { Executable, ToolArchive, ToolDotnet, ToolRun, ToolsInfo } from '../shared/backend-api';
 import * as changes from './changes';
 import { startMcpServer } from './mcp';
 import { native } from './native';
@@ -258,6 +258,41 @@ async function main() {
   check(
     'resources listed with their state',
     (native.toolsList(ui.handle) as ToolsInfo).resources.some((r) => r.def.modId === 52897 && r.mod === null),
+  );
+
+  // xLODGen falls back to SSEEdit in its LODGen mode.
+  const xl = (native.toolsList(ui.handle) as ToolsInfo).installed.find((t) => t.id === 'xlodgen');
+  check('SSEEdit stands in for xLODGen', xl?.via === 'xedit', xl);
+
+  // .NET runtimes a tool needs (from its runtimeconfig).
+  check('no .NET needs for native programs', (native.toolDotnet(ui.handle, 'dyndolod') as ToolDotnet).needs.length === 0);
+  writeFileSync(
+    join(dir, 'tools', 'DynDOLOD', 'DynDOLODx64.runtimeconfig.json'),
+    JSON.stringify({ runtimeOptions: { framework: { name: 'Microsoft.NETCore.App', version: '9.0.0' } } }),
+  );
+  const dn = native.toolDotnet(ui.handle, 'dyndolod') as ToolDotnet;
+  check('.NET 9 need read from the runtimeconfig', dn.needs.length === 1 && dn.needs[0]?.major === 9, dn);
+
+  // Ignored dirty plugins.
+  check('ignore a dirty plugin', native.toolIgnoreDirty(ui.handle, 'Patch.esp', true).includes('Patch.esp'));
+  check('ignored dirty plugins persist', native.toolIgnoredDirty(ui.handle).includes('Patch.esp'));
+  check('show an ignored plugin again', !native.toolIgnoreDirty(ui.handle, 'Patch.esp', false).includes('Patch.esp'));
+
+  // Uninstalling only trashes direct tool folders.
+  const refused = (folder: string) => {
+    try {
+      native.toolFolderTrash(ui.handle, folder);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  check(
+    'uninstall refuses folders outside the tools folder',
+    refused(dir) &&
+      refused(join(dir, 'tools')) &&
+      refused(join(dir, 'tools', '..', 'mods')) &&
+      refused(join(dir, 'tools', '.DynDOLOD.partial')),
   );
 
   // MCP.

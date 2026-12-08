@@ -47,6 +47,9 @@ pub struct DetectedTool {
     pub working_directory: Option<PathBuf>,
     pub steam_app_id: String,
     pub output_mod_path: Option<PathBuf>,
+    /// Provided by another tool's program (xLODGen by SSEEdit in its LODGen mode).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<&'static str>,
 }
 
 impl DetectedTool {
@@ -82,6 +85,7 @@ pub fn detect(exes: &[ExeInput], tree: Option<&FileTree>, data_dir: &Path) -> Ve
             working_directory: e.working_directory.clone(),
             steam_app_id: e.steam_app_id.clone(),
             output_mod_path: e.output_mod_path.clone(),
+            via: None,
         });
     }
     if let Some(tree) = tree {
@@ -118,8 +122,23 @@ pub fn detect(exes: &[ExeInput], tree: Option<&FileTree>, data_dir: &Path) -> Ve
                 working_directory: None,
                 steam_app_id: String::new(),
                 output_mod_path: None,
+                via: None,
             });
         }
+    }
+    // xLODGen is xEdit under another name: without it, SSEEdit runs in its LODGen mode.
+    if !out.iter().any(|d| d.id == "xlodgen" && d.exists)
+        && let Some(x) = out.iter().find(|d| d.id == "xedit" && d.exists).cloned()
+        && let Some(def) = crate::catalog::tool("xlodgen")
+    {
+        out.push(DetectedTool {
+            id: def.id,
+            name: def.name,
+            automation: def.automation,
+            arguments: String::new(),
+            via: Some("xedit"),
+            ..x
+        });
     }
     // Catalog order (xEdit first), executables before mod copies.
     let rank = |id: &str| TOOLS.iter().position(|t| t.id == id).unwrap_or(usize::MAX);
@@ -146,6 +165,34 @@ fn in_data(tree: Option<&FileTree>, data_dir: &Path, binary: &Path) -> bool {
 mod tests {
     use super::*;
     use striptease_tree::OriginFiles;
+
+    #[test]
+    fn sseedit_provides_xlodgen_when_missing() {
+        let t = tempfile::tempdir().unwrap();
+        let exe = t.path().join("SSEEdit.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        let exes = vec![ExeInput {
+            title: "SSEEdit".into(),
+            binary: exe.clone(),
+            ..Default::default()
+        }];
+        let found = detect(&exes, None, Path::new("/game/Data"));
+        let lod = found.iter().find(|d| d.id == "xlodgen").unwrap();
+        assert_eq!(lod.via, Some("xedit"));
+        assert_eq!(lod.binary, exe);
+        // A real xLODGen wins.
+        let lodgen = t.path().join("xLODGenx64.exe");
+        std::fs::write(&lodgen, b"x").unwrap();
+        let mut both = exes.clone();
+        both.push(ExeInput {
+            title: "xLODGen".into(),
+            binary: lodgen,
+            ..Default::default()
+        });
+        let found = detect(&both, None, Path::new("/game/Data"));
+        assert_eq!(found.iter().filter(|d| d.id == "xlodgen").count(), 1);
+        assert!(found.iter().all(|d| d.via.is_none()));
+    }
 
     #[test]
     fn finds_executables_and_tools_inside_mods() {

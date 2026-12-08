@@ -125,6 +125,30 @@ export async function startRun(dir: string, profile: string, req: ToolRunRequest
   return { ...prepared.record, status: 'running' };
 }
 
+/**
+ * Installs Microsoft's .NET runtime for a framework's major version into the game's Wine
+ * prefix (Linux): the installer is downloaded and checked by the backend, then run quietly
+ * through `striptease-launch prefix-run` (no overlay).
+ */
+export async function installDotnet(dir: string, framework: string, major: number): Promise<void> {
+  if (process.platform === 'win32') throw new Error('On Windows, install the .NET runtime from Microsoft directly.');
+  const file = await native.dotnetDownload(framework, major);
+  const bin = launcher();
+  if (!existsSync(bin)) throw new Error(`striptease-launch not found (${bin})`);
+  const logDir = join(stateDir(), 'logs');
+  mkdirSync(logDir, { recursive: true });
+  const logFile = join(logDir, `dotnet-${major}.log`);
+  const fd = openSync(logFile, 'a');
+  const child = spawn(bin, ['prefix-run', dir, '--', file, '/install', '/quiet', '/norestart'], { stdio: ['ignore', fd, fd] });
+  closeSync(fd);
+  const code = await new Promise<number>((done, fail) => {
+    child.on('error', fail);
+    child.on('close', (c) => done(c ?? -1));
+  });
+  // 3010: installed, restart wanted (not needed in a Wine prefix); 1638: a newer one is there.
+  if (code !== 0 && code !== 3010 && code !== 1638) throw new Error(`The .NET installer ended with code ${code} (log: ${logFile}).`);
+}
+
 /** The run's record, after waiting up to `waitMs` for it to finish. */
 export async function waitRun(dir: string, id: string, waitMs: number): Promise<ToolRun> {
   const r = running.get(id);
