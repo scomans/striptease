@@ -107,7 +107,7 @@ export class Endorsements {
     .thumb {
       flex: none;
     }
-    .endorse.on {
+    .endorse.on:not(.pop) {
       color: var(--st-color-success);
       gap: 0;
     }
@@ -120,7 +120,7 @@ export class Endorsements {
         max-width 0.3s ease,
         opacity 0.2s ease;
     }
-    .on .text {
+    .on:not(.pop) .text {
       max-width: 0;
       opacity: 0;
     }

@@ -1,5 +1,5 @@
-// Tools page (PLAN Phase 7), organized by task: clean plugins, run patchers, generate LOD,
-// build bodies, animations, free plugin slots, pack archives, edit plugins, in one column
+// Tools page (PLAN Phase 7), organized by task: run patchers, generate LOD, build bodies,
+// animations, edit plugins, clean plugins, free plugin slots, pack archives, in one column
 // with a menu on the left to jump between them. Each task says
 // whether its tool is there (or where to get it), what will happen, and offers one clear
 // action. Below: recent activity in plain words, each entry with Undo.
@@ -118,43 +118,6 @@ interface ToolState {
         }
 
         <div class="grid">
-          <!-- Editing -->
-          <section class="card" id="job-edit">
-            <div class="card-head">
-              <h2>Edit plugins</h2>
-            </div>
-            <p class="muted">
-              To open specific plugins, use <em>Open in xEdit</em> in a plugin's details or a mod's right-click menu: it can also load every
-              plugin that conflicts with them.
-            </p>
-            <ul class="items">
-              @for (id of editTools; track id) {
-                <li>
-                  <div class="label">
-                    <span class="item-name">{{ tool(id)?.def?.name }}</span>
-                    <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
-                  </div>
-                  @if (tool(id)?.installed) {
-                    @if (id === 'pandora') {
-                      <button
-                        class="st-button"
-                        [disabled]="blocked()"
-                        title="Runs Pandora with the mods chosen in its last run and closes it when done"
-                        (click)="start({ tool: id, action: 'generate', params: {} })"
-                      >
-                        Generate
-                      </button>
-                    }
-                    <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
-                    <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: id }" />
-                  } @else {
-                    <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
-                  }
-                </li>
-              }
-            </ul>
-          </section>
-
           <!-- Synthesis -->
           <section class="card" id="job-synthesis">
             <div class="card-head">
@@ -293,6 +256,43 @@ interface ToolState {
             </p>
             <ul class="items">
               @for (id of generatorTools; track id) {
+                <li>
+                  <div class="label">
+                    <span class="item-name">{{ tool(id)?.def?.name }}</span>
+                    <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
+                  </div>
+                  @if (tool(id)?.installed) {
+                    @if (id === 'pandora') {
+                      <button
+                        class="st-button"
+                        [disabled]="blocked()"
+                        title="Runs Pandora with the mods chosen in its last run and closes it when done"
+                        (click)="start({ tool: id, action: 'generate', params: {} })"
+                      >
+                        Generate
+                      </button>
+                    }
+                    <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
+                    <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: id }" />
+                  } @else {
+                    <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
+                  }
+                </li>
+              }
+            </ul>
+          </section>
+
+          <!-- Editing -->
+          <section class="card" id="job-edit">
+            <div class="card-head">
+              <h2>Edit plugins</h2>
+            </div>
+            <p class="muted">
+              To open specific plugins, use <em>Open in xEdit</em> in a plugin's details or a mod's right-click menu: it can also load every
+              plugin that conflicts with them.
+            </p>
+            <ul class="items">
+              @for (id of editTools; track id) {
                 <li>
                   <div class="label">
                     <span class="item-name">{{ tool(id)?.def?.name }}</span>
@@ -1111,18 +1111,18 @@ export class ToolsPage {
     const st = (...ids: string[]) => (ids.some((id) => this.tool(id)?.installed) ? 'ready' : 'missing');
     const c = this.candidates();
     return [
-      { id: 'edit', title: 'Edit plugins', state: st(...this.editTools), count: 0 },
       { id: 'synthesis', title: 'Synthesis patchers', state: st('synthesis'), count: 0 },
       { id: 'lod', title: 'Generate LOD', state: st('texgen', 'dyndolod', 'xlodgen'), count: 0 },
       { id: 'bodies', title: 'Bodies and outfits', state: st('bodyslide', 'outfitstudio'), count: 0 },
       { id: 'animations', title: 'Animations, Bashed Patch', state: st(...this.generatorTools), count: 0 },
+      { id: 'edit', title: 'Edit plugins', state: st(...this.editTools), count: 0 },
       { id: 'clean', title: 'Clean dirty plugins', state: st('xedit'), count: this.dirty().length },
       { id: 'esl', title: 'Free plugin slots', state: 'builtin', count: c?.esl.length ?? 0 },
       { id: 'bsa', title: 'Pack into archives', state: 'builtin', count: c?.bsa.length ?? 0 },
       { id: 'activity', title: 'Recent activity', state: '', count: 0 },
     ];
   });
-  readonly active = signal('edit');
+  readonly active = signal('synthesis');
   private readonly host = inject(ElementRef<HTMLElement>).nativeElement as HTMLElement;
   private jumping = false;
   private pollTimer?: ReturnType<typeof setTimeout>;
