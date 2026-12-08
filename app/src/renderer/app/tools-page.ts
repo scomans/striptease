@@ -508,13 +508,13 @@ interface ToolState {
           @if (g.url) {
             <button role="menuitem" (click)="gearAction(g, 'source')">Download {{ g.name }} ({{ siteOf(g.url) }})</button>
           }
-          <button role="menuitem" [disabled]="blocked()" (click)="gearAction(g, 'archive')">Install {{ g.name }} from a download…</button>
+          <button role="menuitem" [disabled]="blocked()" (click)="gearAction(g, 'archive')">Install {{ g.name }} from file…</button>
         }
         @if (g.nexusId) {
           <button role="menuitem" [disabled]="blocked()" (click)="gearAction(g, 'nexus')">Update from Nexus</button>
         }
         @if (g.executable) {
-          <button role="menuitem" [disabled]="blocked()" (click)="gearAction(g, 'archive')">Update from a download…</button>
+          <button role="menuitem" [disabled]="blocked()" (click)="gearAction(g, 'archive')">Update from file…</button>
         }
         @if (g.folder) {
           <button role="menuitem" (click)="gearAction(g, 'folder')">Open folder</button>
