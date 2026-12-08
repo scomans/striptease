@@ -35,8 +35,11 @@ fn terr(e: striptease_tools::Error) -> napi::Error {
 
 // ----- detection ------------------------------------------------------------------------
 
+/// The Run page entries, read from `ModOrganizer.ini` again: entries added since the
+/// instance was opened (an installed tool, MO2's own edits) count right away.
 fn exe_inputs(p: &LoadedProfile) -> Vec<ExeInput> {
-    let inst = &p.instance;
+    let fresh = striptease_core::Instance::open(&p.instance.root).ok();
+    let inst = fresh.as_ref().unwrap_or(&p.instance);
     let outputs = crate::manage::custom_overwrites(inst, &p.profile);
     inst.executables
         .iter()
@@ -86,6 +89,7 @@ pub fn tools_list(handle: u32) -> napi::Result<Json> {
         "catalog": catalog::TOOLS,
         "installed": installed,
         "resources": resources,
+        "nexusTools": catalog::NEXUS_TOOLS.iter().map(|(t, m)| json!({ "tool": t, "modId": m })).collect::<Vec<_>>(),
         "toolsDir": setup::tools_dir(&s.profile.instance.base_dir),
         "recordsHelper": helper_path().map(|p| p.to_string_lossy().into_owned()),
     })))

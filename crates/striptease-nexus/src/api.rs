@@ -303,6 +303,18 @@ pub struct FileList {
     pub file_updates: Vec<FileUpdate>,
 }
 
+/// One entry of the user's endorsements.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserEndorsement {
+    #[serde(default)]
+    pub mod_id: i64,
+    #[serde(default, deserialize_with = "null_str")]
+    pub domain_name: String,
+    /// `Endorsed` or `Abstained`.
+    #[serde(default, deserialize_with = "null_str")]
+    pub status: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadLink {
     #[serde(default)]
@@ -543,6 +555,11 @@ impl NexusClient {
             Err(NexusError::NotFound) => Ok(Vec::new()),
             r => r,
         }
+    }
+
+    /// The user's endorsements (all games).
+    pub fn endorsements(&self) -> Result<Vec<UserEndorsement>> {
+        self.get("user/endorsements.json", true)
     }
 
     /// Endorses (or abstains from) a mod; only on the user's request.

@@ -18,6 +18,7 @@ import type {
   ToolResource,
   ToolsInfo,
 } from '../../shared/backend-api';
+import { EndorseButton } from './endorse';
 import { Installer } from './install-ui';
 import { Backend, Trpc } from './services';
 import { Workspace } from './workspace';
@@ -32,7 +33,7 @@ interface ToolState {
 @Component({
   selector: 'st-tools-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgTemplateOutlet],
+  imports: [NgTemplateOutlet, EndorseButton],
   host: { '(scroll)': 'onScroll()' },
   template: `
     <div class="page">
@@ -182,6 +183,9 @@ interface ToolState {
                     <span class="muted small sub">{{ step.hint }}</span>
                   </div>
                   @if (tool(step.id)?.installed) {
+                    @if (step.id === 'dyndolod') {
+                      <st-endorse [modId]="nexusId('dyndolod')" name="DynDOLOD" />
+                    }
                     <button class="st-button" [disabled]="blocked()" (click)="start({ tool: step.id, action: 'generate', params: {} })">
                       Start
                     </button>
@@ -201,6 +205,7 @@ interface ToolState {
                       <span class="muted small sub">{{ fetching()[r.def.modId] || (r.mod ? 'Installed as ' + r.mod : r.def.hint) }}</span>
                     </div>
                     @if (r.mod) {
+                      <st-endorse [modId]="r.def.modId" [name]="r.def.name" />
                       <span class="pill ready">installed</span>
                     } @else if (fetching()[r.def.modId]) {
                       <span class="spinner"></span>
@@ -428,7 +433,10 @@ interface ToolState {
     <ng-template #status let-t>
       @if (t) {
         @if (t.installed) {
-          <span class="pill ready">ready</span>
+          <span class="head-right">
+            <st-endorse [modId]="nexusId(t.def.id)" [name]="t.def.name" />
+            <span class="pill ready">ready</span>
+          </span>
         } @else {
           <span class="pill missing">not installed</span>
         }
@@ -441,8 +449,20 @@ interface ToolState {
           <span
             >{{ t.def.name }} {{ t.missingFile ? 'is set up, but its program file is missing.' : 'was not found in this instance.' }}</span
           >
+          @if (fetching()[nexusId(t.def.id) ?? -1]; as f) {
+            <span class="fetching"><span class="spinner"></span> {{ f }}</span>
+          }
           <div class="actions">
-            @if (t.def.url) {
+            @if (nexusId(t.def.id); as mid) {
+              <button
+                class="st-button primary"
+                [disabled]="blocked() || !!fetching()[mid]"
+                title="Downloads the newest main file from Nexus and installs it"
+                (click)="fetchTool(t.def.name, mid)"
+              >
+                Download from Nexus
+              </button>
+            } @else if (t.def.url) {
               <button class="st-button" (click)="open(t.def.url)">Get {{ t.def.name }}</button>
             }
             <button class="st-button" [disabled]="blocked()" (click)="installTool()">Install the download…</button>
@@ -453,7 +473,26 @@ interface ToolState {
     </ng-template>
 
     <ng-template #getIt let-t>
-      @if (t?.def?.url) {
+      @if (nexusId(t?.def?.id); as mid) {
+        <span class="get-it">
+          @if (fetching()[mid]; as f) {
+            <span class="spinner" [title]="f"></span>
+            <span class="muted small fetch-text">{{ f }}</span>
+          } @else {
+            <button
+              class="st-button"
+              [disabled]="blocked()"
+              title="Downloads the newest main file from Nexus and installs it"
+              (click)="fetchTool(t.def.name, mid)"
+            >
+              Download from Nexus
+            </button>
+          }
+          <button class="st-button ghost" [disabled]="blocked()" title="Install the archive you downloaded" (click)="installTool()">
+            Install…
+          </button>
+        </span>
+      } @else if (t?.def?.url) {
         <span class="get-it">
           <button class="st-button ghost" title="Opens the download page" (click)="open(t.def.url)">Get it</button>
           <button class="st-button ghost" [disabled]="blocked()" title="Install the archive you downloaded" (click)="installTool()">
@@ -603,7 +642,24 @@ interface ToolState {
       margin: var(--st-space-2) 0 0;
       font-size: 0.95em;
     }
+    .head-right {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+    }
+    .fetching {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+    }
+    .fetch-text {
+      max-width: 260px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .get-it {
+      align-items: center;
       display: flex;
       gap: 4px;
     }
@@ -1048,13 +1104,16 @@ export class ToolsPage {
 
   /** Installs a tool from the archive the user downloaded (tools folder + Run page). */
   async installTool() {
-    const s = this.ws.session();
-    if (!s) return;
     const file = await this.trpc.pickFile.mutate({
       title: 'Downloaded tool archive',
       filters: [{ name: 'Archives', extensions: ['zip', '7z', 'rar'] }],
     });
-    if (!file) return;
+    if (file) await this.installToolFile(file);
+  }
+
+  async installToolFile(file: string) {
+    const s = this.ws.session();
+    if (!s) return;
     const b = await this.backend.ready;
     this.error.set('');
     this.notice.set('');
@@ -1117,17 +1176,32 @@ export class ToolsPage {
     }
   }
 
+  /** Nexus mod id of a tool that can be downloaded from Nexus. */
+  nexusId(tool: string | undefined): number | null {
+    return this.info()?.nexusTools.find((t) => t.tool === tool)?.modId ?? null;
+  }
+
   /** Downloads a tool's resource mod from Nexus and installs it as a mod. */
-  async fetchResource(r: ToolResource) {
+  fetchResource(r: ToolResource) {
+    return this.fromNexus(r.def.modId, r.def.name, (file) => this.installer.install([file]));
+  }
+
+  /** Downloads a tool from Nexus and installs it into the tools folder. */
+  fetchTool(name: string, modId: number) {
+    return this.fromNexus(modId, name, (file) => this.installToolFile(file));
+  }
+
+  /** Queues a Nexus download, follows it (NXM click without Premium) and hands the file on. */
+  private async fromNexus(id: number, name: string, then: (file: string) => Promise<unknown>) {
     const s = this.ws.session();
     if (!s) return;
-    const id = r.def.modId;
+    const r = { def: { name } };
     const say = (text: string) => this.fetching.update((m) => ({ ...m, [id]: text }));
     const b = await this.backend.ready;
     this.error.set('');
     say('Looking up the newest file on Nexus…');
     try {
-      const qid = await b.toolResourceDownload(s.handle, id);
+      const qid = await b.toolNexusDownload(s.handle, id);
       let opened = false;
       for (;;) {
         await new Promise((res) => setTimeout(res, 1000));
@@ -1141,7 +1215,7 @@ export class ToolsPage {
           say(q.total ? `Downloading… ${Math.floor((q.bytes / q.total) * 100)} %` : 'Downloading…');
         } else if (q.status === 'done') {
           say('Installing…');
-          await this.installer.install([`${q.dir}/${q.fileName}`]);
+          await then(`${q.dir}/${q.fileName}`);
           break;
         } else {
           throw new Error(q.error ?? `The download of ${r.def.name} is ${q.status}.`);

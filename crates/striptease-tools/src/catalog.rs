@@ -484,6 +484,10 @@ pub static TOOLS: &[ToolDef] = &[
 /// are installed like any other mod, not into the tools folder.
 pub const INSTALLED_AS_MOD: &[&str] = &["bodyslide", "outfitstudio", "pandora", "nemesis"];
 
+/// Tools whose archive can be downloaded from Nexus (Skyrim Special Edition mod ids). The
+/// newest main file is taken; DynDOLOD's archive also holds TexGen.
+pub const NEXUS_TOOLS: &[(&str, i64)] = &[("xedit", 164), ("dyndolod", 68518), ("texgen", 68518)];
+
 /// A Nexus mod a tool needs next to it (installed as a normal mod).
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]

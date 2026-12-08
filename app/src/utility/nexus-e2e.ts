@@ -138,6 +138,16 @@ const server = createServer((req, res) => {
       { files, file_updates: [{ old_file_id: 1, new_file_id: 2, old_file_name: 'a', new_file_name: 'b', uploaded_timestamp: 2 }] },
       rl,
     );
+  if (url.pathname === '/v1/user/endorsements.json')
+    return send(
+      200,
+      [
+        { mod_id: 1234, domain_name: 'skyrimspecialedition', status: 'Endorsed' },
+        { mod_id: 99, domain_name: 'fallout4', status: 'Endorsed' },
+      ],
+      rl,
+    );
+  if (req.method === 'POST' && url.pathname === `${g}/52897/endorse.json`) return send(200, { status: 'Endorsed', message: 'ok' }, rl);
   if (url.pathname === `${g}/52897/files.json`) return send(200, { files: resourceFiles, file_updates: [] }, rl);
   if (url.pathname === `${g}/52897.json`)
     return send(
@@ -324,18 +334,24 @@ async function main() {
   check('other games refused', /another game/.test(nxmEvents(0)[bad + 1]?.error ?? ''), nxmEvents(0)[bad + 1]);
 
   // Tool resources: the newest main file of a known resource mod is queued.
-  const rid = await native.toolResourceDownload(s.handle, 52897);
+  const rid = await native.toolNexusDownload(s.handle, 52897);
   const resource = (await native.downloadWait(rid, 20_000)) as QueueItem | null;
   check(
     'tool resource: newest main file downloaded',
     resource?.status === 'done' && resource.info.fileId === 9 && resource.purpose === 'tool-resource',
     resource,
   );
-  const unknown = await native.toolResourceDownload(s.handle, 1234).then(
+  const unknown = await native.toolNexusDownload(s.handle, 1234).then(
     () => false,
     () => true,
   );
   check('only known tool resources', unknown);
+
+  // Endorsements: the list for this game, and endorsing by mod id (not in the mod list).
+  const ends = (await native.nexusEndorsements(s.handle)) as Record<string, string>;
+  check('endorsements of this game', ends['1234'] === 'Endorsed' && !('99' in ends), ends);
+  const endorsed = await native.nexusEndorseId(s.handle, 52897, true);
+  check('endorse by mod id', endorsed === 'Endorsed' && seen.some((r) => r.path.endsWith('/52897/endorse.json')), endorsed);
 
   // Tags and delete protection (nothing reaches the trash here).
   const tag = native.downloadTagSave(s.handle, { name: 'Keep', color: '#ff0000', protected: true, match: ['extra'] });

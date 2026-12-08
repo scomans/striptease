@@ -245,10 +245,10 @@ async function main() {
       cpuAffinity: '',
     })),
   ]);
-  const again = await openUiSession(dir);
-  const found = (native.toolsList(again.handle) as ToolsInfo).installed.filter((t) => t.source.kind === 'executable');
+  // The open session sees the new Run page entries right away.
+  const found = (native.toolsList(ui.handle) as ToolsInfo).installed.filter((t) => t.source.kind === 'executable');
   check(
-    'installed tools detected from the Run page',
+    'installed tools detected from the Run page (same session)',
     ['dyndolod', 'texgen'].every((id) => found.some((t) => t.id === id && t.exists)),
     found,
   );

@@ -3,6 +3,7 @@
 import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, untracked } from '@angular/core';
 
 import { type ConflictFilePage, type FomodRecordInfo, ModFlag, type ModDetails, type ModRow } from '../../shared/backend-api';
+import { EndorseButton } from './endorse';
 import { Backend } from './services';
 import { Workspace } from './workspace';
 
@@ -12,6 +13,7 @@ const PAGE = 300;
 @Component({
   selector: 'st-mod-details',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [EndorseButton],
   template: `
     @let sel = row();
     <div class="details-head">
@@ -145,6 +147,9 @@ const PAGE = 300;
           }
           @if (d.meta.installationFile) {
             <p class="muted small">Installed from {{ d.meta.installationFile }}</p>
+          }
+          @if (d.meta.nexusId) {
+            <p><st-endorse [modId]="d.meta.nexusId" [name]="d.name" /></p>
           }
         </div>
         <div>

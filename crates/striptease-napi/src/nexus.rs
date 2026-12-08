@@ -919,6 +919,67 @@ pub fn nexus_endorse(handle: u32, index: u32, endorse: bool) -> AsyncTask<Job<St
     })
 }
 
+/// The user's endorsements for this instance's game: Nexus mod id → `Endorsed` or
+/// `Abstained`.
+#[napi(ts_return_type = "Promise<Record<number, string>>")]
+pub fn nexus_endorsements(handle: u32) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let game = game_of(&s)?;
+        let list = client()?.endorsements().map_err(err)?;
+        let map: serde_json::Map<String, Value> = list
+            .into_iter()
+            .filter(|e| e.domain_name.eq_ignore_ascii_case(game))
+            .map(|e| (e.mod_id.to_string(), Value::String(e.status)))
+            .collect();
+        Ok(Json(Value::Object(map)))
+    })
+}
+
+/// Endorses (or abstains from) a Nexus mod by its id, also for downloads and tools that
+/// are not in the mod list; the mods of the list that come from it get the new state in
+/// `meta.ini`. Only on the user's click.
+#[napi(ts_return_type = "Promise<string>")]
+pub fn nexus_endorse_id(handle: u32, mod_id: i64, endorse: bool) -> AsyncTask<Job<String>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let game = game_of(&s)?;
+        let c = client()?;
+        let names: Vec<String> = nexus_mods(&s, game)
+            .get(&mod_id)
+            .map(|ix| ix.iter().map(|&i| s.profile.mods[i].name.clone()).collect())
+            .unwrap_or_default();
+        let version = names
+            .first()
+            .and_then(|n| s.profile.mods.iter().find(|m| &m.name == n))
+            .map(|m| m.meta.version.clone())
+            .filter(|v| !v.is_empty());
+        let version = match version {
+            Some(v) => v,
+            None => c.mod_info(game, mod_id, true).map_err(err)?.version,
+        };
+        let status = c.endorse(game, mod_id, &version, endorse).map_err(err)?;
+        if !names.is_empty() {
+            let v = endorsed_value(&status).or(if endorse { Some("1") } else { Some("3") });
+            for n in &names {
+                write_mod_fields(
+                    &s.profile.instance.mod_path(n),
+                    &ModNexusFields {
+                        endorsed: v,
+                        ..Default::default()
+                    },
+                )
+                .map_err(err)?;
+            }
+            let _guard = s.shared.edit_lock.lock().map_err(err)?;
+            let cur = session(handle)?;
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            reload_meta(handle, &cur, &refs)?;
+        }
+        Ok(status)
+    })
+}
+
 // ----- download queue ---------------------------------------------------------------------
 
 #[napi(catch_unwind, ts_return_type = "any")]
@@ -968,16 +1029,18 @@ pub fn download_add(handle: u32, mod_id: i64, file_id: i64, purpose: String) -> 
     .map(|id| id as u32)
 }
 
-/// Queues the newest main file of a tool's resource mod (e.g. DynDOLOD Resources SE).
-/// Without Premium the item waits for a click on "Mod Manager Download" on its page.
+/// Queues the newest main file of a tool (SSEEdit, DynDOLOD) or of a tool's resource mod
+/// (e.g. DynDOLOD Resources SE). Without Premium the item waits for a click on "Mod
+/// Manager Download" on its page.
 #[napi(ts_return_type = "Promise<number>")]
-pub fn tool_resource_download(handle: u32, mod_id: i64) -> AsyncTask<Job<u32>> {
+pub fn tool_nexus_download(handle: u32, mod_id: i64) -> AsyncTask<Job<u32>> {
     Job::new(move || {
-        if !striptease_tools::catalog::RESOURCES
-            .iter()
-            .any(|r| r.mod_id == mod_id)
-        {
-            return Err(err(format!("{mod_id} is not a known tool resource")));
+        use striptease_tools::catalog::{NEXUS_TOOLS, RESOURCES};
+        let tool = NEXUS_TOOLS.iter().any(|(_, m)| *m == mod_id);
+        if !tool && !RESOURCES.iter().any(|r| r.mod_id == mod_id) {
+            return Err(err(format!(
+                "{mod_id} is not a known tool or tool resource"
+            )));
         }
         let s = session(handle)?;
         let game = game_of(&s)?;
@@ -994,7 +1057,7 @@ pub fn tool_resource_download(handle: u32, mod_id: i64) -> AsyncTask<Job<u32>> {
             mod_id,
             main.file_id,
             None,
-            "tool-resource",
+            if tool { "tool" } else { "tool-resource" },
         )
         .map(|id| id as u32)
     })

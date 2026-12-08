@@ -22,6 +22,7 @@ import type { DownloadRow, DownloadTag } from '../../shared/backend-api';
 import type { DeleteData, TagManagerData } from './download-dialogs';
 import { Dialogs } from './dialogs';
 import { formatSize } from './install-ui';
+import { Endorsements } from './endorse';
 import { Nexus } from './nexus-service';
 import { Backend, Themes, Trpc } from './services';
 import { MenuAt } from './menu-at';
@@ -179,6 +180,9 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
               @if (d.protected) {
                 <span title="Protected by a tag">🔒</span>
               }
+              @if (d.modId && endorse.endorsed(d.modId)) {
+                <span class="endorsed" title="Endorsed on Nexus">♥</span>
+              }
               @if (d.installedAs || d.installed) {
                 <span class="mark" [title]="d.installedAs ? 'Installed as ' + d.installedAs : 'Installed (MO2)'">✓</span>
               }
@@ -206,6 +210,15 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
         <button role="menuitem" [disabled]="readOnly()" (click)="act(m, (m) => actions().install(m.files))">Install{{ many }}</button>
         @if (m.row.modId && n === 1) {
           <button role="menuitem" (click)="act(m, (m) => openPage(modPage(m.row)))">Open on Nexus</button>
+          @if (endorse.available()) {
+            <button
+              role="menuitem"
+              [disabled]="endorse.busy().has(m.row.modId)"
+              (click)="act(m, (m) => endorse.toggle(m.row.modId!, m.row.modName || label(m.row)))"
+            >
+              {{ endorse.endorsed(m.row.modId) ? 'Withdraw endorsement' : '♡ Endorse on Nexus' }}
+            </button>
+          }
         }
         <hr />
         <div class="menu-head muted">Tags</div>
@@ -264,6 +277,9 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
     }
     .list {
       flex: 1;
+    }
+    .endorsed {
+      color: var(--st-color-success);
     }
     .row {
       display: flex;
@@ -447,6 +463,7 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
 export class DownloadsPanel {
   readonly themes = inject(Themes);
   readonly nexus = inject(Nexus);
+  readonly endorse = inject(Endorsements);
   private readonly backend = inject(Backend);
   private readonly dialogs = inject(Dialogs);
   private readonly trpc = inject(Trpc).client;

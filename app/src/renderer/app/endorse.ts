@@ -1,0 +1,105 @@
+// Endorsing Nexus mods: the user's endorsements are fetched once per instance, and one
+// button (`st-endorse`) serves mod details, downloads and tools. Only on the user's click.
+import { ChangeDetectionStrategy, Component, Injectable, computed, effect, inject, input, signal, untracked } from '@angular/core';
+
+import { Nexus } from './nexus-service';
+import { Backend } from './services';
+import { Workspace } from './workspace';
+
+@Injectable({ providedIn: 'root' })
+export class Endorsements {
+  private readonly backend = inject(Backend);
+  private readonly ws = inject(Workspace);
+  private readonly nexus = inject(Nexus);
+  /** Nexus mod id → `Endorsed` / `Abstained` (missing: undecided). */
+  readonly state = signal<Record<number, string>>({});
+  readonly busy = signal<ReadonlySet<number>>(new Set());
+  readonly error = signal('');
+  /** A Nexus API key is set up (otherwise the button is hidden). */
+  readonly available = computed(() => !!this.nexus.status()?.hasKey);
+  private loadedFor: number | undefined;
+
+  constructor() {
+    effect(() => {
+      const s = this.ws.session();
+      const ok = this.available();
+      if (s && ok && s.handle !== this.loadedFor) {
+        this.loadedFor = s.handle;
+        untracked(() => void this.load());
+      }
+    });
+  }
+
+  async load(): Promise<void> {
+    const h = this.ws.session()?.handle;
+    if (h === undefined) return;
+    try {
+      this.state.set(await (await this.backend.ready).nexusEndorsements(h));
+    } catch {
+      // No key or Nexus not reachable: every button starts as "Endorse".
+    }
+  }
+
+  endorsed(modId: number): boolean {
+    return this.state()[modId] === 'Endorsed';
+  }
+
+  async toggle(modId: number, name: string): Promise<void> {
+    const h = this.ws.session()?.handle;
+    if (h === undefined) return;
+    const endorse = !this.endorsed(modId);
+    if (!endorse && !confirm(`Withdraw your endorsement of ${name}?`)) return;
+    this.error.set('');
+    this.busy.update((b) => new Set(b).add(modId));
+    try {
+      const status = await (await this.backend.ready).nexusEndorseId(h, modId, endorse);
+      const s = status.toLowerCase();
+      const now = s.includes('abstain') ? 'Abstained' : s.includes('endorse') ? 'Endorsed' : endorse ? 'Endorsed' : 'Abstained';
+      this.state.update((m) => ({ ...m, [modId]: now }));
+    } catch (e) {
+      const msg = (e as Error).message;
+      this.error.set(msg);
+      alert(`Nexus did not accept this: ${msg}`);
+    } finally {
+      this.busy.update((b) => {
+        const n = new Set(b);
+        n.delete(modId);
+        return n;
+      });
+    }
+  }
+}
+
+/** Endorse button for a Nexus mod (hidden without a Nexus account). */
+@Component({
+  selector: 'st-endorse',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (e.available() && modId()) {
+      <button
+        type="button"
+        class="st-button endorse"
+        [class.ghost]="!e.endorsed(modId()!)"
+        [class.on]="e.endorsed(modId()!)"
+        [disabled]="e.busy().has(modId()!)"
+        [title]="e.endorsed(modId()!) ? 'You endorsed this on Nexus; click to withdraw' : 'Endorse ' + name() + ' on Nexus Mods'"
+        (click)="$event.stopPropagation(); e.toggle(modId()!, name())"
+      >
+        {{ e.endorsed(modId()!) ? '♥ Endorsed' : '♡ Endorse' }}
+      </button>
+    }
+  `,
+  styles: `
+    .endorse {
+      white-space: nowrap;
+    }
+    .endorse.on {
+      color: var(--st-color-success);
+    }
+  `,
+})
+export class EndorseButton {
+  readonly e = inject(Endorsements);
+  readonly modId = input<number | null | undefined>(null);
+  readonly name = input('this mod');
+}

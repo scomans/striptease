@@ -563,6 +563,19 @@ export declare function nexusClearKey(): void
 export declare function nexusEndorse(handle: number, index: number, endorse: boolean): Promise<string>
 
 /**
+ * Endorses (or abstains from) a Nexus mod by its id, also for downloads and tools that
+ * are not in the mod list; the mods of the list that come from it get the new state in
+ * `meta.ini`. Only on the user's click.
+ */
+export declare function nexusEndorseId(handle: number, modId: number, endorse: boolean): Promise<string>
+
+/**
+ * The user's endorsements for this instance's game: Nexus mod id → `Endorsed` or
+ * `Abstained`.
+ */
+export declare function nexusEndorsements(handle: number): Promise<Record<number, string>>
+
+/**
  * Version correction: sets the installed version from the Nexus file the mod was
  * installed from (cached file list), where it differs.
  */
@@ -1010,10 +1023,11 @@ export declare function toolBuiltin(handle: number, tool: string, action: string
 export declare function toolCandidates(handle: number): Promise<unknown>
 
 /**
- * Queues the newest main file of a tool's resource mod (e.g. DynDOLOD Resources SE).
- * Without Premium the item waits for a click on "Mod Manager Download" on its page.
+ * Queues the newest main file of a tool (SSEEdit, DynDOLOD) or of a tool's resource mod
+ * (e.g. DynDOLOD Resources SE). Without Premium the item waits for a click on "Mod
+ * Manager Download" on its page.
  */
-export declare function toolResourceDownload(handle: number, modId: number): Promise<number>
+export declare function toolNexusDownload(handle: number, modId: number): Promise<number>
 
 export declare function toolRun(dir: string, id: string): unknown
 

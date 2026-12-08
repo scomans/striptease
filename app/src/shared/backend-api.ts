@@ -400,6 +400,8 @@ export interface ToolsInfo {
   catalog: ToolDef[];
   installed: InstalledTool[];
   resources: ToolResource[];
+  /** Tools whose archive can come from Nexus (tool id → mod id). */
+  nexusTools: { tool: string; modId: number }[];
   /** Where tools installed from archives go (`<instance>/tools`). */
   toolsDir: string;
   /** Path of the Mutagen helper `striptease-records`, if found. */
@@ -1136,8 +1138,8 @@ export type BackendApi = {
   toolArchiveInspect(handle: number, file: string): ToolArchive;
   /** Extracts a tool into the tools folder; returns its programs (for the Run page). */
   toolArchiveInstall(handle: number, file: string): Promise<{ folder: string; programs: { id: string; name: string; binary: string }[] }>;
-  /** Queues the newest main file of a tool resource mod; returns the queue id. */
-  toolResourceDownload(handle: number, modId: number): Promise<number>;
+  /** Queues the newest main file of a Nexus tool or tool resource; returns the queue id. */
+  toolNexusDownload(handle: number, modId: number): Promise<number>;
   /** Starts a tool action (built-in ones run at once); resolves when it was started. */
   toolRun(dir: string, profile: string, request: ToolRunRequest): Promise<ToolRun>;
   toolRuns(dir: string, limit: number): ToolRun[];
@@ -1203,6 +1205,10 @@ export type BackendApi = {
   nexusIgnoreUpdate(handle: number, indices: number[], ignore: boolean): Promise<number>;
   nexusFixVersions(handle: number, indices: number[]): Promise<{ changed: { mod: string; from: string; to: string }[]; unknown: string[] }>;
   nexusEndorse(handle: number, index: number, endorse: boolean): Promise<string>;
+  /** The user's endorsements for the instance's game: mod id → `Endorsed` / `Abstained`. */
+  nexusEndorsements(handle: number): Promise<Record<number, string>>;
+  /** Endorses or abstains by Nexus mod id (also for downloads and tools). */
+  nexusEndorseId(handle: number, modId: number, endorse: boolean): Promise<string>;
   downloadQueue(): { seq: number; items: QueueItem[] };
   downloadAdd(handle: number, modId: number, fileId: number, purpose: string): number;
   downloadPause(id: number): void;

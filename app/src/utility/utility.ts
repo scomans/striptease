@@ -188,7 +188,7 @@ const api: BackendApi = {
   toolArchiveInspect: (h, file) => native.toolArchiveInspect(h, file) as ToolArchive,
   toolArchiveInstall: async (h, file) =>
     (await native.toolArchiveInstall(h, file)) as Awaited<ReturnType<BackendApi['toolArchiveInstall']>>,
-  toolResourceDownload: (h, modId) => native.toolResourceDownload(h, modId),
+  toolNexusDownload: (h, modId) => native.toolNexusDownload(h, modId),
   toolRun: (dir, profile, request) => tools.startRun(dir, profile, request, 'user'),
   toolRuns: (dir, limit) => tools.runs(dir, limit),
   toolRunApply: (dir, profile, id) => tools.applyRun(dir, profile, id),
@@ -238,6 +238,8 @@ const api: BackendApi = {
   nexusFixVersions: async (h, indices) =>
     (await native.nexusFixVersions(h, indices)) as { changed: { mod: string; from: string; to: string }[]; unknown: string[] },
   nexusEndorse: (h, index, endorse) => native.nexusEndorse(h, index, endorse),
+  nexusEndorsements: (h) => native.nexusEndorsements(h),
+  nexusEndorseId: (h, modId, endorse) => native.nexusEndorseId(h, modId, endorse),
   downloadQueue: () => native.downloadQueue() as { seq: number; items: QueueItem[] },
   downloadAdd: (h, modId, fileId, purpose) => native.downloadAdd(h, modId, fileId, purpose),
   downloadPause: (id) => native.downloadPause(id),
