@@ -81,9 +81,11 @@ export class Endorsements {
         class="st-button endorse"
         [class.ghost]="!e.endorsed(modId()!)"
         [class.on]="e.endorsed(modId()!)"
+        [class.pop]="pop()"
+        [attr.aria-label]="e.endorsed(modId()!) ? 'Endorsed' : 'Endorse'"
         [disabled]="e.busy().has(modId()!)"
         [title]="e.endorsed(modId()!) ? 'You endorsed this on Nexus; click to withdraw' : 'Endorse ' + name() + ' on Nexus Mods'"
-        (click)="$event.stopPropagation(); e.toggle(modId()!, name())"
+        (click)="$event.stopPropagation(); toggle()"
       >
         <svg class="thumb" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
           <path
@@ -91,7 +93,7 @@ export class Endorsements {
             d="M2 21h4V9H2v12zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 7.9 6 8.4 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7v-2z"
           />
         </svg>
-        {{ e.endorsed(modId()!) ? 'Endorsed' : 'Endorse' }}
+        <span class="text">Endorse</span>
       </button>
     }
   `,
@@ -107,6 +109,66 @@ export class Endorsements {
     }
     .endorse.on {
       color: var(--st-color-success);
+      gap: 0;
+    }
+    /* Endorsed: only the thumb stays. */
+    .text {
+      display: inline-block;
+      max-width: 8em;
+      overflow: hidden;
+      transition:
+        max-width 0.3s ease,
+        opacity 0.2s ease;
+    }
+    .on .text {
+      max-width: 0;
+      opacity: 0;
+    }
+    /* Played once after a successful endorsement. */
+    .pop .thumb {
+      animation: thumb-pop 0.6s ease-out;
+    }
+    .pop::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      box-shadow: 0 0 0 0 var(--st-color-success);
+      animation: ring 0.6s ease-out;
+      pointer-events: none;
+    }
+    .endorse {
+      position: relative;
+    }
+    @keyframes thumb-pop {
+      0% {
+        transform: scale(1) rotate(0);
+      }
+      30% {
+        transform: scale(1.6) rotate(-18deg);
+      }
+      60% {
+        transform: scale(0.9) rotate(6deg);
+      }
+      100% {
+        transform: scale(1) rotate(0);
+      }
+    }
+    @keyframes ring {
+      from {
+        box-shadow: 0 0 0 0 color-mix(in srgb, var(--st-color-success) 60%, transparent);
+      }
+      to {
+        box-shadow: 0 0 0 8px transparent;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .pop .thumb,
+      .pop::after,
+      .text {
+        animation: none;
+        transition: none;
+      }
     }
   `,
 })
@@ -114,4 +176,17 @@ export class EndorseButton {
   readonly e = inject(Endorsements);
   readonly modId = input<number | null | undefined>(null);
   readonly name = input('this mod');
+  /** The endorsement just went through: play the animation once. */
+  readonly pop = signal(false);
+
+  async toggle(): Promise<void> {
+    const id = this.modId();
+    if (!id) return;
+    const was = this.e.endorsed(id);
+    await this.e.toggle(id, this.name());
+    if (!was && this.e.endorsed(id)) {
+      this.pop.set(true);
+      setTimeout(() => this.pop.set(false), 700);
+    }
+  }
 }
