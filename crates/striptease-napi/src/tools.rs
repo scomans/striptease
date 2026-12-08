@@ -115,6 +115,19 @@ pub fn tool_archive_install(handle: u32, file: String) -> AsyncTask<Job<Json>> {
         let ar = striptease_installer::Archive::open(&file).map_err(err)?;
         let plan = setup::inspect(&ar, &dir).map_err(terr)?;
         let programs = setup::install(&ar, &plan, &dir).map_err(terr)?;
+        crate::install::mark_tool_download(&s, Path::new(&file));
+        let g = game(crate::manage::variant(&s.profile.instance));
+        let programs: Vec<_> = programs
+            .iter()
+            .map(|p| {
+                json!({
+                    "id": p.id,
+                    "name": p.name,
+                    "binary": p.binary,
+                    "arguments": command::run_arguments(p.id, &p.binary, g),
+                })
+            })
+            .collect();
         Ok(Json(json!({ "folder": plan.target, "programs": programs })))
     })
 }

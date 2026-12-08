@@ -1327,6 +1327,8 @@ export class ToolsPage {
     this.busy.set(true);
     try {
       const r = await b.toolArchiveInstall(s.handle, file);
+      // The download now counts as installed (check mark in the downloads list).
+      this.installer.downloadsSeq.update((n) => n + 1);
       const list = await b.listExecutables(s.instanceDir, s.profile);
       const norm = (p: string) => p.toLowerCase().replaceAll('\\', '/');
       const have = new Set(list.map((e) => norm(e.binary)));
@@ -1341,7 +1343,7 @@ export class ToolsPage {
         list.push({
           title,
           binary: p.binary,
-          arguments: '',
+          arguments: p.arguments,
           workingDirectory: null,
           steamAppId: '',
           hide: false,

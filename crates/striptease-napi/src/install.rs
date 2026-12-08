@@ -425,6 +425,26 @@ fn in_downloads(s: &Session, p: &Path) -> bool {
         .is_some_and(|d| d == s.profile.instance.downloads_dir.as_path())
 }
 
+/// Marks a download that was installed some other way than as a mod (a tool into the
+/// tools folder) as installed, so the downloads list shows the check mark. Archives
+/// outside the downloads folder are left alone. Clearing tags come off, as for mods.
+pub(crate) fn mark_tool_download(s: &Session, path: &Path) {
+    if !in_downloads(s, path) {
+        return;
+    }
+    let _ = mark_installed(path);
+    let data_dir = s.profile.instance.data_dir();
+    let Some(file_name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return;
+    };
+    if TagStore::exists(&data_dir) {
+        let mut tags = TagStore::load(&data_dir);
+        if tags.installed(&file_name) {
+            let _ = tags.save(&data_dir);
+        }
+    }
+}
+
 /// Everything the install dialog needs: kind, name suggestions, an existing mod with
 /// that name or from this file, data root candidates, BAIN packages.
 #[napi(ts_return_type = "Promise<any>")]

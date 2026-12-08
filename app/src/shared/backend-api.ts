@@ -1176,7 +1176,10 @@ export type BackendApi = {
   toolCandidates(handle: number): Promise<ToolCandidates>;
   toolArchiveInspect(handle: number, file: string): ToolArchive;
   /** Extracts a tool into the tools folder; returns its programs (for the Run page). */
-  toolArchiveInstall(handle: number, file: string): Promise<{ folder: string; programs: { id: string; name: string; binary: string }[] }>;
+  toolArchiveInstall(
+    handle: number,
+    file: string,
+  ): Promise<{ folder: string; programs: { id: string; name: string; binary: string; arguments: string }[] }>;
   toolDotnet(handle: number, tool: string): ToolDotnet;
   /** Downloads Microsoft's .NET runtime installer and runs it in the game's Wine prefix (Linux). */
   installDotnet(dir: string, framework: string, major: number): Promise<void>;

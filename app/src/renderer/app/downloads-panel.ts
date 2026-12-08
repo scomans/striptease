@@ -191,7 +191,7 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
                 ></span>
               }
               @if (d.installedAs || d.installed) {
-                <span class="mark" [title]="d.installedAs ? 'Installed as ' + d.installedAs : 'Installed (MO2)'">✓</span>
+                <span class="mark" [title]="d.installedAs ? 'Installed as ' + d.installedAs : 'Installed (by MO2, or as a tool)'">✓</span>
               }
               <span class="size muted">{{ size(d.size) }}</span>
             </div>
@@ -690,7 +690,7 @@ export class DownloadsPanel {
     if (d.version) parts.push(`Version ${d.version}`);
     parts.push(new Date(d.mtime * 1000).toLocaleString());
     if (d.installedAs) parts.push(`Installed as ${d.installedAs}`);
-    else if (d.installed) parts.push('Installed (MO2)');
+    else if (d.installed) parts.push('Installed (by MO2, or as a tool)');
     const tags = d.tags.map((id) => this.tagById().get(id)?.name).filter(Boolean);
     if (tags.length) parts.push(`Tags: ${tags.join(', ')}`);
     if (d.protected) parts.push('Protected from deleting');

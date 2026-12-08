@@ -116,6 +116,24 @@ fn stem_lower(p: &Path) -> String {
         .to_ascii_lowercase()
 }
 
+/// Arguments a tool's Run page entry starts with when it is added on install: the game
+/// mode for programs that cannot tell it from their file name. Everything else (output
+/// folder, plugins) belongs to the actions on the Tools page.
+pub fn run_arguments(tool_id: &str, binary: &Path, game: Game) -> String {
+    let flag = match game {
+        Game::SkyrimSE => "-sse",
+        Game::SkyrimVR => "-tes5vr",
+    };
+    let stem = stem_lower(binary);
+    match tool_id {
+        // SSEEdit/TES5VREdit know the game; the generic xEdit.exe does not.
+        "xedit" if stem.starts_with("xedit") => flag.to_uppercase(),
+        "xlodgen" if stem.contains("lodgen") => flag.into(),
+        "dyndolod" | "texgen" => flag.into(),
+        _ => String::new(),
+    }
+}
+
 /// The command line for `action` of `tool`. `extra_plugins` are added to the plugin
 /// parameters (e.g. the plugins in real conflict, found by the caller).
 pub fn invocation(
@@ -290,6 +308,29 @@ mod tests {
     use super::*;
     use crate::catalog::{Automation, tool};
     use crate::detect::ToolSource;
+
+    #[test]
+    fn run_arguments_name_the_game_only_where_needed() {
+        let se = Game::SkyrimSE;
+        assert_eq!(
+            run_arguments("xedit", Path::new("t/xEdit64.exe"), se),
+            "-SSE"
+        );
+        assert_eq!(run_arguments("xedit", Path::new("t/SSEEdit.exe"), se), "");
+        assert_eq!(
+            run_arguments("dyndolod", Path::new("t/DynDOLODx64.exe"), Game::SkyrimVR),
+            "-tes5vr"
+        );
+        assert_eq!(
+            run_arguments("texgen", Path::new("t/TexGenx64.exe"), se),
+            "-sse"
+        );
+        assert_eq!(
+            run_arguments("xlodgen", Path::new("t/xLODGenx64.exe"), se),
+            "-sse"
+        );
+        assert_eq!(run_arguments("loot", Path::new("t/LOOT.exe"), se), "");
+    }
 
     fn detected(id: &'static str, binary: &str, arguments: &str) -> DetectedTool {
         DetectedTool {
