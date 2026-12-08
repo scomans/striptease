@@ -73,12 +73,13 @@ export function cleanName(file: string): string {
 const DEFAULT_WIDTH = 360;
 const MIN_WIDTH = 260;
 
-const KIND_BADGE: Record<string, { text: string; title: string }> = {
-  fomod: { text: 'FOMOD', title: 'Has a FOMOD installer' },
-  bain: { text: 'BAIN', title: 'BAIN packages (numbered folders)' },
-  unknown: { text: '?', title: 'No game data at the top of the archive: you choose the folder when installing' },
-  broken: { text: '!', title: 'The archive cannot be read' },
-  empty: { text: '∅', title: 'Empty archive' },
+/** Archive kinds shown as a colored dot (plain archives get none). */
+const KIND_BADGE: Record<string, { title: string }> = {
+  fomod: { title: 'FOMOD: has an installer with options' },
+  bain: { title: 'BAIN: packages in numbered folders' },
+  unknown: { title: 'Unknown layout: no game data at the top of the archive; you choose the folder when installing' },
+  broken: { title: 'Broken: the archive cannot be read' },
+  empty: { title: 'Empty archive' },
 };
 
 @Component({
@@ -212,13 +213,8 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
               (contextmenu)="openMenu($event, d)"
               (dblclick)="actions().install([d.file])"
             >
-              <span class="kind">
-                @if (d.kind !== 'fomod' && badge(d.kind); as b) {
-                  <span [class]="'badge ' + d.kind" [title]="b.title">{{ view().compact ? b.text.slice(0, 1) : b.text }}</span>
-                }
-              </span>
-              @if (d.kind === 'fomod') {
-                <span class="dot fomod" title="Has a FOMOD installer"></span>
+              @if (badge(d.kind); as b) {
+                <span [class]="'dot kind ' + d.kind" [title]="b.title"></span>
               }
               @for (t of rowTags(d); track t.id) {
                 <span class="dot" [style.background]="t.color || 'var(--st-color-fg-muted)'" [title]="t.name"></span>
@@ -389,27 +385,28 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
     .row.installed .name {
       color: var(--st-color-fg-muted);
     }
-    /* BAIN and the warning badges; FOMOD is a dot next to the tag dots. */
-    .kind {
-      width: 34px;
-      flex: none;
-    }
-    .dot.fomod {
+    /* Archive kind as a dot before the tag dots (the tooltip names it). */
+    .dot.kind.fomod {
       background: var(--st-color-info);
     }
-    .badge {
-      font-size: 10px;
-      padding: 0 5px;
-      border-radius: 8px;
-      background: var(--st-color-surface-2);
-      color: var(--st-color-fg-muted);
+    .dot.kind.bain {
+      background: var(--st-color-success);
     }
-    .badge.bain {
-      color: var(--st-color-success);
+    /* Warnings are rings, so they do not read as the amber/red tag dots. */
+    .dot.kind.unknown,
+    .dot.kind.broken,
+    .dot.kind.empty {
+      background: transparent;
+      box-shadow: inset 0 0 0 2px var(--ring);
     }
-    .badge.broken,
-    .badge.unknown {
-      color: var(--st-color-warning);
+    .dot.kind.unknown {
+      --ring: var(--st-color-warning);
+    }
+    .dot.kind.broken {
+      --ring: var(--st-color-danger);
+    }
+    .dot.kind.empty {
+      --ring: var(--st-color-fg-muted);
     }
     .name {
       flex: 1;
@@ -483,9 +480,6 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
     .row.hidden .name {
       font-style: italic;
       opacity: 0.6;
-    }
-    .compact .kind {
-      width: 16px;
     }
     .compact .row {
       gap: 4px;
@@ -771,7 +765,7 @@ export class DownloadsPanel {
     await this.reload();
   }
 
-  /** Lists unknown archives in batches, newest first, so the badges fill in quickly. */
+  /** Lists unknown archives in batches, newest first, so the kind dots fill in quickly. */
   private async detectKinds(seq: number) {
     const api = await this.backend.ready;
     const todo = this.rows()
