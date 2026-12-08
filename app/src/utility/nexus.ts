@@ -66,6 +66,23 @@ onUiSession((h) => {
   for (const url of pending.splice(0)) handle(url, h);
 });
 
+/**
+ * Rewrites our own handler entry when it holds another command line (the app folder
+ * moved, or an older build registered a broken one). Another program's handler is left
+ * alone. Linux only: on Windows the handler is a command line we cannot tell apart.
+ */
+export function refreshNxmHandler(): void {
+  if (process.platform === 'win32') return;
+  const command = nxmCommand();
+  if (!command.length) return;
+  try {
+    const st = native.nxmStatus(command) as { current?: string | null; isOurs: boolean };
+    if (st.current === 'striptease-nxm.desktop' && !st.isOurs) native.nxmRegister(command);
+  } catch (e) {
+    console.error('refreshing the nxm handler failed:', e);
+  }
+}
+
 /** Recent link results (the UI shows errors such as expired links). */
 export function nxmEvents(since: number): NxmEvent[] {
   return events.filter((e) => e.at > since);

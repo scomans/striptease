@@ -58,7 +58,8 @@ if (firstNxm) pendingNxm.push(firstNxm);
 /** The command line that opens this app with a link (registered on the user's click). */
 function nxmCommand(): string[] {
   // A packaged app is its own executable; in development Electron runs the app folder.
-  const base = app.isPackaged ? [process.execPath] : [process.execPath, app.getAppPath()];
+  // `process.defaultApp` marks the latter (`app.isPackaged` is true there too in Electron 45).
+  const base = process.defaultApp ? [process.execPath, app.getAppPath()] : [process.execPath];
   return process.platform === 'linux' ? [...base, '--ozone-platform=x11'] : base;
 }
 

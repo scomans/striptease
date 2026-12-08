@@ -56,7 +56,7 @@ import { native } from './native';
 import { bundledBin, installHelper, installedBin } from './paths';
 import { writeProjectFiles } from './project-files';
 import { launch, launches } from './launch';
-import { initNexus, nxmCommand, nxmEvents, nxmLink } from './nexus';
+import { initNexus, nxmCommand, nxmEvents, nxmLink, refreshNxmHandler } from './nexus';
 import { addPlugins, analyze, closeSession, edited, editedInstance, isVr, lootSort, openUiSession, sessionInfo } from './sessions';
 import { serveTerminal } from './terminal';
 import * as tools from './tools';
@@ -70,6 +70,7 @@ function endpointFor(port: MessagePortMain): Endpoint {
 }
 
 initNexus();
+refreshNxmHandler();
 tools.configureTools();
 
 let mcp: McpInfo | undefined;
