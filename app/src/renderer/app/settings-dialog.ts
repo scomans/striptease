@@ -230,6 +230,7 @@ const ACCENTS: { color: string; name: string }[] = [
                     />
                   </label>
                 </div>
+                <span class="muted hint">Requests to Nexus identify as {{ st?.userAgent }}.</span>
               </div>
               <div class="field">
                 <span class="label">nxm:// links ("Mod Manager Download")</span>
@@ -260,7 +261,6 @@ const ACCENTS: { color: string; name: string }[] = [
                   request.</span
                 >
               </div>
-              <span class="muted hint">Requests identify as {{ st?.userAgent }}.</span>
             </section>
           }
         }

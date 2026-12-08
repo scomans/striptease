@@ -87,6 +87,9 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
             <span class="st-icon" style="--icon: var(--st-icon-profiles)"></span>
           </button>
           <span class="st-spacer"></span>
+          @if (ws.analyzing()) {
+            <span class="muted stats analyzing">analyzing…</span>
+          }
           <span class="muted stats" [title]="statsTitle()">
             {{ s.activeCount }} active · {{ s.stats.files.toLocaleString() }} files ·
             {{ s.stats.conflictedFiles.toLocaleString() }} conflicts · opened in {{ s.stats.totalMs.toFixed(0) }} ms
@@ -109,9 +112,6 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
                 <span class="st-badge pending" [title]="pendingCount() + ' change sets wait for approval'">{{ pendingCount() }}</span>
               }
             </button>
-          }
-          @if (ws.analyzing()) {
-            <span class="muted stats analyzing">analyzing…</span>
           }
           <span class="st-spacer"></span>
           @if (defaultExe(); as exe) {
@@ -311,8 +311,8 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
       scrollbar-width: none;
     }
     .analyzing {
-      align-self: center;
-      margin-left: var(--st-space-3);
+      margin-right: var(--st-space-3);
+      color: var(--st-color-accent);
     }
     .tab {
       display: inline-flex;
