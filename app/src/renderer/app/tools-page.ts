@@ -33,6 +33,8 @@ interface Gear {
   name: string;
   via: string | null;
   nexusId: number | null;
+  /** The tool's download page (Nexus or its own site). */
+  url: string | null;
   /** A Run page entry (not a program inside a mod). */
   executable: boolean;
   /** Installed into `<instance>/tools` (uninstalling moves the folder to the trash). */
@@ -195,7 +197,9 @@ interface ToolState {
                   <div class="label">
                     <span class="item-name">{{ step.label }}</span>
                     <span class="muted small sub">{{
-                      tool(step.id)?.via ? 'Runs SSEEdit in its LODGen mode (the xLODGen beta has the newest terrain features)' : step.hint
+                      tool(step.id)?.via
+                        ? 'Runs SSEEdit in its LODGen mode. The xLODGen beta has the newest terrain features: install it from the gear menu'
+                        : step.hint
                     }}</span>
                   </div>
                   @if (tool(step.id)?.installed) {
@@ -501,6 +505,10 @@ interface ToolState {
         <div class="menu-head muted">{{ g.name }}</div>
         @if (g.via) {
           <div class="menu-head muted">Provided by SSEEdit (LODGen mode)</div>
+          @if (g.url) {
+            <button role="menuitem" (click)="gearAction(g, 'source')">Download {{ g.name }} ({{ siteOf(g.url) }})</button>
+          }
+          <button role="menuitem" [disabled]="blocked()" (click)="gearAction(g, 'archive')">Install {{ g.name }} from a download…</button>
         }
         @if (g.nexusId) {
           <button role="menuitem" [disabled]="blocked()" (click)="gearAction(g, 'nexus')">Update from Nexus</button>
@@ -510,6 +518,9 @@ interface ToolState {
         }
         @if (g.folder) {
           <button role="menuitem" (click)="gearAction(g, 'folder')">Open folder</button>
+        }
+        @if (g.url && !g.via) {
+          <button role="menuitem" (click)="gearAction(g, 'source')">Open download page ({{ siteOf(g.url) }})</button>
         }
         @if (g.dotnet?.prefix) {
           <hr />
@@ -1452,6 +1463,7 @@ export class ToolsPage {
       name: t.def.name,
       via: inst?.via ?? null,
       nexusId: inst?.via ? null : this.nexusId(id),
+      url: t.def.url || null,
       executable,
       inTools,
       folder,
@@ -1460,13 +1472,23 @@ export class ToolsPage {
     });
   }
 
-  gearAction(g: Gear, action: 'nexus' | 'archive' | 'folder' | 'dotnet' | 'uninstall', framework = '', major = 0) {
+  gearAction(g: Gear, action: 'nexus' | 'archive' | 'folder' | 'source' | 'dotnet' | 'uninstall', framework = '', major = 0) {
     this.gear.set(null);
+    if (action === 'source' && g.url) this.open(g.url);
     if (action === 'nexus' && g.nexusId) void this.fetchTool(g.name, g.nexusId);
     else if (action === 'archive') void this.installTool();
     else if (action === 'folder' && g.folder) this.openFolder(g.folder);
     else if (action === 'dotnet') void this.installDotnet(framework, major);
     else if (action === 'uninstall') void this.uninstall(g);
+  }
+
+  /** `www.nexusmods.com` → `nexusmods.com`. */
+  siteOf(url: string): string {
+    try {
+      return new URL(url).hostname.replace(/^www\./, '');
+    } catch {
+      return url;
+    }
   }
 
   /** .NET Desktop runtimes offered besides the ones a tool asks for. */
