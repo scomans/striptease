@@ -1,0 +1,17 @@
+[package]
+name = "striptease-formats"
+description = "Readers for game file formats: BSA archives (list and extract), save games (.ess), DDS textures and NIF meshes (previews)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+flate2 = "1"
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "frame"] }
+image_dds = { version = "0.7", default-features = false, features = ["ddsfile"] }
+
+[dev-dependencies]
+tempfile = "3"
