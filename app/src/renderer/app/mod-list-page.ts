@@ -48,6 +48,7 @@ import type { ModInfoData, ModInfoResult } from './mod-info-dialog';
 import { ModUpdates } from './mod-updates';
 import { JumpDialog, LayoutImportDialog, ModHoverCard, MoveDialog, type MoveTarget, separatorTitle } from './mod-overlays';
 import { MOD_MENU } from './menu-catalogs';
+import { Nexus } from './nexus-service';
 import { Prefs } from './prefs';
 import { Backend, Themes, Trpc } from './services';
 import { Shortcuts } from './shortcuts';
@@ -1035,6 +1036,7 @@ export class ModListPage implements AfterViewInit {
   readonly ws = inject(Workspace);
   readonly installer = inject(Installer);
   readonly updater = inject(ModUpdates);
+  private readonly nexus = inject(Nexus);
   readonly F = ModFlag;
   readonly chips = CHIPS;
   readonly prefs = inject(Prefs);
@@ -1141,6 +1143,14 @@ export class ModListPage implements AfterViewInit {
     readOnly: this.readOnly(),
     actions: this.downloadsActions,
   }));
+  /** A Nexus link queued a download: show it in the downloads panel. */
+  private readonly revealDownloads = effect(() => {
+    if (!this.nexus.revealDownloads()) return;
+    untracked(() => {
+      if (!this.downloadsOpen()) this.toggleDownloads();
+      this.nexus.downloadsRevealed();
+    });
+  });
   private readonly loadDownloadsPanel = effect(() => {
     if (this.downloadsOpen() && !untracked(this.downloadsPanel))
       void import('./downloads-panel').then((m) => this.downloadsPanel.set(m.DownloadsPanel));

@@ -22,6 +22,14 @@ function loadOptions(): DownloadOptions {
   }
 }
 
+export interface NexusNotice {
+  at: number;
+  text: string;
+  error: boolean;
+  /** Offers a button that opens the downloads panel. */
+  showDownloads?: boolean;
+}
+
 @Injectable({ providedIn: 'root' })
 export class Nexus {
   private readonly backend = inject(Backend);
@@ -31,7 +39,10 @@ export class Nexus {
   readonly nxm = signal<NxmHandlerStatus | null>(null);
   readonly options = signal<DownloadOptions>(loadOptions());
   /** Messages about NXM links (errors such as expired links), newest last. */
-  readonly notices = signal<{ at: number; text: string; error: boolean }[]>([]);
+  readonly notices = signal<NexusNotice[]>([]);
+  /** Set when a link queued a download: the mod list opens its downloads panel and
+   *  clears it (and the matching notice, which only shows while the list is not open). */
+  readonly revealDownloads = signal(false);
   /** Bumped when a download finished (the downloads list reloads). */
   readonly finishedSeq = signal(0);
 
@@ -86,16 +97,19 @@ export class Nexus {
     const events = await api.nxmEvents(this.nxmSince);
     if (events.length) {
       this.nxmSince = Math.max(...events.map((e) => e.at));
-      this.notices.update((l) =>
-        [
-          ...l,
-          ...events.map((e) => ({
-            at: e.at,
-            text: e.error ? `Nexus link: ${e.error}` : 'Nexus link received: download queued',
-            error: !!e.error,
-          })),
-        ].slice(-10),
-      );
+      const queued = events.filter((e) => !e.error);
+      // One notice for the queued ones (shown only until the downloads panel is open).
+      const notices: NexusNotice[] = events.filter((e) => e.error).map((e) => ({ at: e.at, text: `Nexus link: ${e.error}`, error: true }));
+      if (queued.length) {
+        notices.push({
+          at: Math.max(...queued.map((e) => e.at)),
+          text: queued.length === 1 ? 'Nexus download started.' : `${queued.length} Nexus downloads started.`,
+          error: false,
+          showDownloads: true,
+        });
+      }
+      this.notices.update((l) => [...l.filter((n) => !(n.showDownloads && queued.length)), ...notices].slice(-10));
+      if (queued.length) this.revealDownloads.set(true);
     }
   }
 
@@ -155,5 +169,11 @@ export class Nexus {
 
   dismissNotice(at: number): void {
     this.notices.update((l) => l.filter((n) => n.at !== at));
+  }
+
+  /** Called by the downloads panel's host once it shows the queued downloads. */
+  downloadsRevealed(): void {
+    this.revealDownloads.set(false);
+    this.notices.update((l) => l.filter((n) => !n.showDownloads));
   }
 }

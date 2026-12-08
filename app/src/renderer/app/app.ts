@@ -147,6 +147,9 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
         <div class="st-banner" [class.error]="n.error">
           {{ n.text }}
           <span class="st-spacer"></span>
+          @if (n.showDownloads) {
+            <button class="st-button" (click)="ws.page.set('mods')">Show in Downloads</button>
+          }
           <button class="st-button ghost" (click)="nexus.dismissNotice(n.at)">Dismiss</button>
         </div>
       }

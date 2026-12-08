@@ -18,7 +18,7 @@ import {
   untracked,
 } from '@angular/core';
 
-import type { DownloadRow, DownloadTag } from '../../shared/backend-api';
+import type { DownloadRow, DownloadTag, QueueItem } from '../../shared/backend-api';
 import type { DeleteData, TagManagerData } from './download-dialogs';
 import { Dialogs } from './dialogs';
 import { formatSize } from './install-ui';
@@ -149,6 +149,30 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
       @if (importOffer()) {
         <div class="notice">MO2 Improved has download tags here. <button class="st-button" (click)="manageTags()">Review…</button></div>
       }
+      @if (incoming().length) {
+        <div class="incoming" aria-label="Downloads in progress">
+          @for (q of incoming(); track q.id) {
+            <div
+              class="inc"
+              [class.failed]="q.status === 'failed'"
+              title="Pause, resume or cancel in the Queue tab"
+              tabindex="0"
+              (click)="tab.set('queue')"
+              (keydown.enter)="tab.set('queue')"
+            >
+              <div class="inc-line">
+                <span class="name">{{ queueName(q) }}</span>
+                <span class="muted small">{{ queueState(q) }}</span>
+              </div>
+              @if (q.status === 'downloading' || q.status === 'paused' || q.status === 'queued') {
+                <div class="bar" [class.indeterminate]="q.status !== 'paused' && !q.total">
+                  <div [style.width.%]="q.total ? (100 * q.bytes) / q.total : 0"></div>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
       <st-virtual-list class="list" [class.compact]="view().compact" [count]="shown().length" [rowHeight]="rowHeight()">
         <ng-template let-i>
           @let d = shown()[i];
@@ -253,6 +277,64 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
     }
     .list {
       flex: 1;
+    }
+    /* Downloads still running, above the files (they join the list once finished). */
+    .incoming {
+      flex: none;
+      max-height: 30%;
+      overflow: auto;
+      padding: 0 var(--st-space-2);
+      border-bottom: 1px solid var(--st-color-border);
+    }
+    .inc {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 4px 0;
+      cursor: pointer;
+    }
+    .inc + .inc {
+      border-top: 1px solid var(--st-color-border);
+    }
+    .inc-line {
+      display: flex;
+      align-items: baseline;
+      gap: var(--st-space-2);
+    }
+    .inc-line .name {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .inc.failed .small {
+      color: var(--st-color-danger);
+    }
+    .bar {
+      position: relative;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--st-color-surface-2);
+      overflow: hidden;
+    }
+    .bar div {
+      height: 100%;
+      background: var(--st-color-accent);
+      transition: width 0.5s linear;
+    }
+    /* No size known yet (queued, waiting for the link, starting). */
+    .bar.indeterminate div {
+      position: absolute;
+      width: 30% !important;
+      animation: st-indeterminate 1.2s ease-in-out infinite;
+    }
+    @keyframes st-indeterminate {
+      from {
+        left: -30%;
+      }
+      to {
+        left: 100%;
+      }
     }
     .endorsed {
       color: var(--st-color-success);
@@ -679,6 +761,31 @@ export class DownloadsPanel {
   label(d: DownloadRow): string {
     if (d.modName && d.name && d.name !== d.modName && !d.isMain) return `${d.modName} – ${d.name}`;
     return d.modName || d.name || cleanName(d.file);
+  }
+
+  /** Queue items not finished yet, oldest first (failed ones stay until retried or cleared). */
+  readonly incoming = computed(() => this.nexus.queue().filter((q) => q.status !== 'done' && q.status !== 'cancelled'));
+
+  queueName(q: QueueItem): string {
+    const name = q.info.modName || q.fileName || `Mod ${q.info.modId}`;
+    return q.info.name && q.info.name !== q.info.modName ? `${name} – ${q.info.name}` : name;
+  }
+
+  queueState(q: QueueItem): string {
+    switch (q.status) {
+      case 'downloading': {
+        const pct = q.total ? `${Math.floor((100 * q.bytes) / q.total)} % · ` : '';
+        return `${pct}${this.size(q.bytes)}${q.total ? ' / ' + this.size(q.total) : ''} · ${this.size(q.speed)}/s`;
+      }
+      case 'paused':
+        return `paused · ${q.total ? Math.floor((100 * q.bytes) / q.total) + ' %' : this.size(q.bytes)}`;
+      case 'waitingForNxm':
+        return 'waiting for "Mod Manager Download"';
+      case 'failed':
+        return q.error ? `failed: ${q.error}` : 'failed';
+      default:
+        return 'queued';
+    }
   }
 
   size(n: number): string {
