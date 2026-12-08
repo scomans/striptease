@@ -24,8 +24,10 @@ import {
   viewChild,
 } from '@angular/core';
 
+import type { ColumnPref } from '../../shared/app-api';
 import {
   type BackendApi,
+  type CategoryRow,
   type EditResult,
   type ReviewEntry,
   ModFlag,
@@ -36,27 +38,63 @@ import {
   flagCount,
 } from '../../shared/backend-api';
 import type { Client } from '../../shared/rpc';
+import type { CategoriesData } from './categories-dialog';
+import { ContextMenu, type MenuEntry } from './context-menu';
 import { Dialogs, IgnoredConflictsDialog, validateModName } from './dialogs';
 import type { DownloadDrag, DownloadsActions } from './downloads-panel';
 import { FomodReviewDialog, Installer, type Placement, ReconstructResultDialog } from './install-ui';
-import { MenuAt } from './menu-at';
-import { ModDetailsPanel } from './mod-details';
+import { type DetailsTab, ModDetailsPanel } from './mod-details';
+import type { ModInfoData, ModInfoResult } from './mod-info-dialog';
 import { ModUpdates } from './mod-updates';
 import { JumpDialog, LayoutImportDialog, ModHoverCard, MoveDialog, type MoveTarget, separatorTitle } from './mod-overlays';
+import { MOD_MENU } from './menu-catalogs';
+import { Prefs } from './prefs';
 import { Backend, Themes, Trpc } from './services';
+import { Shortcuts } from './shortcuts';
 import { type Range, VirtualList } from './virtual-list';
 import { Workspace } from './workspace';
 
-/** Header columns; each sorts the list in the backend. */
-const MOD_COLUMNS: { key: ModSortKey | null; label: string; cls: string }[] = [
-  { key: null, label: '', cls: 'c-check' },
-  { key: 'priority', label: '#', cls: 'c-prio' },
-  { key: 'name', label: 'Mod', cls: 'c-name' },
-  { key: 'conflicts', label: 'Conflicts', cls: 'c-conf' },
-  { key: 'state', label: 'State', cls: 'c-state' },
-  { key: 'category', label: 'Category / tags', cls: 'c-cat' },
-  { key: 'version', label: 'Version', cls: 'c-ver' },
-  { key: 'nexus', label: 'Nexus ID', cls: 'c-id' },
+interface ModColumn {
+  id: string;
+  key: ModSortKey | null;
+  label: string;
+  /** Name in the column menu (the header of some columns is short or empty). */
+  menuLabel: string;
+  cls: string;
+  /** CSS display of the cell. */
+  display: string;
+  /** Cannot be hidden or moved. */
+  fixed?: boolean;
+}
+
+/**
+ * Columns of the mod list (PLAN Phase 8 "Spaltenkonfiguration"): the user can hide,
+ * reorder and resize them (header context menu, drag the right edge of a header). The
+ * sortable ones sort in the backend.
+ */
+const MOD_COLUMNS: ModColumn[] = [
+  { id: 'check', key: null, label: '', menuLabel: 'Enabled', cls: 'c-check', display: 'flex', fixed: true },
+  { id: 'prio', key: 'priority', label: '#', menuLabel: 'Priority', cls: 'c-prio', display: 'block' },
+  { id: 'name', key: 'name', label: 'Mod', menuLabel: 'Mod', cls: 'c-name', display: 'block', fixed: true },
+  { id: 'conf', key: 'conflicts', label: 'Conflicts', menuLabel: 'Conflicts', cls: 'c-conf', display: 'flex' },
+  { id: 'state', key: 'state', label: 'State', menuLabel: 'State', cls: 'c-state', display: 'block' },
+  { id: 'cat', key: 'category', label: 'Category / tags', menuLabel: 'Category / tags', cls: 'c-cat', display: 'block' },
+  { id: 'files', key: null, label: 'Files', menuLabel: 'Files', cls: 'c-files', display: 'block' },
+  { id: 'ver', key: 'version', label: 'Version', menuLabel: 'Version', cls: 'c-ver', display: 'block' },
+  { id: 'id', key: 'nexus', label: 'Nexus ID', menuLabel: 'Nexus ID', cls: 'c-id', display: 'block' },
+];
+
+/** Default layout: widths in px (the Mod column's is its minimum; it takes the rest). */
+export const MOD_COLUMN_DEFAULTS: ColumnPref[] = [
+  { id: 'check', visible: true, width: 24 },
+  { id: 'prio', visible: true, width: 48 },
+  { id: 'name', visible: true, width: 240 },
+  { id: 'conf', visible: true, width: 64 },
+  { id: 'state', visible: true, width: 140 },
+  { id: 'cat', visible: true, width: 180 },
+  { id: 'files', visible: false, width: 72 },
+  { id: 'ver', visible: true, width: 110 },
+  { id: 'id', visible: true, width: 72 },
 ];
 
 /** Quick filters above the list (a mod matches if it has any selected flag). */
@@ -127,13 +165,13 @@ interface MenuState {
   y: number;
   row: ModRow;
   indices: number[];
-  sub?: 'profiles';
 }
 
 @Component({
   selector: 'st-mod-list-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VirtualList, ModDetailsPanel, ModHoverCard, NgComponentOutlet, MenuAt],
+  imports: [VirtualList, ModDetailsPanel, ModHoverCard, NgComponentOutlet, ContextMenu],
+  host: { '[style]': 'columnVars()' },
   template: `
     <div class="st-toolbar">
       <button class="st-button ghost icon" title="Collapse all separators" aria-label="Collapse all" (click)="collapseAll(true)">
@@ -142,7 +180,12 @@ interface MenuState {
       <button class="st-button ghost icon" title="Expand all separators" aria-label="Expand all" (click)="collapseAll(false)">
         <span class="st-icon" style="--icon: var(--st-icon-expand)"></span>
       </button>
-      <button class="st-button ghost icon" title="Jump to mod (Ctrl+G)" aria-label="Jump to mod" (click)="openJump()">
+      <button
+        class="st-button ghost icon"
+        [title]="'Jump to mod (' + shortcuts.key('jump') + ')'"
+        aria-label="Jump to mod"
+        (click)="openJump()"
+      >
         <span class="st-icon" style="--icon: var(--st-icon-jump)"></span>
       </button>
       <span class="muted count">{{ visibleLabel() }}</span>
@@ -215,7 +258,13 @@ interface MenuState {
     <div class="main">
       <div class="left" (dragover)="osDragOver($event)" (dragleave)="osDragLeave($event)" (drop)="osDrop($event)">
         <div class="header-clip">
-          <div class="header cols" role="row" [style.transform]="'translateX(' + -scrollLeft() + 'px)'">
+          <div
+            class="header cols"
+            role="row"
+            [style.transform]="'translateX(' + -scrollLeft() + 'px)'"
+            (contextmenu)="openColumnMenu($event)"
+            title="Right click: show, hide or move columns"
+          >
             @for (c of columns; track c.cls) {
               @if (c.key; as key) {
                 <button
@@ -230,9 +279,17 @@ interface MenuState {
                   (click)="sortBy(key)"
                 >
                   {{ c.label }}<span class="arrow">{{ sort().key === key ? (sort().desc ? '▼' : '▲') : '' }}</span>
+                  @if (!c.fixed || c.id === 'name') {
+                    <span class="grip" title="Drag to resize" (mousedown)="resizeStart($event, c.id)"></span>
+                  }
                 </button>
               } @else {
-                <span [class]="c.cls"></span>
+                <span [class]="'head-cell ' + c.cls">
+                  {{ c.label }}
+                  @if (!c.fixed) {
+                    <span class="grip" title="Drag to resize" (mousedown)="resizeStart($event, c.id)"></span>
+                  }
+                </span>
               }
             }
           </div>
@@ -256,7 +313,7 @@ interface MenuState {
                   (mousedown)="down($event, row, i)"
                   (contextmenu)="openMenu($event, row, i)"
                   (auxclick)="aux($event, row)"
-                  (dblclick)="row.separator && toggleCollapse(row)"
+                  (dblclick)="row.separator ? toggleCollapse(row) : openInfo(row)"
                 >
                   <span class="c-check">
                     @if (row.separator && row.blockMods > 0) {
@@ -311,6 +368,7 @@ interface MenuState {
                     <span class="c-conf"></span>
                     <span class="c-state"></span>
                     <span class="c-cat"></span>
+                    <span class="c-files"></span>
                     <span class="c-ver"></span>
                     <span class="c-id"></span>
                   } @else {
@@ -362,6 +420,7 @@ interface MenuState {
                       }
                       {{ row.category ?? '' }}</span
                     >
+                    <span class="c-files muted">{{ row.files }}</span>
                     <span
                       class="c-ver"
                       [class.update]="row.updateAvailable"
@@ -387,11 +446,26 @@ interface MenuState {
             <span class="st-icon" style="--icon: var(--st-icon-search)"></span>
             <input
               class="st-input"
+              data-st-filter
               placeholder="Filter: name, tag, note, plugin"
               [value]="filter()"
               (input)="setFilter($any($event.target).value)"
             />
           </label>
+          <select
+            class="st-select category"
+            title="Show only mods of a category"
+            [class.active]="categoryFilter() !== null"
+            (change)="setCategory($any($event.target).value)"
+          >
+            <option value="" [selected]="categoryFilter() === null">All categories</option>
+            <option value="0" [selected]="categoryFilter() === 0">Without category</option>
+            @for (c of categoryOptions(); track c.row.id) {
+              <option [value]="c.row.id" [selected]="categoryFilter() === c.row.id">
+                {{ c.prefix }}{{ c.row.name }} ({{ c.row.mods }})
+              </option>
+            }
+          </select>
           <button
             class="st-button"
             [class.primary]="activeChips().length"
@@ -435,16 +509,20 @@ interface MenuState {
       }
     }
     @if (selected(); as sel) {
-      <st-mod-details
-        class="details"
-        [handle]="session().handle"
-        [row]="sel"
-        [version]="ws.editSeq()"
-        (closed)="selected.set(null)"
-        (annotated)="afterAnnotationChange()"
-        (reinstall)="reinstall({ index: $event, name: sel.name })"
-        (reconstruct)="reconstruct([$event])"
-      />
+      @defer {
+        <st-mod-details
+          class="details"
+          [handle]="session().handle"
+          [row]="sel"
+          [version]="ws.editSeq()"
+          (closed)="selected.set(null)"
+          (annotated)="afterAnnotationChange()"
+          (reinstall)="reinstall({ index: $event, name: sel.name })"
+          (reconstruct)="reconstruct([$event])"
+          (expand)="openInfo(sel)"
+          (editCategories)="openCategories([$event])"
+        />
+      }
     }
     @if (hover(); as h) {
       <st-mod-hover-card [data]="h.data" [style.left.px]="h.x" [style.top.px]="h.y" />
@@ -469,109 +547,10 @@ interface MenuState {
       </div>
     }
     @if (menu(); as m) {
-      <div class="menu-backdrop" (mousedown)="menu.set(null)" (contextmenu)="$event.preventDefault(); menu.set(null)"></div>
-      <div class="menu" role="menu" [stMenuAt]="m">
-        @if (m.sub === 'profiles') {
-          <div class="menu-head muted">Take the order of…</div>
-          @for (p of otherProfiles(); track p) {
-            <button role="menuitem" (click)="orderFrom(p)">{{ p }}</button>
-          } @empty {
-            <div class="menu-head muted">No other profile</div>
-          }
-        } @else {
-          @let n = m.indices.length;
-          @let many = n > 1 ? ' (' + n + ')' : '';
-          <button role="menuitem" [disabled]="readOnly()" (click)="act(setEnabled(m.indices, true))">Enable{{ many }}</button>
-          <button role="menuitem" [disabled]="readOnly()" (click)="act(setEnabled(m.indices, false))">Disable{{ many }}</button>
-          <hr />
-          <button role="menuitem" [disabled]="readOnly() || !canMove()" (click)="act(moveTo(m.indices))">
-            Move to… <kbd>separator, group, priority</kbd>
-          </button>
-          <hr />
-          <button role="menuitem" (click)="act(togglePin(m.row))">{{ m.row.pinned ? 'Unpin' : 'Pin' }} <kbd>middle click</kbd></button>
-          <button role="menuitem" (click)="act(focusOn(m.indices))">Focus on selection <kbd>Ctrl+Shift+Space</kbd></button>
-          <hr />
-          <button role="menuitem" [disabled]="readOnly()" (click)="act(newSeparator(m, false, false))">New separator above…</button>
-          <button role="menuitem" [disabled]="readOnly()" (click)="act(newSeparator(m, true, false))">
-            New separator around selection…
-          </button>
-          <button role="menuitem" [disabled]="readOnly()" (click)="act(newSeparator(m, true, true))">
-            New group from selection… <kbd>Ctrl+Shift+G</kbd>
-          </button>
-          @if (m.row.separator) {
-            <button role="menuitem" [disabled]="readOnly()" (click)="act(setGroup(m.row, !m.row.group))">
-              {{ m.row.group ? 'Turn into separator' : 'Turn into mod group' }}
-            </button>
-            <button role="menuitem" [disabled]="readOnly()" (click)="act(setDepth(m.row, m.row.level + 1))">Indent (nest)</button>
-            <button role="menuitem" [disabled]="readOnly() || m.row.level === 0" (click)="act(setDepth(m.row, m.row.level - 1))">
-              Outdent
-            </button>
-          }
-          <button role="menuitem" [disabled]="readOnly() || n !== 1" (click)="act(rename(m.row))">Rename… <kbd>F2</kbd></button>
-          @if (!m.row.separator && m.row.state !== 'Unmanaged') {
-            <button role="menuitem" [disabled]="readOnly() || n !== 1" (click)="act(reinstall(m.row))">Reinstall…</button>
-            @if (updatable(m.indices); as u) {
-              <button
-                role="menuitem"
-                [disabled]="readOnly() || updater.busy()"
-                title="Download the newest file from Nexus and replace the mod (undoable)"
-                (click)="act(updateMods(m.indices))"
-              >
-                Update{{ u > 1 ? ' (' + u + ')' : n === 1 ? ' to ' + m.row.newestVersion : '' }}
-              </button>
-            }
-            @if (m.row.nexusId) {
-              <button role="menuitem" title="Download the installed Nexus files again (Nexus Premium)" (click)="act(redownload(m.indices))">
-                Download again{{ many }}
-              </button>
-              @if (n === 1) {
-                <button role="menuitem" (click)="act(openNexus(m.row.nexusId))">Open on Nexus</button>
-              }
-            }
-            <button
-              role="menuitem"
-              [disabled]="readOnly()"
-              title="Work out the FOMOD choices from the download and the installed files"
-              (click)="act(reconstruct(m.indices))"
-            >
-              Reconstruct FOMOD choices{{ many }}
-            </button>
-            <button role="menuitem" [disabled]="readOnly()" (click)="act(setFomodMarker(m.indices, !has(m.row.flags, F.Fomod)))">
-              {{ has(m.row.flags, F.Fomod) ? 'Remove FOMOD mark and choices' : 'Mark as FOMOD install' }}{{ many }}
-            </button>
-          }
-          @if (!m.row.separator && n === 1) {
-            <hr />
-            <button role="menuitem" (click)="act(openInXedit(m.row, false))">Open plugins in xEdit</button>
-            <button role="menuitem" (click)="act(openInXedit(m.row, true))">…with conflicting plugins</button>
-            <button
-              role="menuitem"
-              [disabled]="readOnly()"
-              title="Pack the mod's loose files into BSAs named after its plugin (revertible on the Tools page)"
-              (click)="act(packBsa(m.row))"
-            >
-              Pack into BSA…
-            </button>
-            <hr />
-          }
-          <button role="menuitem" class="danger" [disabled]="readOnly()" (click)="act(remove(m.indices))">
-            Remove{{ many }}… <kbd>Del</kbd>
-          </button>
-          <hr />
-          <button role="menuitem" (click)="act(collapseAll(true))">Collapse all</button>
-          <button role="menuitem" (click)="act(collapseAll(false))">Expand all</button>
-          <button
-            role="menuitem"
-            [disabled]="readOnly()"
-            (click)="menu.set({ x: m.x, y: m.y, row: m.row, indices: m.indices, sub: 'profiles' })"
-          >
-            Order from profile ▸
-          </button>
-          <button role="menuitem" [disabled]="readOnly()" (click)="act(importLayout())">Import separator layout…</button>
-          <button role="menuitem" (click)="act(editIgnoredConflicts())">Ignored conflicts…</button>
-          <button role="menuitem" (click)="act(reloadFromDisk())">Reload from disk</button>
-        }
-      </div>
+      <st-context-menu menuId="mods" [entries]="menuEntries(m)" [at]="m" (closed)="menu.set(null)" />
+    }
+    @if (columnMenu(); as cm) {
+      <st-context-menu menuId="modColumns" [entries]="columnEntries()" [at]="cm" (closed)="columnMenu.set(null)" />
     }
   `,
   styles: `
@@ -610,13 +589,72 @@ interface MenuState {
 
     .cols {
       display: grid;
-      grid-template-columns: 24px 48px minmax(240px, 1fr) 64px 140px 180px 110px 72px;
+      grid-template-columns: var(--mod-cols);
       align-items: center;
       gap: var(--st-space-2);
       padding: 0 var(--st-space-3) 0 var(--st-space-2);
       height: 100%;
-      min-width: 960px;
+      min-width: var(--mod-min-width);
       box-sizing: border-box;
+    }
+    .cols > .c-check {
+      order: var(--o-check);
+      display: var(--d-check);
+    }
+    .cols > .c-prio {
+      order: var(--o-prio);
+      display: var(--d-prio);
+    }
+    .cols > .c-name {
+      order: var(--o-name);
+    }
+    .cols > .c-conf {
+      order: var(--o-conf);
+      display: var(--d-conf);
+    }
+    .cols > .c-state {
+      order: var(--o-state);
+      display: var(--d-state);
+    }
+    .cols > .c-cat {
+      order: var(--o-cat);
+      display: var(--d-cat);
+    }
+    .cols > .c-files {
+      order: var(--o-files);
+      display: var(--d-files);
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    .cols > .c-ver {
+      order: var(--o-ver);
+      display: var(--d-ver);
+    }
+    .cols > .c-id {
+      order: var(--o-id);
+      display: var(--d-id);
+    }
+    .header .sort,
+    .header .head-cell {
+      position: relative;
+    }
+    .grip {
+      position: absolute;
+      top: 0;
+      right: -6px;
+      bottom: 0;
+      width: 8px;
+      cursor: col-resize;
+      z-index: 1;
+    }
+    .grip:hover {
+      background: color-mix(in srgb, var(--st-color-accent) 40%, transparent);
+    }
+    .category {
+      max-width: 220px;
+    }
+    .category.active {
+      border-color: var(--st-color-accent);
     }
     .header-clip {
       overflow: hidden;
@@ -777,28 +815,6 @@ interface MenuState {
       display: flex;
       flex-direction: column;
       container: modlist / inline-size;
-    }
-    /*
-     * Narrow list (small window or the downloads panel open): columns shrink first, then
-     * the least important ones go; only below that the list scrolls sideways.
-     */
-    @container modlist (width < 960px) {
-      .cols {
-        grid-template-columns: 24px 40px minmax(200px, 1fr) 64px 120px 150px 96px;
-        min-width: 0;
-      }
-      .cols > .c-id {
-        display: none;
-      }
-    }
-    @container modlist (width < 720px) {
-      .cols {
-        grid-template-columns: 24px 40px minmax(180px, 1fr) 64px 110px 90px;
-        min-width: 560px;
-      }
-      .cols > .c-cat {
-        display: none;
-      }
     }
     .downloads {
       flex: none;
@@ -1021,7 +1037,64 @@ export class ModListPage implements AfterViewInit {
   readonly updater = inject(ModUpdates);
   readonly F = ModFlag;
   readonly chips = CHIPS;
-  readonly columns = MOD_COLUMNS;
+  readonly prefs = inject(Prefs);
+  readonly shortcuts = inject(Shortcuts);
+  /** Column layout in effect (saved order, visibility, widths). */
+  readonly columnPrefs = computed(() => this.prefs.columns(MOD_COLUMN_DEFAULTS));
+  /** Visible columns in their order (the header). */
+  readonly columnsShown = computed(() => {
+    const byId = new Map(MOD_COLUMNS.map((c) => [c.id, c]));
+    return this.columnPrefs()
+      .filter((p) => p.visible || byId.get(p.id)?.fixed)
+      .map((p) => byId.get(p.id)!)
+      .filter(Boolean);
+  });
+  private resized = false;
+  /** Live width while a column edge is dragged. */
+  private readonly resizing = signal<{ id: string; width: number } | null>(null);
+  /** CSS variables of the layout: grid template, order and display of every cell. */
+  readonly columnVars = computed(() => {
+    const byId = new Map(MOD_COLUMNS.map((c) => [c.id, c]));
+    const live = this.resizing();
+    const vars: string[] = [];
+    const tracks: string[] = [];
+    let min = 0;
+    let order = 0;
+    for (const p of this.columnPrefs()) {
+      const c = byId.get(p.id);
+      if (!c) continue;
+      const shown = p.visible || c.fixed;
+      const width = live?.id === p.id ? live.width : (p.width ?? 80);
+      vars.push(`--o-${p.id}: ${order++}`, `--d-${p.id}: ${shown ? c.display : 'none'}`);
+      if (!shown) continue;
+      tracks.push(p.id === 'name' ? `minmax(${width}px, 1fr)` : `${width}px`);
+      min += width + 8;
+    }
+    vars.push(`--mod-cols: ${tracks.join(' ')}`, `--mod-min-width: ${min + 32}px`);
+    return vars.join('; ');
+  });
+  readonly columnMenu = signal<{ x: number; y: number } | null>(null);
+  readonly categories = signal<CategoryRow[]>([]);
+  readonly categoryFilter = signal<number | null>(null);
+  /** Categories as an indented list for the filter dropdown. */
+  readonly categoryOptions = computed(() => {
+    const rows = this.categories();
+    const ids = new Set(rows.map((r) => r.id));
+    const out: { row: CategoryRow; prefix: string }[] = [];
+    const walk = (parent: number, prefix: string, seen: Set<number>) => {
+      for (const r of rows.filter((x) => (ids.has(x.parent) ? x.parent : 0) === parent).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (seen.has(r.id)) continue;
+        seen.add(r.id);
+        out.push({ row: r, prefix });
+        walk(r.id, prefix + '  ', seen);
+      }
+    };
+    walk(0, '', new Set());
+    return out;
+  });
+  get columns() {
+    return this.columnsShown();
+  }
   readonly indent = INDENT;
   readonly conflictClass = CONFLICT_CLASS;
   readonly conflictTitles = CONFLICT_TITLE;
@@ -1115,6 +1188,10 @@ export class ModListPage implements AfterViewInit {
     effect(() => {
       if (this.ws.analysis()) untracked(() => void this.applyFilter(false));
     });
+    effect(() => {
+      this.ws.editSeq();
+      untracked(() => void this.loadCategories());
+    });
     this.destroyRef.onDestroy(() => {
       clearTimeout(this.hoverTimer);
       clearInterval(this.autoScroll);
@@ -1177,6 +1254,7 @@ export class ModListPage implements AfterViewInit {
 
   /** Header click: sort by the column, a second click reverses it (in the backend). */
   async sortBy(key: ModSortKey) {
+    if (this.resized) return;
     this.sort.update((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: false }));
     const client = await this.api();
     const gen = ++this.generation;
@@ -1341,12 +1419,6 @@ export class ModListPage implements AfterViewInit {
     )
       return;
     await this.ws.runTool({ tool: 'autobsa', action: 'pack', params: { mod: row.name } });
-  }
-
-  /** Context menu actions: close the menu, then run. */
-  act(p: Promise<unknown> | void) {
-    this.menu.set(null);
-    void p;
   }
 
   /** Moving needs the MO2 order (like drag and drop). */
@@ -1883,6 +1955,201 @@ export class ModListPage implements AfterViewInit {
 
   // ----- context menu ----------------------------------------------------------------
 
+  /** The entries of the context menu for the clicked row (layout from the settings). */
+  menuEntries(m: MenuState): MenuEntry[] {
+    const n = m.indices.length;
+    const many = n > 1 ? ` (${n})` : '';
+    const ro = this.readOnly();
+    const row = m.row;
+    const mod = !row.separator && row.state !== 'Unmanaged';
+    const u = this.updatable(m.indices);
+    const k = (id: string) => this.shortcuts.key(id);
+    const e = (id: string, label: string, run: () => unknown, opts: Partial<MenuEntry> = {}): MenuEntry => ({
+      id,
+      label,
+      group: MOD_MENU.entries.find((x) => x.id === id)?.group,
+      run: () => void run(),
+      ...opts,
+    });
+    return [
+      e('enable', `Enable${many}`, () => this.setEnabled(m.indices, true), { disabled: ro }),
+      e('disable', `Disable${many}`, () => this.setEnabled(m.indices, false), { disabled: ro }),
+      e('info', 'Information…', () => this.openInfo(row), { kbd: k('info'), hidden: row.separator || n !== 1 }),
+      e('categories', `Categories…${many}`, () => this.openCategories(m.indices), { disabled: ro, hidden: !mod && n === 1 }),
+      e('move', 'Move to…', () => this.moveTo(m.indices), { disabled: ro || !this.canMove(), kbd: 'separator, group, priority' }),
+      e('pin', row.pinned ? 'Unpin' : 'Pin', () => this.togglePin(row), { kbd: k('pin') }),
+      e('focus', 'Focus on selection', () => this.focusOn(m.indices), { kbd: k('focus') }),
+      e('sepAbove', 'New separator above…', () => this.newSeparator(m, false, false), { disabled: ro }),
+      e('sepAround', 'New separator around selection…', () => this.newSeparator(m, true, false), { disabled: ro }),
+      e('group', 'New group from selection…', () => this.newSeparator(m, true, true), { disabled: ro, kbd: k('group') }),
+      e('groupToggle', row.group ? 'Turn into separator' : 'Turn into mod group', () => this.setGroup(row, !row.group), {
+        disabled: ro,
+        hidden: !row.separator,
+      }),
+      e('indent', 'Indent (nest)', () => this.setDepth(row, row.level + 1), { disabled: ro, hidden: !row.separator }),
+      e('outdent', 'Outdent', () => this.setDepth(row, row.level - 1), { disabled: ro || row.level === 0, hidden: !row.separator }),
+      e('rename', 'Rename…', () => this.rename(row), { disabled: ro || n !== 1, kbd: k('rename') }),
+      e('reinstall', 'Reinstall…', () => this.reinstall(row), { disabled: ro || n !== 1, hidden: !mod }),
+      e('update', `Update${u > 1 ? ` (${u})` : n === 1 ? ` to ${row.newestVersion}` : ''}`, () => this.updateMods(m.indices), {
+        disabled: ro || this.updater.busy(),
+        hidden: !mod || !u,
+        title: 'Download the newest file from Nexus and replace the mod (undoable)',
+      }),
+      e('redownload', `Download again${many}`, () => this.redownload(m.indices), {
+        hidden: !mod || !row.nexusId,
+        title: 'Download the installed Nexus files again (Nexus Premium)',
+      }),
+      e('nexus', 'Open on Nexus', () => row.nexusId && this.openNexus(row.nexusId), { hidden: !mod || !row.nexusId || n !== 1 }),
+      e('reconstruct', `Reconstruct FOMOD choices${many}`, () => this.reconstruct(m.indices), {
+        disabled: ro,
+        hidden: !mod,
+        title: 'Work out the FOMOD choices from the download and the installed files',
+      }),
+      e(
+        'fomodMark',
+        `${this.has(row.flags, ModFlag.Fomod) ? 'Remove FOMOD mark and choices' : 'Mark as FOMOD install'}${many}`,
+        () => this.setFomodMarker(m.indices, !this.has(row.flags, ModFlag.Fomod)),
+        { disabled: ro, hidden: !mod },
+      ),
+      e('xedit', 'Open plugins in xEdit', () => this.openInXedit(row, false), { hidden: row.separator || n !== 1 }),
+      e('xeditConflicts', '…with conflicting plugins', () => this.openInXedit(row, true), { hidden: row.separator || n !== 1 }),
+      e('bsa', 'Pack into BSA…', () => this.packBsa(row), {
+        disabled: ro,
+        hidden: row.separator || n !== 1,
+        title: "Pack the mod's loose files into BSAs named after its plugin (revertible on the Tools page)",
+      }),
+      e('remove', `Remove${many}…`, () => this.remove(m.indices), { disabled: ro, danger: true, kbd: k('remove') }),
+      e('collapseAll', 'Collapse all', () => this.collapseAll(true)),
+      e('expandAll', 'Expand all', () => this.collapseAll(false)),
+      {
+        id: 'orderFrom',
+        label: 'Take the order of profile',
+        group: 'list',
+        disabled: ro,
+        children: this.otherProfiles().map((p) => ({ id: `profile:${p}`, label: p, run: () => void this.orderFrom(p) })),
+      },
+      e('importLayout', 'Import separator layout…', () => this.importLayout(), { disabled: ro }),
+      e('ignored', 'Ignored conflicts…', () => this.editIgnoredConflicts()),
+      e('reload', 'Reload from disk', () => this.reloadFromDisk()),
+    ];
+  }
+
+  /** Header menu: show, hide and move columns. */
+  openColumnMenu(e: MouseEvent) {
+    e.preventDefault();
+    this.columnMenu.set({ x: e.clientX, y: e.clientY });
+  }
+
+  columnEntries(): MenuEntry[] {
+    const prefs = this.columnPrefs();
+    const byId = new Map(MOD_COLUMNS.map((c) => [c.id, c]));
+    const shown = prefs.filter((p) => !byId.get(p.id)?.fixed);
+    const entries: MenuEntry[] = shown.map((p) => ({
+      id: `show:${p.id}`,
+      label: `${p.visible ? '✓' : '  '} ${byId.get(p.id)?.menuLabel ?? p.id}`,
+      group: 'show',
+      run: () => this.setColumn(p.id, { visible: !p.visible }),
+    }));
+    const move = (dir: -1 | 1): MenuEntry[] =>
+      shown.map((p) => ({ id: `${dir}:${p.id}`, label: byId.get(p.id)?.menuLabel ?? p.id, run: () => this.moveColumn(p.id, dir) }));
+    entries.push(
+      { id: 'left', label: 'Move left', group: 'move', children: move(-1) },
+      { id: 'right', label: 'Move right', group: 'move', children: move(1) },
+      { id: 'reset', label: 'Reset columns', group: 'reset', run: () => this.prefs.update({ modColumns: undefined }) },
+    );
+    return entries;
+  }
+
+  private setColumn(id: string, patch: Partial<ColumnPref>) {
+    this.prefs.update({ modColumns: this.columnPrefs().map((c) => (c.id === id ? { ...c, ...patch } : c)) });
+  }
+
+  private moveColumn(id: string, dir: -1 | 1) {
+    const cols = this.columnPrefs();
+    const fixed = new Set(MOD_COLUMNS.filter((c) => c.id === 'check').map((c) => c.id));
+    const i = cols.findIndex((c) => c.id === id);
+    let j = i + dir;
+    // Skip hidden columns (moving past them would look like nothing happened).
+    while (j > 0 && j < cols.length - 1 && !cols[j]!.visible) j += dir;
+    if (i < 0 || j < 0 || j >= cols.length || fixed.has(cols[j]!.id)) return;
+    const next = cols.slice();
+    [next[i], next[j]] = [next[j]!, next[i]!];
+    this.prefs.update({ modColumns: next });
+  }
+
+  /** Drags the right edge of a header cell. */
+  resizeStart(e: MouseEvent, id: string) {
+    e.preventDefault();
+    e.stopPropagation();
+    const start = e.clientX;
+    const width = this.columnPrefs().find((c) => c.id === id)?.width ?? 80;
+    const move = (ev: MouseEvent) => this.resizing.set({ id, width: Math.max(28, Math.round(width + ev.clientX - start)) });
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      const r = this.resizing();
+      this.resizing.set(null);
+      if (r) this.setColumn(id, { width: r.width });
+      // The mouseup ends on the header button: do not sort.
+      this.resized = true;
+      setTimeout(() => (this.resized = false));
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  }
+
+  // ----- categories and mod information (PLAN Phase 8) --------------------------------
+
+  private async loadCategories() {
+    try {
+      this.categories.set(await (await this.api()).categoriesList(this.session().handle));
+    } catch {
+      this.categories.set([]);
+    }
+  }
+
+  async setCategory(value: string) {
+    const id = value === '' ? null : Number(value);
+    this.categoryFilter.set(id);
+    const client = await this.api();
+    const gen = ++this.generation;
+    const n = await client.setCategoryFilter(this.session().handle, id);
+    if (gen !== this.generation) return;
+    this.lastRange = { start: 0, end: 0 };
+    this.list().scrollToIndex(0);
+    this.reset(n);
+  }
+
+  async openCategories(indices: number[]) {
+    const rows = indices.map((i) => this.rowByIndex(i)).filter((r): r is ModRow => !!r && !r.separator && r.state !== 'Unmanaged');
+    const client = await this.api();
+    const h = this.session().handle;
+    const current = rows.length === 1 ? await client.modCategories(h, rows[0]!.index) : [];
+    const { CategoriesDialog } = await import('./categories-dialog');
+    const changed = await this.dialogs.open<boolean, CategoriesData>(CategoriesDialog, {
+      handle: h,
+      indices: rows.map((r) => r.index),
+      names: rows.map((r) => r.name),
+      current,
+    });
+    if (changed) {
+      void this.loadCategories();
+      await this.applyFilter(false);
+    }
+  }
+
+  /** The mod information in a large dialog. */
+  async openInfo(row: ModRow, tab?: DetailsTab) {
+    if (row.separator) return;
+    const { ModInfoDialog } = await import('./mod-info-dialog');
+    const r = await this.dialogs.open<ModInfoResult, ModInfoData>(ModInfoDialog, { handle: this.session().handle, row, tab });
+    if (!r) return;
+    if (r.action === 'annotated') await this.afterAnnotationChange();
+    else if (r.action === 'reinstall') await this.reinstall({ index: r.index, name: row.name });
+    else if (r.action === 'reconstruct') await this.reconstruct([r.index]);
+    else if (r.action === 'categories') await this.openCategories([r.index]);
+  }
+
   openMenu(e: MouseEvent, row: ModRow, pos: number) {
     e.preventDefault();
     this.hoverEnd();
@@ -1930,40 +2197,42 @@ export class ModListPage implements AfterViewInit {
 
   @HostListener('document:keydown', ['$event'])
   key(e: KeyboardEvent) {
-    const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) {
-      if (!(e.ctrlKey && e.key.toLowerCase() === 'g')) return;
-    }
     if (document.querySelector('.cdk-overlay-container .st-dialog')) return;
-    const ctrl = e.ctrlKey || e.metaKey;
+    const sc = this.shortcuts;
     const sel = [...this.selection()].sort((a, b) => a - b);
-    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'g') {
+    const first = sel[0] !== undefined ? this.rowByIndex(sel[0]) : undefined;
+    if (sc.matches('group', e)) {
       e.preventDefault();
-      const row = sel[0] !== undefined ? this.rowByIndex(sel[0]) : undefined;
-      if (row && sel.length && !this.readOnly()) void this.newSeparator({ x: 0, y: 0, row, indices: sel }, true, true);
-    } else if (ctrl && e.key.toLowerCase() === 'g') {
+      if (first && sel.length && !this.readOnly()) void this.newSeparator({ x: 0, y: 0, row: first, indices: sel }, true, true);
+    } else if (sc.matches('jump', e)) {
       e.preventDefault();
       void this.openJump();
-    } else if (ctrl && e.shiftKey && e.code === 'Space') {
+    } else if (sc.matches('focus', e)) {
       e.preventDefault();
       void (this.focusCount() ? this.endFocus() : sel.length ? this.focusOn(sel) : undefined);
+    } else if (sc.matches('info', e)) {
+      e.preventDefault();
+      const row = this.selected() ?? first;
+      if (row) void this.openInfo(row);
+    } else if (sc.matches('pin', e)) {
+      e.preventDefault();
+      if (first) void this.togglePin(first);
     } else if (e.key === 'Escape') {
       if (this.filterMenu()) this.filterMenu.set(null);
       else if (this.menu()) this.menu.set(null);
+      else if (this.columnMenu()) this.columnMenu.set(null);
       else this.selection.set(new Set());
     } else if (!sel.length || this.readOnly()) {
       return;
-    } else if (e.code === 'Space' && !ctrl) {
+    } else if (sc.matches('toggle', e)) {
       e.preventDefault();
-      const first = this.rowByIndex(sel[0]!);
       if (first) void this.setEnabled(sel, first.separator ? first.blockEnabled < first.blockMods : first.state !== 'Enabled');
-    } else if (e.key === 'Delete') {
+    } else if (sc.matches('remove', e)) {
       e.preventDefault();
       void this.remove(sel);
-    } else if (e.key === 'F2' && sel.length === 1) {
+    } else if (sc.matches('rename', e) && sel.length === 1) {
       e.preventDefault();
-      const row = this.rowByIndex(sel[0]!);
-      if (row) void this.rename(row);
+      if (first) void this.rename(first);
     }
   }
 }

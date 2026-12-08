@@ -22,7 +22,7 @@ export declare function analyzeSession(handle: number, masterlist?: string | und
 
 /**
  * Files inside one archive whose path contains `filter` (Archives tab), in archive
- * order.
+ * order. `name` is the archive's full path or its file name.
  */
 export declare function archiveFiles(handle: number, name: string, filter: string, limit: number): Array<string>
 

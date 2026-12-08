@@ -30,6 +30,23 @@ export type Page =
   | 'overwrite'
   | 'changes';
 
+/** Header tabs in their order. */
+export const PAGES: { id: Page; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'mods', label: 'Mods' },
+  { id: 'plugins', label: 'Plugins' },
+  { id: 'data', label: 'Data' },
+  { id: 'archives', label: 'Archives' },
+  { id: 'saves', label: 'Saves' },
+  { id: 'skse', label: 'SKSE' },
+  { id: 'logs', label: 'Logs' },
+  { id: 'updates', label: 'Updates' },
+  { id: 'executables', label: 'Run' },
+  { id: 'tools', label: 'Tools' },
+  { id: 'overwrite', label: 'Overwrite' },
+  { id: 'changes', label: 'Changes' },
+];
+
 /** A command for the terminal panel; `seq` makes repeated requests distinct. */
 export interface TerminalRequest {
   seq: number;

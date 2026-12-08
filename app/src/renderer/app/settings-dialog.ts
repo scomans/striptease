@@ -1,10 +1,12 @@
-// Application settings: appearance (theme, accent color), the goals of the open
+// Application settings: appearance (theme, accent color), the interface (tabs, shortcuts,
+// context menus; see InterfaceSettings), the goals of the open
 // instance's setup (read by Claude) and Nexus Mods (API key, account, rate limits,
 // downloads, nxm:// handler). Changes apply immediately and are
 // saved right away, so the dialog has no Save button.
 import { DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 
+import { InterfaceSettings } from './interface-settings';
 import { Nexus } from './nexus-service';
 import { Backend, Themes, Trpc } from './services';
 import { Workspace } from './workspace';
@@ -24,6 +26,7 @@ const ACCENTS: { color: string; name: string }[] = [
 @Component({
   selector: 'st-settings-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [InterfaceSettings],
   template: `
     <div class="st-dialog" role="dialog" aria-label="Settings">
       <h1>Settings</h1>
@@ -81,6 +84,8 @@ const ACCENTS: { color: string; name: string }[] = [
           <span class="muted hint">Some themes (High contrast) set their own selection and focus colors.</span>
         </div>
       </section>
+
+      <st-interface-settings />
 
       @if (ws.session(); as ses) {
         <section>

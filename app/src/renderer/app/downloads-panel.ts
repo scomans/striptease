@@ -25,7 +25,8 @@ import { formatSize } from './install-ui';
 import { Endorsements } from './endorse';
 import { Nexus } from './nexus-service';
 import { Backend, Themes, Trpc } from './services';
-import { MenuAt } from './menu-at';
+import { ContextMenu, type MenuEntry } from './context-menu';
+import { DOWNLOAD_MENU } from './menu-catalogs';
 import { VirtualList } from './virtual-list';
 
 export interface DownloadDrag {
@@ -83,7 +84,7 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
 @Component({
   selector: 'st-downloads-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VirtualList, NgComponentOutlet, MenuAt],
+  imports: [VirtualList, NgComponentOutlet, ContextMenu],
   host: { '[style.width.px]': 'width()' },
   template: `
     <div class="grip" title="Drag to resize, double-click to reset" (pointerdown)="startResize($event)" (dblclick)="resetWidth()"></div>
@@ -209,38 +210,7 @@ const KIND_BADGE: Record<string, { text: string; title: string }> = {
       </div>
     }
     @if (menu(); as m) {
-      <div class="menu-backdrop" (mousedown)="menu.set(null)" (contextmenu)="$event.preventDefault(); menu.set(null)"></div>
-      <div class="menu" role="menu" [stMenuAt]="m">
-        @let n = m.files.length;
-        @let many = n > 1 ? ' (' + n + ')' : '';
-        <button role="menuitem" [disabled]="readOnly()" (click)="act(m, (m) => actions().install(m.files))">Install{{ many }}</button>
-        @if (m.row.modId && n === 1) {
-          <button role="menuitem" (click)="act(m, (m) => openPage(modPage(m.row)))">Open on Nexus</button>
-          @if (endorse.available()) {
-            <button
-              role="menuitem"
-              [disabled]="endorse.busy().has(m.row.modId)"
-              (click)="act(m, (m) => endorse.toggle(m.row.modId!, m.row.modName || label(m.row)))"
-            >
-              {{ endorse.endorsed(m.row.modId) ? 'Withdraw endorsement' : 'Endorse on Nexus' }}
-            </button>
-          }
-        }
-        <hr />
-        <div class="menu-head muted">Tags</div>
-        @for (t of tags(); track t.id) {
-          <button role="menuitem" (click)="act(m, (m) => toggleTag(m.files, t, !m.row.tags.includes(t.id)))">
-            <span><span class="dot" [style.background]="t.color || 'var(--st-color-fg-muted)'"></span> {{ t.name }}</span>
-            <span>{{ m.row.tags.includes(t.id) ? '✓' : '' }}</span>
-          </button>
-        }
-        <button role="menuitem" (click)="act(m, (m) => manageTags())">Manage tags…</button>
-        <hr />
-        <button role="menuitem" (click)="act(m, (m) => hide(m.files, !m.row.removed))">
-          {{ m.row.removed ? 'Show again' : 'Hide' }}{{ many }}
-        </button>
-        <button role="menuitem" class="danger" (click)="act(m, (m) => remove(m.files))">Delete to trash{{ many }}…</button>
-      </div>
+      <st-context-menu menuId="downloads" [entries]="menuEntries(m)" [at]="m" (closed)="menu.set(null)" />
     }
   `,
   styles: `
@@ -581,10 +551,54 @@ export class DownloadsPanel {
     this.menu.set({ x: e.clientX, y: e.clientY, row: d, files });
   }
 
-  /** Runs a menu entry with the menu's state (closes the menu first). */
-  act<T>(m: T, f: (m: T) => unknown) {
-    this.menu.set(null);
-    void f(m);
+  /** Context menu entries (layout from the settings). */
+  menuEntries(m: { row: DownloadRow; files: string[] }): MenuEntry[] {
+    const n = m.files.length;
+    const many = n > 1 ? ` (${n})` : '';
+    const group = (id: string) => DOWNLOAD_MENU.entries.find((e) => e.id === id)?.group;
+    const modId = m.row.modId;
+    return [
+      {
+        id: 'install',
+        label: `Install${many}`,
+        group: group('install'),
+        disabled: this.readOnly(),
+        run: () => this.actions().install(m.files),
+      },
+      {
+        id: 'nexus',
+        label: 'Open on Nexus',
+        group: group('nexus'),
+        hidden: !modId || n !== 1,
+        run: () => void this.openPage(this.modPage(m.row)),
+      },
+      {
+        id: 'endorse',
+        label: modId && this.endorse.endorsed(modId) ? 'Withdraw endorsement' : 'Endorse on Nexus',
+        group: group('endorse'),
+        hidden: !modId || n !== 1 || !this.endorse.available(),
+        disabled: !!modId && this.endorse.busy().has(modId),
+        run: () => modId && void this.endorse.toggle(modId, m.row.modName || this.label(m.row)),
+      },
+      {
+        id: 'tags',
+        label: 'Tags',
+        group: group('tags'),
+        children: this.tags().map((t) => ({
+          id: `tag:${t.id}`,
+          label: `${m.row.tags.includes(t.id) ? '✓ ' : ''}${t.name}`,
+          run: () => void this.toggleTag(m.files, t, !m.row.tags.includes(t.id)),
+        })),
+      },
+      { id: 'manageTags', label: 'Manage tags…', group: group('manageTags'), run: () => void this.manageTags() },
+      {
+        id: 'hide',
+        label: `${m.row.removed ? 'Show again' : 'Hide'}${many}`,
+        group: group('hide'),
+        run: () => void this.hide(m.files, !m.row.removed),
+      },
+      { id: 'delete', label: `Delete to trash${many}…`, group: group('delete'), danger: true, run: () => void this.remove(m.files) },
+    ];
   }
 
   async toggleTag(files: string[], t: DownloadTag, on: boolean) {

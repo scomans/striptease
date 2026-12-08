@@ -656,6 +656,10 @@ pub fn mod_details(handle: u32, index: u32) -> napi::Result<Json> {
             "installationFile": m.meta.installation_file,
             "repository": m.meta.repository,
             "hasMo2Notes": m.meta.has_notes,
+            "mo2Notes": if m.meta.has_notes { mo2_notes(&s.profile.instance.mod_path(&m.name)) } else { String::new() },
+            "endorsed": m.meta.endorsed,
+            "tracked": m.meta.tracked,
+            "categories": m.meta.categories,
         },
         "path": s.profile.instance.mod_path(&m.name).to_string_lossy(),
         "notes": annotation.map(|a| a.notes.as_str()).unwrap_or(""),
@@ -664,6 +668,71 @@ pub fn mod_details(handle: u32, index: u32) -> napi::Result<Json> {
         "overwrittenBy": peers(&conflicts.overwritten_by),
         "findings": findings,
     })))
+}
+
+/// MO2's own notes and comments of a mod (`meta.ini`), as plain text. MO2 stores notes
+/// as rich text (HTML); tags are dropped and line breaks kept.
+fn mo2_notes(mod_dir: &std::path::Path) -> String {
+    let Ok(bytes) = std::fs::read(mod_dir.join("meta.ini")) else {
+        return String::new();
+    };
+    let ini = striptease_core::qtini::QtIni::parse(&String::from_utf8_lossy(&bytes));
+    let mut out = Vec::new();
+    for key in ["comments", "notes"] {
+        let Some(v) = ini
+            .get("General", key)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        else {
+            continue;
+        };
+        out.push(if v.contains('<') {
+            html_text(v)
+        } else {
+            v.to_string()
+        });
+    }
+    out.join("\n\n")
+}
+
+/// Text of a small HTML fragment: tags removed, block ends as line breaks, the common
+/// entities decoded. The `<head>`/`<style>` part of Qt's rich text is skipped.
+fn html_text(html: &str) -> String {
+    let body = html
+        .find("<body")
+        .and_then(|i| html[i..].find('>').map(|j| &html[i + j + 1..]))
+        .unwrap_or(html);
+    let mut out = String::new();
+    let mut tag = String::new();
+    let mut in_tag = false;
+    for c in body.chars() {
+        match c {
+            '<' => {
+                in_tag = true;
+                tag.clear();
+            }
+            '>' if in_tag => {
+                in_tag = false;
+                let t = tag.trim_start_matches('/').to_ascii_lowercase();
+                if t.starts_with("br")
+                    || (tag.starts_with('/')
+                        && (t.starts_with('p') || t.starts_with("div") || t.starts_with("li")))
+                {
+                    out.push('\n');
+                }
+            }
+            _ if in_tag => tag.push(c),
+            _ => out.push(c),
+        }
+    }
+    out.replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+        .trim()
+        .to_string()
 }
 
 // ----- plugin list ---------------------------------------------------------------------
@@ -1088,5 +1157,16 @@ pub fn system_status(launcher_paths: Vec<String>) -> napi::Result<Json> {
     {
         let _ = launcher_paths;
         Ok(Json(json!({ "platform": std::env::consts::OS })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::html_text;
+
+    #[test]
+    fn mo2_rich_text_notes() {
+        let html = "<!DOCTYPE HTML><html><head><style>p {}</style></head><body><p>First &amp; best</p><p>second<br/>line</p></body></html>";
+        assert_eq!(html_text(html), "First & best\nsecond\nline");
     }
 }

@@ -234,6 +234,11 @@ export interface ModDetails {
     installationFile: string;
     repository: string;
     hasMo2Notes: boolean;
+    /** MO2's own notes and comments (plain text). */
+    mo2Notes: string;
+    endorsed: number | null;
+    tracked: number | null;
+    categories: number[];
   };
   path: string;
   notes: string;

@@ -508,7 +508,8 @@ export class PluginsPage {
   private anchor = 0;
   /** The next analysis came from an edit here: keep the scroll position. */
   private keepScroll = false;
-  private dragging: { names: string[]; startY: number; active: boolean; row: PluginRow; target: number | null } | null = null;
+  private dragging: { names: string[]; startY: number; y: number; active: boolean; row: PluginRow; target: number | null } | null = null;
+  private autoScroll?: ReturnType<typeof setInterval>;
   private readonly list = viewChild(VirtualList);
   readonly modes = MODES;
 
@@ -547,6 +548,7 @@ export class PluginsPage {
       if (this.ws.pluginFocus() && this.ws.analysis()) untracked(() => void this.apply(false));
     });
     this.destroyRef.onDestroy(() => {
+      clearInterval(this.autoScroll);
       window.removeEventListener('mousemove', this.onMove);
       window.removeEventListener('mouseup', this.onUp);
     });
@@ -684,7 +686,7 @@ export class PluginsPage {
     const keep = sel.has(p.name) && sel.size > 1;
     if (!keep) this.picked.set(new Set([p.name]));
     this.anchor = pos;
-    this.dragging = { names: keep ? [...sel] : [p.name], startY: e.clientY, active: false, row: p, target: null };
+    this.dragging = { names: keep ? [...sel] : [p.name], startY: e.clientY, y: e.clientY, active: false, row: p, target: null };
     window.addEventListener('mousemove', this.onMove);
     window.addEventListener('mouseup', this.onUp);
   }
@@ -692,18 +694,41 @@ export class PluginsPage {
   private readonly onMove = (e: MouseEvent) => {
     const d = this.dragging;
     if (!d) return;
+    d.y = e.clientY;
     if (!d.active) {
       if (Math.abs(e.clientY - d.startY) < 5 || !this.canDrag()) return;
       d.active = true;
+      // Keeps scrolling while the pointer rests near the top or bottom edge.
+      clearInterval(this.autoScroll);
+      this.autoScroll = setInterval(() => this.edgeScroll(), 30);
     }
+    this.place(e.clientY);
+  };
+
+  private edgeScroll() {
+    const d = this.dragging;
+    const el = this.list()?.scrollElement;
+    if (!d?.active || !el) return;
+    const r = el.getBoundingClientRect();
+    const edge = 32;
+    let dy = 0;
+    if (d.y < r.top + edge) dy = -Math.ceil((r.top + edge - d.y) / 2);
+    else if (d.y > r.bottom - edge) dy = Math.ceil((d.y - (r.bottom - edge)) / 2);
+    if (dy) {
+      el.scrollTop += dy;
+      this.place(d.y);
+    }
+  }
+
+  /** Drop line and target for the pointer at `y`. */
+  private place(y: number) {
+    const d = this.dragging;
     const list = this.list();
-    if (!list) return;
+    if (!d || !list) return;
     const el = list.scrollElement;
     const r = el.getBoundingClientRect();
-    if (e.clientY < r.top + 24) el.scrollTop -= 12;
-    else if (e.clientY > r.bottom - 24) el.scrollTop += 12;
     const h = this.themes.rowHeight();
-    const offset = Math.max(0, e.clientY - r.top + el.scrollTop);
+    const offset = Math.max(0, y - r.top + el.scrollTop);
     const n = this.cache.count();
     let pos = Math.min(n, Math.round(offset / h));
     const row = this.cache.rows()[pos];
@@ -713,9 +738,10 @@ export class PluginsPage {
     if (d.target === null) pos = n;
     const host = (el.closest('st-plugins-page') as HTMLElement).getBoundingClientRect();
     this.dropLine.set(r.top - host.top + pos * h - el.scrollTop);
-  };
+  }
 
   private readonly onUp = () => {
+    clearInterval(this.autoScroll);
     window.removeEventListener('mousemove', this.onMove);
     window.removeEventListener('mouseup', this.onUp);
     const d = this.dragging;

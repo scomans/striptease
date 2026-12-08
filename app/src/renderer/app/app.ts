@@ -5,6 +5,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  HostListener,
   type Type,
   computed,
   effect,
@@ -28,26 +29,11 @@ import { PluginsPage } from './plugins-page';
 import { Prefs } from './prefs';
 import { ProfilesDialog, type ProfilesData } from './profiles-dialog';
 import { Backend, Themes, Trpc } from './services';
+import { Shortcuts, ShortcutsHelp } from './shortcuts';
 import { SksePage } from './skse-page';
 import { Nexus } from './nexus-service';
 import { TerminalPanel } from './terminal-panel';
-import { type Page, Workspace } from './workspace';
-
-export const PAGES: { id: Page; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'mods', label: 'Mods' },
-  { id: 'plugins', label: 'Plugins' },
-  { id: 'data', label: 'Data' },
-  { id: 'archives', label: 'Archives' },
-  { id: 'saves', label: 'Saves' },
-  { id: 'skse', label: 'SKSE' },
-  { id: 'logs', label: 'Logs' },
-  { id: 'updates', label: 'Updates' },
-  { id: 'executables', label: 'Run' },
-  { id: 'tools', label: 'Tools' },
-  { id: 'overwrite', label: 'Overwrite' },
-  { id: 'changes', label: 'Changes' },
-];
+import { PAGES, type Page, Workspace } from './workspace';
 
 /** Pages loaded on first use (keeps the start bundle small). */
 const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
@@ -172,6 +158,18 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
           <button class="st-button primary" (click)="ws.page.set('changes')">Review</button>
         </div>
       }
+    }
+    @if (overwriteWarning(); as n) {
+      <div class="st-banner warn-overwrite">
+        The overwrite folder has {{ n }} {{ n === 1 ? 'entry' : 'entries' }}: files that tools or the game wrote. Move them into a mod, so
+        they do not override everything else.
+        <span class="st-spacer"></span>
+        <button class="st-button" (click)="ws.page.set('overwrite')">Show</button>
+        <button class="st-button ghost" title="Until the next start" (click)="overwriteDismissed.set(true)">Dismiss</button>
+        <button class="st-button ghost" title="Can be turned on again in the settings" (click)="prefs.update({ overwriteWarning: false })">
+          Do not warn again
+        </button>
+      </div>
     }
     @if (ws.editError()) {
       <div class="st-banner error">
@@ -356,6 +354,7 @@ export class App {
 
   readonly ws = inject(Workspace);
   readonly prefs = inject(Prefs);
+  private readonly shortcuts = inject(Shortcuts);
   /** Polls the download queue and NXM link results (links from the browser). */
   readonly nexus = inject(Nexus);
   readonly mode = signal<StartMode | null>(null);
@@ -390,6 +389,12 @@ export class App {
 
   /** Components of the pages in `LAZY` loaded so far. */
   readonly lazyPages = signal<Partial<Record<Page, Type<unknown>>>>({});
+  /** Entries in the overwrite folder (for the warning). */
+  readonly overwriteCount = signal(0);
+  readonly overwriteDismissed = signal(false);
+  readonly overwriteWarning = computed(() =>
+    this.prefs.overwriteWarning() && !this.overwriteDismissed() && this.ws.page() !== 'overwrite' ? this.overwriteCount() : 0,
+  );
   /** Mods with a known update (for hiding an idle Updates tab). */
   readonly updateCount = signal(0);
   /** Header tabs without the ones hidden in the settings (the open page stays visible). */
@@ -416,6 +421,12 @@ export class App {
       const s = this.session();
       this.ws.editSeq();
       if (s && this.prefs.hideIdleUpdates()) untracked(() => void this.loadUpdateCount(s.handle));
+    });
+    effect(() => {
+      const s = this.session();
+      this.ws.editSeq();
+      this.ws.page();
+      if (s && this.prefs.overwriteWarning()) untracked(() => void this.loadOverwriteCount(s.handle));
     });
     effect(() => {
       const s = this.session();
@@ -475,6 +486,55 @@ export class App {
     const info = await (await this.backend.ready).instanceInfo(s.instanceDir);
     const cur = this.session();
     if (cur?.handle === s.handle) this.session.set({ ...cur, profiles: info.profiles });
+  }
+
+  private async loadOverwriteCount(handle: number) {
+    try {
+      const entries = await (await this.backend.ready).overwriteEntries(handle, '');
+      if (this.session()?.handle === handle) this.overwriteCount.set(entries.length);
+    } catch {
+      this.overwriteCount.set(0);
+    }
+  }
+
+  /** Shortcuts that work on every page (PLAN Phase 8 "Keyboard shortcuts"). */
+  @HostListener('document:keydown', ['$event'])
+  globalKey(e: KeyboardEvent) {
+    const sc = this.shortcuts;
+    if (sc.matches('help', e)) {
+      e.preventDefault();
+      if (!document.querySelector('.cdk-overlay-container .st-dialog')) void this.dialogs.open(ShortcutsHelp);
+      return;
+    }
+    if (document.querySelector('.cdk-overlay-container .st-dialog') || !this.session()) return;
+    if (sc.matches('filter', e)) {
+      const field = document.querySelector<HTMLInputElement>('main [data-st-filter]');
+      if (field) {
+        e.preventDefault();
+        field.focus();
+        field.select();
+      }
+    } else if (sc.matches('terminal', e)) {
+      e.preventDefault();
+      this.ws.terminalOpen.update((o) => !o);
+    } else if (sc.matches('refresh', e)) {
+      e.preventDefault();
+      void this.reloadFromDisk();
+    } else if (sc.matches('tab.prev', e) || sc.matches('tab.next', e)) {
+      e.preventDefault();
+      const tabs = this.tabs();
+      const i = tabs.findIndex((t) => t.id === this.ws.page());
+      const next = tabs[(i + (sc.matches('tab.next', e) ? 1 : -1) + tabs.length) % tabs.length];
+      if (next) this.ws.page.set(next.id);
+    }
+  }
+
+  /** F5: reload the profile from disk (changes made outside the app). */
+  private async reloadFromDisk() {
+    const s = this.session();
+    if (!s) return;
+    const r = await this.ws.edit(async () => (await this.backend.ready).refreshSession(s.handle));
+    if (r) this.ws.afterEdit(r, 300);
   }
 
   private async loadUpdateCount(handle: number) {
