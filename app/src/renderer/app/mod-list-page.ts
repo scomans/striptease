@@ -471,15 +471,15 @@ interface MenuState {
             }
           </select>
           <button
-            class="st-button"
+            class="st-button filter-button"
             [class.primary]="activeChips().length"
             title="Quick filters: show mods with any of the selected properties"
+            aria-label="Filters"
             aria-haspopup="menu"
             [attr.aria-expanded]="!!filterMenu()"
             (click)="openFilterMenu($event)"
           >
             <span class="st-icon" style="--icon: var(--st-icon-filter)"></span>
-            Filters
             @if (activeChips().length) {
               <span class="filter-count">{{ activeChips().length }}</span>
             }
@@ -847,6 +847,9 @@ interface MenuState {
     .count {
       margin-left: var(--st-space-2);
       white-space: nowrap;
+    }
+    .filter-button {
+      padding: 0 var(--st-space-2);
     }
     .filter-count {
       min-width: 16px;
