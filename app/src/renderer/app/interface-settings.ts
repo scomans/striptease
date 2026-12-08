@@ -253,7 +253,13 @@ const ALWAYS = new Set(['overview', 'mods']);
       border-collapse: collapse;
     }
     td {
-      padding: 1px var(--st-space-2) 1px 0;
+      padding: 2px var(--st-space-4) 2px 0;
+    }
+    td:last-child {
+      padding-right: 0;
+    }
+    .order {
+      padding-right: var(--st-space-2);
     }
     .key {
       min-width: 140px;
