@@ -128,7 +128,9 @@ const STATE_ORDER: SkseState[] = [
               @for (d of dlls(); track d.mod + d.file) {
                 <tr>
                   <td [title]="d.file">{{ d.name }}</td>
-                  <td class="muted">{{ d.mod }}</td>
+                  <td class="muted">
+                    <button class="mod-link" title="Show this mod in the mod list" (click)="ws.showMod(d.mod)">{{ d.mod }}</button>
+                  </td>
                   <td [class]="tone(d.state)" [title]="d.reason ?? ''">{{ label(d.state) }}</td>
                   @if (r.target) {
                     <td [class]="d.targetState ? tone(d.targetState) : ''" [title]="d.targetReason ?? ''">
@@ -156,7 +158,8 @@ const STATE_ORDER: SkseState[] = [
                 <ul class="mods">
                   @for (m of r.brokenMods; track m.mod) {
                     <li>
-                      <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                      <button class="mod-link strong" title="Show this mod in the mod list" (click)="ws.showMod(m.mod)">{{ m.mod }}</button>
+                      <span class="muted mono">{{ m.dlls.join(', ') }}</span>
                       <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
                     </li>
                   }
@@ -167,7 +170,8 @@ const STATE_ORDER: SkseState[] = [
                 <ul class="mods">
                   @for (m of r.breakingMods; track m.mod) {
                     <li>
-                      <strong>{{ m.mod }}</strong> <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                      <button class="mod-link strong" title="Show this mod in the mod list" (click)="ws.showMod(m.mod)">{{ m.mod }}</button>
+                      <span class="muted mono">{{ m.dlls.join(', ') }}</span>
                       <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
                     </li>
                   } @empty {
@@ -312,6 +316,20 @@ const STATE_ORDER: SkseState[] = [
       max-width: 520px;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    .mod-link {
+      all: unset;
+      cursor: pointer;
+      color: inherit;
+    }
+    .mod-link:hover,
+    .mod-link:focus-visible {
+      color: var(--st-color-accent);
+      text-decoration: underline;
+    }
+    .mod-link.strong {
+      font-weight: 600;
+      color: var(--st-color-fg);
     }
     .bad {
       color: var(--st-color-danger);

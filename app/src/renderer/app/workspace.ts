@@ -69,6 +69,8 @@ export class Workspace {
   readonly pluginFocus = signal<{ names: string[] } | null>(null);
   /** Flag mask the mod list should apply when it is shown next. */
   readonly modFlagRequest = signal<{ flags: number } | null>(null);
+  /** Mod the mod list should scroll to and select when it is shown next. */
+  readonly modFocus = signal<{ name: string } | null>(null);
   readonly terminalOpen = signal(false);
   readonly terminalRequest = signal<TerminalRequest | null>(null);
   readonly cli = signal<CliStatus | null>(null);
@@ -231,6 +233,12 @@ export class Workspace {
     this.page.set('mods');
   }
 
+  /** Switches to the mod list with the named mod scrolled into view and selected. */
+  showMod(name: string): void {
+    this.modFocus.set({ name });
+    this.page.set('mods');
+  }
+
   /**
    * Opens the terminal in the instance folder. With `claudeCommand` (e.g.
    * `/check-after-update`), writes the project files first and starts Claude Code with it.
@@ -265,6 +273,7 @@ export class Workspace {
     this.analysisError.set('');
     this.page.set('overview');
     this.modFlagRequest.set(null);
+    this.modFocus.set(null);
   }
 }
 

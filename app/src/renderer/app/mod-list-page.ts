@@ -1185,6 +1185,15 @@ export class ModListPage implements AfterViewInit {
         void this.applyFilter();
       });
     });
+    // Jump requests from other pages (e.g. the SKSE report).
+    effect(() => {
+      const req = this.ws.modFocus();
+      if (!req) return;
+      untracked(() => {
+        this.ws.modFocus.set(null);
+        void this.jumpToName(req.name);
+      });
+    });
     effect(() => {
       if (this.ws.analysis()) untracked(() => void this.applyFilter(false));
     });
@@ -1568,6 +1577,13 @@ export class ModListPage implements AfterViewInit {
   async openJump() {
     const index = await this.dialogs.open<number>(JumpDialog, { handle: this.session().handle });
     if (index !== undefined) await this.jumpTo(index);
+  }
+
+  private async jumpToName(name: string) {
+    const client = await this.api();
+    const rows = await client.jumpCandidates(this.session().handle, name, 50);
+    const row = rows.find((r) => r.name === name);
+    if (row) await this.jumpTo(row.index);
   }
 
   /** Scrolls to a mod (expanding its separators; a filter that hides it is cleared). */
