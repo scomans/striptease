@@ -446,7 +446,10 @@ mod tests {
         let ow = tmp.path().join("overwrite");
         let logs = list_logs(&log_dirs(Some(&my_games), &ow), &dlls());
         assert_eq!(logs.len(), 4);
-        assert!(logs.iter().any(|l| l.name == "MCMHelper.log" && l.kind == LogKind::Skse));
+        assert!(
+            logs.iter()
+                .any(|l| l.name == "MCMHelper.log" && l.kind == LogKind::Skse)
+        );
         let pe = logs.iter().find(|l| l.name.starts_with("po3")).unwrap();
         assert_eq!(pe.kind, LogKind::Skse);
         assert_eq!(pe.r#mod.as_deref(), Some("Papyrus Extender"));
