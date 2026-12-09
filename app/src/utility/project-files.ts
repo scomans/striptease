@@ -139,15 +139,15 @@ the mods with the most conflicts).
 `;
 
 const PLACE_NEW_MODS = `---
-description: Sort freshly installed mods into the mod list (priority and separator)
+description: Sort mods into the mod list (separator and priority)
 argument-hint: "<mod names, each in double quotes>"
 ---
-The user just installed these mods and asked you to sort them into the existing mod
-list: $ARGUMENTS
+The user asked you to sort these mods into the existing mod list (freshly installed, or
+picked in the mod list): $ARGUMENTS
 
 1. \`instance_summary\` for the setup goals; \`list_mods\` to see the separators and
-   the order around where the new mods landed.
-2. For each new mod: \`mod_details\` (what it is, its plugins, notes, Nexus category)
+   the order around where the mods sit now.
+2. For each of these mods: \`mod_details\` (what it is, its plugins, notes, Nexus category)
    and \`file_conflicts\` (which installed mods share files with it).
 3. Decide where it belongs:
    - the separator that fits its kind (look at what the other mods under each

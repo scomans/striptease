@@ -12,6 +12,7 @@ export const MOD_MENU: MenuCatalog = {
     { id: 'info', label: 'Information…', group: 'info' },
     { id: 'categories', label: 'Categories…', group: 'info' },
     { id: 'move', label: 'Move to…', group: 'move' },
+    { id: 'claudePlace', label: 'Sort in with Claude', group: 'move' },
     { id: 'pin', label: 'Pin / Unpin', group: 'view' },
     { id: 'focus', label: 'Focus on selection', group: 'view' },
     { id: 'sepAbove', label: 'New separator above…', group: 'separators' },

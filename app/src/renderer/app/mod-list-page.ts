@@ -1558,6 +1558,20 @@ export class ModListPage implements AfterViewInit {
     await this.edited((c, h) => c.renameMod(h, row.index, name), true);
   }
 
+  /** Names of the managed mods among the rows (no separators, no unmanaged entries). */
+  private placeable(indices: number[]): string[] {
+    return indices
+      .map((i) => this.rowByIndex(i))
+      .filter((r): r is ModRow => !!r && !r.separator && r.state !== 'Unmanaged')
+      .map((r) => r.name);
+  }
+
+  /** Lets Claude Code sort the selected mods into the list (one change set). */
+  claudePlace(indices: number[]) {
+    const names = this.placeable(indices);
+    if (names.length) void this.ws.runInTerminal('/place-new-mods ' + names.map((n) => `"${n}"`).join(' '));
+  }
+
   async remove(indices: number[]) {
     await this.removeMods(indices);
     void this.installer.refreshReview();
@@ -2013,6 +2027,13 @@ export class ModListPage implements AfterViewInit {
       e('info', 'Information…', () => this.openInfo(row), { kbd: k('info'), hidden: row.separator || n !== 1 }),
       e('categories', `Categories…${many}`, () => this.openCategories(m.indices), { disabled: ro, hidden: !mod && n === 1 }),
       e('move', 'Move to…', () => this.moveTo(m.indices), { disabled: ro || !this.canMove(), kbd: 'separator, group, priority' }),
+      e('claudePlace', `Sort in with Claude${many}`, () => this.claudePlace(m.indices), {
+        claude: true,
+        disabled: ro || this.ws.cli()?.found === false,
+        hidden: !this.placeable(m.indices).length,
+        title:
+          'Opens the terminal: Claude Code proposes the separator and priority for these mods (by their file conflicts) as a change set (/place-new-mods). You approve it on the Changes page.',
+      }),
       e('pin', row.pinned ? 'Unpin' : 'Pin', () => this.togglePin(row), { kbd: k('pin') }),
       e('focus', 'Focus on selection', () => this.focusOn(m.indices), { kbd: k('focus') }),
       e('sepAbove', 'New separator above…', () => this.newSeparator(m, false, false), { disabled: ro }),
