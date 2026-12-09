@@ -207,6 +207,10 @@ export interface PluginInfo {
   wins: number;
   loses: number;
   error: string | null;
+  /** ESL-flagged with own records outside the light range. */
+  eslOutOfRange: boolean;
+  /** Overrides of records a master does not define (patch older than a compacted master). */
+  staleMasterRefs: { master: string; records: number; examples: string[] }[];
 }
 
 export interface PluginDetails {

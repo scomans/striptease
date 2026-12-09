@@ -757,6 +757,10 @@ pub struct PluginRow {
     pub missing_masters: u32,
     pub late_masters: u32,
     pub esl_eligible: bool,
+    /// ESL-flagged with own records outside the light range.
+    pub esl_out_of_range: bool,
+    /// Overrides of records a master does not define (patch older than a compacted master).
+    pub stale_master_refs: u32,
     pub problem: bool,
     pub error: Option<String>,
     /// Worst LOOT entry: `info`, `warning` or `error`.
@@ -799,6 +803,8 @@ fn make_plugin_rows(a: &ProfileAnalysis, indices: &[u32]) -> Vec<PluginRow> {
                 missing_masters: p.missing_masters.len() as u32,
                 late_masters: p.late_masters.len() as u32,
                 esl_eligible: !p.is_light && p.esl_eligible,
+                esl_out_of_range: p.esl_out_of_range,
+                stale_master_refs: p.stale_master_refs.iter().map(|x| x.records).sum(),
                 problem: p.has_problem(),
                 error: p.error.clone(),
                 loot: lp.and_then(|l| l.worst()).map(|w| severity(w).to_string()),

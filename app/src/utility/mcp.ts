@@ -196,7 +196,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       title: 'List plugins',
       description:
         'Plugins in load order with flags (master, light), record counts and conflicts. mode: all, active, problems ' +
-        '(missing/late masters, unreadable), loot (LOOT warnings/errors or dirty), conflicts (loses records to later ' +
+        '(missing/late masters, unreadable, ESL flag with records outside the light range, overrides of records a ' +
+        'master does not define: a patch made before its master was compacted), loot (LOOT warnings/errors or dirty), conflicts (loses records to later ' +
         'plugins), eslEligible (could be ESL-flagged).',
       inputSchema: {
         instanceDir,
@@ -220,6 +221,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       title: 'Plugin details and record conflicts',
       description:
         'One plugin: header (masters, flags, author, description), missing/late masters, record counts, ' +
+        'ESL problems (eslOutOfRange, staleMasterRefs with example FormIDs), ' +
         'which plugins it overrides and which override it (shared records), and its LOOT entry.',
       inputSchema: { instanceDir, profile, name: z.string().describe('Plugin file name, e.g. "Skyrim.esm"') },
     },

@@ -70,6 +70,22 @@ pub struct PluginInfo {
     /// Of those: a later plugin replaces this plugin's version.
     pub loses: u32,
     pub error: Option<String>,
+    /// Light (ESL) although its own records lie outside the light range: the game
+    /// renumbers or drops them (PLAN Phase 9, ESL doctor).
+    pub esl_out_of_range: bool,
+    /// Masters this plugin overrides records of that the master does not define (outside
+    /// its own FormID range): typically a patch made before the master was compacted.
+    pub stale_master_refs: Vec<StaleMasterRefs>,
+}
+
+/// Overrides of records a master does not define.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaleMasterRefs {
+    pub master: String,
+    pub records: u32,
+    /// The first few FormIDs, as the plugin writes them (`0xIIOOOOOO`).
+    pub examples: Vec<String>,
 }
 
 impl PluginInfo {
@@ -78,7 +94,9 @@ impl PluginInfo {
             && (self.missing_file
                 || !self.missing_masters.is_empty()
                 || !self.late_masters.is_empty()
-                || self.error.is_some())
+                || self.error.is_some()
+                || self.esl_out_of_range
+                || !self.stale_master_refs.is_empty())
     }
 }
 
@@ -255,9 +273,56 @@ pub fn analyze(inputs: &[PluginInput], cache_path: Option<&Path>) -> PluginAnaly
                 wins: 0,
                 loses: 0,
                 error,
+                esl_out_of_range: scan.is_some() && is_light && !s.new_ids_fit_esl(),
+                stale_master_refs: Vec::new(),
             }
         })
         .collect();
+
+    // ESL doctor: overrides pointing at records a master does not define. A master's own
+    // records lie in [new_min, new_max]; an override outside that range cannot exist in
+    // it (compacting a master moves its FormIDs, older patches keep the old ones).
+    let own_range: HashMap<String, (u32, u32, u32)> = inputs
+        .iter()
+        .zip(&scans)
+        .filter_map(|(input, scan)| match scan {
+            Some(Ok(s)) => Some((
+                input.name.to_lowercase(),
+                (s.new_records, s.new_min, s.new_max),
+            )),
+            _ => None,
+        })
+        .collect();
+    for (i, scan) in scans.iter().enumerate() {
+        let Some(Ok(s)) = scan else { continue };
+        let mut stale: Vec<StaleMasterRefs> = Vec::new();
+        for &fid in &s.overrides {
+            let Some(master) = s.masters.get((fid >> 24) as usize) else {
+                continue;
+            };
+            let Some(&(count, lo, hi)) = own_range.get(&master.to_lowercase()) else {
+                continue;
+            };
+            let id = fid & 0x00FF_FFFF;
+            if count > 0 && (lo..=hi).contains(&id) {
+                continue;
+            }
+            match stale.iter_mut().find(|x| x.master == *master) {
+                Some(x) => {
+                    x.records += 1;
+                    if x.examples.len() < 5 {
+                        x.examples.push(format!("{fid:08X}"));
+                    }
+                }
+                None => stale.push(StaleMasterRefs {
+                    master: master.clone(),
+                    records: 1,
+                    examples: vec![format!("{fid:08X}")],
+                }),
+            }
+        }
+        plugins[i].stale_master_refs = stale;
+    }
 
     // Conflicts: pack (master id, object id, plugin index) into one u64 per override of
     // an active plugin, sort, and walk runs of equal records.
@@ -437,6 +502,66 @@ mod tests {
         let r2 = analyze(&inputs, Some(&cache));
         assert_eq!((r2.stats.scanned, r2.stats.cached), (0, 5));
         assert_eq!(r2.stats.conflicted_records, 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn esl_doctor() {
+        let dir =
+            std::env::temp_dir().join(format!("striptease-esl-doctor-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, bytes: Vec<u8>| {
+            let p = dir.join(name);
+            fs::write(&p, bytes).unwrap();
+            p
+        };
+        // The master was compacted: its records are 0x800–0x805 now.
+        let master = write("Master.esm", plugin(&[], 1, 1.7, &[0x800, 0x805]));
+        // ESL flag (0x200), but its own record 0x1000 is outside the light range.
+        let light = write(
+            "Light.esp",
+            plugin(&["Master.esm"], 0x200, 1.7, &[0x0100_1000]),
+        );
+        let fine = write(
+            "Fine.esp",
+            plugin(&["Master.esm"], 0x200, 1.7, &[0x0100_0900]),
+        );
+        // Made before the compaction: 0x012345 no longer exists in the master.
+        let patch = write(
+            "Patch.esp",
+            plugin(&["Master.esm"], 0, 1.7, &[0x0000_0803, 0x0001_2345]),
+        );
+        let input = |name: &str, path: PathBuf| PluginInput {
+            name: name.into(),
+            path: Some(path),
+            active: true,
+            implicit: false,
+            origin: None,
+        };
+        let r = analyze(
+            &[
+                input("Master.esm", master),
+                input("Light.esp", light),
+                input("Fine.esp", fine),
+                input("Patch.esp", patch),
+            ],
+            None,
+        );
+        let light = r.find("Light.esp").unwrap();
+        assert!(light.esl_out_of_range && light.has_problem());
+        assert!(!r.find("Fine.esp").unwrap().esl_out_of_range);
+        let patch = r.find("Patch.esp").unwrap();
+        assert_eq!(
+            patch.stale_master_refs,
+            [StaleMasterRefs {
+                master: "Master.esm".into(),
+                records: 1,
+                examples: vec!["00012345".into()],
+            }]
+        );
+        assert!(patch.has_problem());
+        assert!(r.find("Master.esm").unwrap().stale_master_refs.is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 }

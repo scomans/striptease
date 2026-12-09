@@ -930,6 +930,10 @@ export interface PluginRow {
   missingMasters: number
   lateMasters: number
   eslEligible: boolean
+  /** ESL-flagged with own records outside the light range. */
+  eslOutOfRange: boolean
+  /** Overrides of records a master does not define (patch older than a compacted master). */
+  staleMasterRefs: number
   problem: boolean
   error?: string
   /** Worst LOOT entry: `info`, `warning` or `error`. */

@@ -152,15 +152,18 @@ impl PluginScan {
     /// SSE accepts object ids 0x800–0xFFF; header version 1.71 (game 1.6.1130+) also
     /// allows 0x000–0x7FF.
     pub fn esl_eligible(&self) -> bool {
-        if self.new_records == 0 {
-            return true;
-        }
+        self.new_records == 0 || self.new_ids_fit_esl()
+    }
+
+    /// The plugin's own records lie in the range a light plugin may use (0x800–0xFFF, from
+    /// header 1.71 on 0x000–0xFFF).
+    pub fn new_ids_fit_esl(&self) -> bool {
         let low = if self.header_version >= 1.705 {
             0
         } else {
             0x800
         };
-        self.new_min >= low && self.new_max <= 0xFFF
+        self.new_records == 0 || (self.new_min >= low && self.new_max <= 0xFFF)
     }
 }
 

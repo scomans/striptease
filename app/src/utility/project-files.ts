@@ -57,6 +57,10 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   is old) gives candidates, changelog, warning signs and risk. Propose updates as
   \`updateMod\` operations in a change set; they always wait for the user's approval.
   Never ask for, read or handle the user's Nexus API key; downloads go through the app.
+- Broken ESL conversions: \`list_plugins\` with mode \`problems\`, then \`plugin_details\`
+  (\`eslOutOfRange\`: ESL flag but records outside 0x800–0xFFF; \`staleMasterRefs\`: the patch
+  overrides records its master no longer has, usually because the master was compacted
+  after the patch was made: the patch needs an update or a rebuild).
 - Record conflicts: \`record_conflicts\` (which plugins really change the same records)
   and \`record_diff\` (what differs in one record) before judging a plugin conflict.
 - Crashes and SKSE problems: \`skse_logs\`, \`read_log\`, \`crash_log_summary\`. A DLL at

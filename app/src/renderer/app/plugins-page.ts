@@ -309,6 +309,18 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
               }
             </ul>
             <p class="muted small">{{ d.info.records }} records: {{ d.info.newRecords }} new, {{ d.info.overrides }} overrides</p>
+            @if (d.info.eslOutOfRange) {
+              <p class="bad small">
+                ESL-flagged, but its own records lie outside the light range (0x800–0xFFF): the game misreads them. Remove the ESL flag or
+                compact the plugin in xEdit first.
+              </p>
+            }
+            @for (x of d.info.staleMasterRefs; track x.master) {
+              <p class="bad small" [title]="'For example ' + x.examples.join(', ')">
+                Overrides {{ x.records }} record(s) that {{ x.master }} does not have. Usually the master was compacted after this patch was
+                made; the patch needs an update for the current version of {{ x.master }}.
+              </p>
+            }
           </div>
           <div>
             <h3>Overrides ({{ d.overrides.length }})</h3>
@@ -941,11 +953,19 @@ export class PluginsPage {
     if (p.error) return 'unreadable';
     if (p.missingMasters) return 'missing master';
     if (p.lateMasters) return 'late master';
+    if (p.eslOutOfRange) return 'ESL out of range';
+    if (p.staleMasterRefs) return 'stale master refs';
     return 'problem';
   }
 
   problemTitle(p: PluginRow): string {
-    return p.error ?? `${p.missingMasters} missing, ${p.lateMasters} late master(s)`;
+    if (p.error) return p.error;
+    const parts: string[] = [];
+    if (p.missingMasters || p.lateMasters) parts.push(`${p.missingMasters} missing, ${p.lateMasters} late master(s)`);
+    if (p.eslOutOfRange) parts.push('ESL-flagged, but its own records lie outside the light range (0x800–0xFFF)');
+    if (p.staleMasterRefs)
+      parts.push(`${p.staleMasterRefs} override(s) of records its masters do not have (made before a master was compacted?)`);
+    return parts.join('\n');
   }
 
   async select(p: PluginRow) {
