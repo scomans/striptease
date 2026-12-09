@@ -1000,8 +1000,16 @@ pub fn plugin_details(handle: u32, index: u32) -> napi::Result<Json> {
             .collect::<Vec<_>>()
     };
     let loot = loot_by_name(&a);
+    let dependents: Vec<&str> = a
+        .plugins
+        .plugins
+        .iter()
+        .filter(|p| p.masters.iter().any(|m| m.eq_ignore_ascii_case(&info.name)))
+        .map(|p| p.name.as_str())
+        .collect();
     Ok(Json(json!({
         "info": info,
+        "dependents": dependents,
         "overrides": pairs(&a.plugins.overrides[i]),
         "overriddenBy": pairs(&a.plugins.overridden_by[i]),
         "loot": loot.get(&info.name.to_lowercase()),

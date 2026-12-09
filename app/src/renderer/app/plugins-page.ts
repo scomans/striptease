@@ -86,6 +86,61 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
     @for (w of status()?.warnings ?? []; track w) {
       <div class="st-banner warnbar">{{ w }}</div>
     }
+    @if (status(); as st) {
+      @if (st.missingMasterPlugins.length) {
+        <div class="st-banner warnbar">
+          <span
+            [title]="
+              st.missingMasterPlugins.join(
+                '
+'
+              )
+            "
+            >{{ st.missingMasterPlugins.length }} active plugin(s) need a master that is not loaded; the game crashes on start.</span
+          >
+          <span class="st-spacer"></span>
+          <button
+            class="st-button"
+            [disabled]="readOnly()"
+            title="Switches them off (and the plugins that depend on them). They are remembered and can be switched on again once their masters are back."
+            (click)="disableMissingMasters()"
+          >
+            Switch them off
+          </button>
+        </div>
+      }
+      @if (st.switchedOff.length) {
+        <div class="st-banner">
+          <span
+            [title]="
+              st.switchedOff.join(
+                '
+'
+              )
+            "
+            >{{ st.switchedOff.length }} plugin(s) were switched off for missing masters{{
+              st.restorable.length ? '; ' + st.restorable.length + ' can be switched on again.' : '.'
+            }}</span
+          >
+          <span class="st-spacer"></span>
+          <button
+            class="st-button"
+            [disabled]="readOnly() || !st.restorable.length"
+            [title]="
+              st.restorable.length
+                ? st.restorable.join(
+                    '
+'
+                  )
+                : 'Their masters are still missing'
+            "
+            (click)="restoreMissingMasters()"
+          >
+            Switch back on
+          </button>
+        </div>
+      }
+    }
     @if (preview(); as pv) {
       <div class="st-banner preview">
         @if (pv.moved) {
@@ -132,6 +187,9 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
               class="cols row"
               [class.inactive]="!p.active"
               [class.selected]="p.index === selected()?.info?.index || picked().has(p.name)"
+              [class.is-master]="related().masters.has(p.name.toLowerCase())"
+              [class.is-dependent]="related().dependents.has(p.name.toLowerCase())"
+              [attr.title]="relationTitle(p)"
               tabindex="0"
               (mousedown)="down($event, p, i)"
               (keydown.enter)="select(p)"
@@ -232,6 +290,12 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
         <div class="cols3">
           <div>
             <h3>Masters ({{ d.info.masters.length }})</h3>
+            @if (d.info.masters.length || d.dependents.length) {
+              <p class="muted small">
+                In the list: <span class="legend-master"></span>masters · <span class="legend-dependent"></span
+                >{{ d.dependents.length }} plugin(s) that need this one
+              </p>
+            }
             <ul>
               @for (m of d.info.masters; track m) {
                 <li [class.bad]="d.info.missingMasters.includes(m) || d.info.lateMasters.includes(m)">
@@ -441,6 +505,29 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
     .row.selected {
       background: var(--st-color-selection);
     }
+    /* Masters and dependents of the selected plugin (PLAN Phase 9). */
+    .row.is-master {
+      box-shadow: inset 3px 0 0 var(--st-color-info);
+      background: color-mix(in srgb, var(--st-color-info) 12%, transparent);
+    }
+    .row.is-dependent {
+      box-shadow: inset 3px 0 0 var(--st-color-warning);
+      background: color-mix(in srgb, var(--st-color-warning) 12%, transparent);
+    }
+    .legend-master,
+    .legend-dependent {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      margin-right: 3px;
+      vertical-align: -1px;
+    }
+    .legend-master {
+      background: var(--st-color-info);
+    }
+    .legend-dependent {
+      background: var(--st-color-warning);
+    }
     .c-idx,
     .c-rec {
       text-align: right;
@@ -549,6 +636,14 @@ export class PluginsPage {
   readonly text = signal('');
   readonly mode = signal<PluginFilterMode>('active');
   readonly selected = signal<PluginDetails | null>(null);
+  /** Direct masters and dependents of the selected plugin (lowercase), highlighted in the list. */
+  readonly related = computed(() => {
+    const d = this.selected();
+    return {
+      masters: new Set((d?.info.masters ?? []).map((m) => m.toLowerCase())),
+      dependents: new Set((d?.dependents ?? []).map((m) => m.toLowerCase())),
+    };
+  });
   /** Real (content) conflicts of the selected plugin, on request. */
   readonly real = signal<{
     plugin: string;
@@ -675,6 +770,14 @@ export class PluginsPage {
     // Optimistic: show the new state until the analysis has the real one.
     this.cache.rows.update((rows) => rows.map((r) => (r && names.includes(r.name) && !r.implicit ? { ...r, active } : r)));
     return this.run(async (h) => (await this.backend.ready).setPluginsActive(h, names, active));
+  }
+
+  disableMissingMasters() {
+    return this.run(async (h) => (await this.backend.ready).disableMissingMasterPlugins(h));
+  }
+
+  restoreMissingMasters() {
+    return this.run(async (h) => (await this.backend.ready).restoreMissingMasterPlugins(h));
   }
 
   async lootPreview() {
@@ -824,6 +927,14 @@ export class PluginsPage {
   setMode(m: PluginFilterMode) {
     this.mode.set(m);
     void this.apply();
+  }
+
+  relationTitle(p: PluginRow): string | null {
+    const name = this.selected()?.info.name;
+    const key = p.name.toLowerCase();
+    if (this.related().masters.has(key)) return `Master of ${name}`;
+    if (this.related().dependents.has(key)) return `Needs ${name} as a master`;
+    return null;
   }
 
   problemLabel(p: PluginRow): string {

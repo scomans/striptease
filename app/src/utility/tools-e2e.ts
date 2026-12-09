@@ -14,11 +14,11 @@ import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-import type { Executable, ToolArchive, ToolDotnet, ToolRun, ToolsInfo } from '../shared/backend-api';
+import type { Executable, PluginDetails, PluginStatus, ToolArchive, ToolDotnet, ToolRun, ToolsInfo } from '../shared/backend-api';
 import * as changes from './changes';
 import { startMcpServer } from './mcp';
 import { native } from './native';
-import { openUiSession } from './sessions';
+import { analyze, openUiSession } from './sessions';
 import { zip } from './test-zip';
 import * as tools from './tools';
 
@@ -96,9 +96,9 @@ write(
   join(dir, 'ModOrganizer.ini'),
   `[General]\ngameName=Skyrim Special Edition\ngamePath=@ByteArray(${game})\nselected_profile=@ByteArray(Default)\n`,
 );
-write(join(dir, 'profiles', 'Default', 'modlist.txt'), '+SSEEdit\n+Loose\n+Patch\n+Base\n');
-write(join(dir, 'profiles', 'Default', 'plugins.txt'), '# test\n*Base.esp\n*Patch.esp\n*Loose.esp\n');
-write(join(dir, 'profiles', 'Default', 'loadorder.txt'), 'Skyrim.esm\nBase.esp\nPatch.esp\nLoose.esp\n');
+write(join(dir, 'profiles', 'Default', 'modlist.txt'), '+Orphan\n+SSEEdit\n+Loose\n+Patch\n+Base\n');
+write(join(dir, 'profiles', 'Default', 'plugins.txt'), '# test\n*Base.esp\n*Patch.esp\n*Loose.esp\n*Orphan.esp\n*Child.esp\n');
+write(join(dir, 'profiles', 'Default', 'loadorder.txt'), 'Skyrim.esm\nBase.esp\nPatch.esp\nLoose.esp\nOrphan.esp\nChild.esp\n');
 mkdirSync(join(dir, 'overwrite'), { recursive: true });
 const base = plugin(['Skyrim.esm'], 0, [
   [0x000800, 'Iron', 8],
@@ -113,6 +113,10 @@ write(join(mods, 'Patch', 'Patch.esp'), patch);
 write(join(mods, 'Loose', 'Loose.esp'), plugin(['Skyrim.esm'], 0, [[0x01000a00, 'Small', 1]]));
 write(join(mods, 'Loose', 'textures', 'loose', 'a.dds'), 'DDS a');
 write(join(mods, 'Loose', 'meshes', 'loose', 'b.nif'), 'NIF b');
+// A plugin whose master is not active, and one that only needs that plugin (PLAN Phase 9).
+write(join(mods, 'Orphan', 'Gone.esm'), plugin([], 1, []));
+write(join(mods, 'Orphan', 'Orphan.esp'), plugin(['Skyrim.esm', 'Gone.esm'], 0, []));
+write(join(mods, 'Orphan', 'Child.esp'), plugin(['Orphan.esp'], 0, []));
 // xEdit, installed as a mod: only its name matters to the fake launcher.
 write(join(mods, 'SSEEdit', 'SSEEdit.exe'), 'MZ');
 
@@ -213,6 +217,28 @@ async function main() {
   };
   const p = rc.conflicts.find((c) => c.plugin === 'Patch.esp');
   check('real conflict Base.esp ↔ Patch.esp (1 differing, 1 identical)', p?.differing === 1 && p?.identical === 1, rc);
+
+  // Plugins with missing masters: switched off (cascading), restored once the master is back.
+  await analyze(ui.handle, true);
+  const status = () => native.pluginStatus(ui.handle) as PluginStatus;
+  let st = status();
+  check('missing masters found, cascading', st.missingMasterPlugins.join() === 'Orphan.esp,Child.esp', st);
+  const baseIdx = native.pluginIndex(ui.handle, 'Base.esp');
+  const det = native.pluginDetails(ui.handle, baseIdx ?? 0) as PluginDetails;
+  check('Patch.esp listed as a dependent of Base.esp', det.dependents.join() === 'Patch.esp', det.dependents);
+  check('switched off', native.disableMissingMasterPlugins(ui.handle) === 2);
+  await analyze(ui.handle, true);
+  st = status();
+  check('remembered, not restorable yet', !st.missingMasterPlugins.length && st.switchedOff.length === 2 && !st.restorable.length, st);
+  check('restore does nothing while the master is off', native.restoreMissingMasterPlugins(ui.handle) === 0);
+  native.setPluginsActive(ui.handle, ['Gone.esm'], true);
+  await analyze(ui.handle, true);
+  st = status();
+  check('restorable once the master is back', st.restorable.join() === 'Orphan.esp,Child.esp', st);
+  check('restored', native.restoreMissingMasterPlugins(ui.handle) === 2);
+  await analyze(ui.handle, true);
+  st = status();
+  check('nothing remembered after restoring', !st.switchedOff.length && !st.missingMasterPlugins.length, st);
 
   // Installing a tool from its downloaded archive (tools folder, Run page).
   const dyn = join(root, 'DynDOLOD 3.00-68518-3-00.zip');

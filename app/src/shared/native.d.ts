@@ -280,6 +280,12 @@ export interface DetectedGame {
 export declare function detectGames(): Promise<DetectedGame[]>
 
 /**
+ * Switches off every active plugin with a missing master, and the plugins that only lose
+ * a master through that; remembers them for `restore_missing_master_plugins`.
+ */
+export declare function disableMissingMasterPlugins(handle: number): number
+
+/**
  * Downloads Microsoft's newest installer for a framework's major version (checked against
  * the SHA-512 of the release metadata) and returns its path. Running it in the prefix is
  * up to the caller (`striptease-launch prefix-run`).
@@ -1045,6 +1051,12 @@ export declare function removeSessionWhiteouts(handle: number, paths: Array<stri
 export declare function renameMod(handle: number, index: number, newName: string): Promise<EditResult>
 
 export declare function renameProfile(dir: string, from: string, to: string): void
+
+/**
+ * Switches the remembered plugins back on whose masters are loaded again; the others
+ * stay remembered.
+ */
+export declare function restoreMissingMasterPlugins(handle: number): number
 
 /** Which parts of a snapshot to restore. */
 export interface RestoreParts {

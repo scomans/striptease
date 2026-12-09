@@ -112,9 +112,127 @@ pub fn parse_ccc(text: &str) -> Vec<String> {
     parse_loadorder_txt(text)
 }
 
+/// A plugin as the missing-master check sees it.
+#[derive(Debug, Clone)]
+pub struct MasterCheck {
+    pub name: String,
+    pub active: bool,
+    pub implicit: bool,
+    /// The file exists (in the data folder or a mod).
+    pub present: bool,
+    pub masters: Vec<String>,
+}
+
+fn loaded(plugins: &[MasterCheck]) -> HashSet<String> {
+    plugins
+        .iter()
+        .filter(|p| p.active && p.present)
+        .map(|p| p.name.to_lowercase())
+        .collect()
+}
+
+/// Active plugins to switch off because a master is not loaded, including those that only
+/// lose a master through that (PLAN Phase 9, missing master toggle). In load order.
+pub fn plugins_with_missing_masters(plugins: &[MasterCheck]) -> Vec<String> {
+    let mut on = loaded(plugins);
+    let mut off = HashSet::new();
+    loop {
+        let before = off.len();
+        for p in plugins {
+            let key = p.name.to_lowercase();
+            if p.implicit || !p.active || off.contains(&key) {
+                continue;
+            }
+            if p.masters.iter().any(|m| !on.contains(&m.to_lowercase())) {
+                on.remove(&key);
+                off.insert(key);
+            }
+        }
+        if off.len() == before {
+            break;
+        }
+    }
+    plugins
+        .iter()
+        .filter(|p| off.contains(&p.name.to_lowercase()))
+        .map(|p| p.name.clone())
+        .collect()
+}
+
+/// Which of the `stored` (switched off earlier) inactive plugins can be switched on again:
+/// present, with every master loaded or restorable itself. In load order.
+pub fn restorable_plugins(plugins: &[MasterCheck], stored: &[String]) -> Vec<String> {
+    let wanted: HashSet<String> = stored.iter().map(|n| n.to_lowercase()).collect();
+    let mut on = loaded(plugins);
+    let mut back = HashSet::new();
+    loop {
+        let before = back.len();
+        for p in plugins {
+            let key = p.name.to_lowercase();
+            if p.active || !p.present || !wanted.contains(&key) || back.contains(&key) {
+                continue;
+            }
+            if p.masters.iter().all(|m| on.contains(&m.to_lowercase())) {
+                on.insert(key.clone());
+                back.insert(key);
+            }
+        }
+        if back.len() == before {
+            break;
+        }
+    }
+    plugins
+        .iter()
+        .filter(|p| back.contains(&p.name.to_lowercase()))
+        .map(|p| p.name.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mc(name: &str, active: bool, present: bool, masters: &[&str]) -> MasterCheck {
+        MasterCheck {
+            name: name.into(),
+            active,
+            implicit: false,
+            present,
+            masters: masters.iter().map(|m| m.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn missing_masters_cascade_and_restore() {
+        let mut list = vec![
+            mc("Skyrim.esm", true, true, &[]),
+            mc("Gone.esm", true, false, &[]),
+            mc("Off.esp", false, true, &["Skyrim.esm"]),
+            mc("A.esp", true, true, &["Skyrim.esm", "Gone.esm"]),
+            mc("B.esp", true, true, &["A.esp"]),
+            mc("C.esp", true, true, &["off.esp"]),
+            mc("Fine.esp", true, true, &["Skyrim.esm"]),
+        ];
+        list[0].implicit = true;
+        assert_eq!(
+            plugins_with_missing_masters(&list),
+            ["A.esp", "B.esp", "C.esp"]
+        );
+        for p in &mut list {
+            if ["A.esp", "B.esp", "C.esp"].contains(&p.name.as_str()) {
+                p.active = false;
+            }
+        }
+        let stored = ["A.esp".to_string(), "B.esp".into(), "C.esp".into()];
+        // Gone.esm is still gone: A and B stay off; C needs Off.esp, which is off too.
+        assert!(restorable_plugins(&list, &stored).is_empty());
+        list[1].present = true;
+        list[2].active = true;
+        assert_eq!(
+            restorable_plugins(&list, &stored),
+            ["A.esp", "B.esp", "C.esp"]
+        );
+    }
 
     #[test]
     fn combines_lists() {

@@ -171,6 +171,8 @@ const api: BackendApi = {
   movePlugins: (h, names, target) => edited(h, native.movePlugins(h, names, target)),
   lootSortPlugins: async (h, apply) => edited(h, (await lootSort(h, apply)) as LootSortResult),
   pluginStatus: (h) => native.pluginStatus(h) as PluginStatus,
+  disableMissingMasterPlugins: (h) => edited(h, native.disableMissingMasterPlugins(h)),
+  restoreMissingMasterPlugins: (h) => edited(h, native.restoreMissingMasterPlugins(h)),
 
   listProfiles: (dir) => native.listProfiles(dir),
   createProfile: byDir((dir, name, template, ls, lsaves) => native.createProfile(dir, name, template, ls, lsaves)),

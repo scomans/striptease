@@ -13,7 +13,10 @@ use napi_derive::napi;
 use serde_json::{Value, json};
 use striptease_analysis::AnalysisOptions;
 use striptease_core::lock::{InstanceLock, mo2_running};
-use striptease_core::pluginlist::{PluginEntry, serialize_loadorder_txt, serialize_plugins_txt};
+use striptease_core::pluginlist::{
+    MasterCheck, PluginEntry, plugins_with_missing_masters, restorable_plugins,
+    serialize_loadorder_txt, serialize_plugins_txt,
+};
 use striptease_core::profile::ProfileSettings;
 use striptease_core::qtini::QtIni;
 use striptease_core::{EntryState, Executable, Instance, ModEntry};
@@ -137,6 +140,131 @@ pub fn set_plugins_active(handle: u32, names: Vec<String>, active: bool) -> napi
         write_plugins(&s, &order)?;
     }
     Ok(changed)
+}
+
+// ----- missing masters (PLAN Phase 9) ------------------------------------------------------------
+
+/// The plugin order with the masters of each plugin from the analysis.
+fn master_checks(s: &Session, order: &[OrderItem]) -> napi::Result<Vec<MasterCheck>> {
+    let a = s
+        .analysis
+        .read()
+        .map_err(err)?
+        .clone()
+        .ok_or_else(|| err("the profile has not been analyzed yet"))?;
+    let info: std::collections::HashMap<String, &striptease_plugins::PluginInfo> = a
+        .plugins
+        .plugins
+        .iter()
+        .map(|p| (p.name.to_lowercase(), p))
+        .collect();
+    Ok(order
+        .iter()
+        .map(|o| {
+            let i = info.get(&o.entry.name.to_lowercase());
+            MasterCheck {
+                name: o.entry.name.clone(),
+                active: o.entry.active,
+                implicit: o.entry.implicit,
+                present: i.is_some_and(|i| !i.missing_file),
+                masters: i.map(|i| i.masters.clone()).unwrap_or_default(),
+            }
+        })
+        .collect())
+}
+
+/// Where the plugins switched off for missing masters are remembered, per profile.
+fn missing_masters_file(s: &Session) -> PathBuf {
+    s.profile
+        .instance
+        .data_dir()
+        .join("missing-masters")
+        .join(format!("{}.json", s.profile.profile))
+}
+
+fn read_stored(s: &Session) -> Vec<String> {
+    fs::read(missing_masters_file(s))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn write_stored(s: &Session, names: &[String]) -> napi::Result<()> {
+    let path = missing_masters_file(s);
+    if names.is_empty() {
+        let _ = fs::remove_file(&path);
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(err)?;
+    }
+    let json = serde_json::to_vec_pretty(names).map_err(err)?;
+    striptease_core::fsutil::write_atomic(&path, &json).map_err(err)
+}
+
+/// Active plugins with a missing master (cascading), the remembered ones and which of
+/// those could be switched on again now.
+fn missing_master_state(s: &Session) -> napi::Result<(Vec<String>, Vec<String>, Vec<String>)> {
+    let checks = master_checks(s, &plugin_order(s)?)?;
+    let stored = read_stored(s);
+    let restorable = restorable_plugins(&checks, &stored);
+    Ok((plugins_with_missing_masters(&checks), stored, restorable))
+}
+
+/// Switches off every active plugin with a missing master, and the plugins that only lose
+/// a master through that; remembers them for `restore_missing_master_plugins`.
+#[napi(catch_unwind)]
+pub fn disable_missing_master_plugins(handle: u32) -> napi::Result<u32> {
+    let s = session(handle)?;
+    let _guard = s.shared.edit_lock.lock().map_err(err)?;
+    let mut order = plugin_order(&s)?;
+    let off = plugins_with_missing_masters(&master_checks(&s, &order)?);
+    if off.is_empty() {
+        return Ok(0);
+    }
+    let set: HashSet<String> = off.iter().map(|n| n.to_lowercase()).collect();
+    for p in &mut order {
+        if set.contains(&p.entry.name.to_lowercase()) {
+            p.entry.active = false;
+        }
+    }
+    write_plugins(&s, &order)?;
+    let mut stored = read_stored(&s);
+    for n in &off {
+        if !stored.iter().any(|x| x.eq_ignore_ascii_case(n)) {
+            stored.push(n.clone());
+        }
+    }
+    write_stored(&s, &stored)?;
+    Ok(off.len() as u32)
+}
+
+/// Switches the remembered plugins back on whose masters are loaded again; the others
+/// stay remembered.
+#[napi(catch_unwind)]
+pub fn restore_missing_master_plugins(handle: u32) -> napi::Result<u32> {
+    let s = session(handle)?;
+    let _guard = s.shared.edit_lock.lock().map_err(err)?;
+    let mut order = plugin_order(&s)?;
+    let stored = read_stored(&s);
+    let back = restorable_plugins(&master_checks(&s, &order)?, &stored);
+    let set: HashSet<String> = back.iter().map(|n| n.to_lowercase()).collect();
+    if !set.is_empty() {
+        for p in &mut order {
+            if set.contains(&p.entry.name.to_lowercase()) {
+                p.entry.active = true;
+            }
+        }
+        write_plugins(&s, &order)?;
+    }
+    // Forget what was restored and what no longer exists in the load order.
+    let known: HashSet<String> = order.iter().map(|p| p.entry.name.to_lowercase()).collect();
+    let rest: Vec<String> = stored
+        .into_iter()
+        .filter(|n| known.contains(&n.to_lowercase()) && !set.contains(&n.to_lowercase()))
+        .collect();
+    write_stored(&s, &rest)?;
+    Ok(back.len() as u32)
 }
 
 /// Moves plugins (by name) to `target` (load-order index before the move). Masters stay
@@ -390,6 +518,7 @@ pub fn plugin_status(handle: u32) -> napi::Result<Json> {
             "Skyrim VR loads light plugins (ESL) only with the SKSE plugin \"Skyrim VR ESL Support\"; {light} are active"
         ));
     }
+    let (missing, stored, restorable) = missing_master_state(&s).unwrap_or_default();
     Ok(Json(json!({
         "activeRegular": regular,
         "activeLight": light,
@@ -398,6 +527,9 @@ pub fn plugin_status(handle: u32) -> napi::Result<Json> {
         "vr": vr,
         "vrEslSupport": vr_esl,
         "warnings": warnings,
+        "missingMasterPlugins": missing,
+        "switchedOff": stored,
+        "restorable": restorable,
     })))
 }
 

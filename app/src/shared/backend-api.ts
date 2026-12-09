@@ -214,6 +214,8 @@ export interface PluginDetails {
   overrides: { plugin: string; records: number }[];
   overriddenBy: { plugin: string; records: number }[];
   loot: LootPlugin | null;
+  /** Plugins that list this one as a direct master, in load order. */
+  dependents: string[];
 }
 
 export interface ModDetails {
@@ -532,6 +534,12 @@ export interface PluginStatus {
   vr: boolean;
   vrEslSupport: boolean;
   warnings: string[];
+  /** Active plugins with a master that is not loaded (and those that depend on them). */
+  missingMasterPlugins: string[];
+  /** Plugins switched off for missing masters, remembered per profile. */
+  switchedOff: string[];
+  /** Which of `switchedOff` have all masters loaded again. */
+  restorable: string[];
 }
 
 /** Result of activating (and placing) the plugins of an installed mod. */
@@ -1154,6 +1162,10 @@ export type BackendApi = {
   movePlugins(handle: number, names: string[], target: number): void;
   lootSortPlugins(handle: number, apply: boolean): Promise<LootSortResult>;
   pluginStatus(handle: number): PluginStatus;
+  /** Switches off the plugins with missing masters; returns how many. */
+  disableMissingMasterPlugins(handle: number): number;
+  /** Switches the remembered plugins back on whose masters are loaded again. */
+  restoreMissingMasterPlugins(handle: number): number;
 
   // Profiles (by instance folder; the UI reopens its session afterwards).
   listProfiles(dir: string): N.ProfileInfo[];
