@@ -5,7 +5,7 @@
 // hands the judgement to the AI CLI (/update-mods), which proposes a change set.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 
-import type { ModUpdate, UpdateCheckResult, UpdateRisk } from '../../shared/backend-api';
+import type { ModUpdate, NexusIdCandidates, UpdateCheckResult, UpdateRisk } from '../../shared/backend-api';
 import { Installer } from './install-ui';
 import { ModUpdates } from './mod-updates';
 import { SafeHtmlPipe } from './safe-html';
@@ -115,6 +115,32 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       <div class="st-banner">
         Connect your Nexus account (personal API key) to check for updates.
         <button class="st-button" (click)="openSettings()">Settings…</button>
+      </div>
+    }
+    @if (ids()?.candidates?.length) {
+      <div class="st-banner ids">
+        <details>
+          <summary>
+            {{ ids()!.missing }} mod(s) have no Nexus ID; {{ ids()!.candidates.length }} can be read from their archive name, so update
+            checks cover them too.
+          </summary>
+          <ul>
+            @for (x of ids()!.candidates; track x.index) {
+              <li>
+                {{ x.mod }} → {{ x.modId }}{{ x.version ? ' · ' + x.version : '' }} <span class="muted">({{ x.file }})</span>
+              </li>
+            }
+          </ul>
+        </details>
+        <span class="st-spacer"></span>
+        <button
+          class="st-button"
+          [disabled]="readOnly() || busy()"
+          title="Writes the Nexus ID (and the version, where none is set) into each mod's meta.ini"
+          (click)="fillIds()"
+        >
+          Fill in {{ ids()!.candidates.length }}
+        </button>
       </div>
     }
     @if (error()) {
@@ -456,6 +482,21 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
     .log li a {
       color: var(--st-color-accent);
     }
+    .ids {
+      align-items: flex-start;
+    }
+    .ids details {
+      min-width: 0;
+    }
+    .ids summary {
+      cursor: pointer;
+    }
+    .ids ul {
+      max-height: 160px;
+      overflow: auto;
+      margin: var(--st-space-1) 0 0;
+      font-size: var(--st-font-size-small);
+    }
     .filters {
       display: flex;
       flex-wrap: wrap;
@@ -661,6 +702,8 @@ export class UpdatesPage {
   /** The mod whose details (changelog, installed file) are shown below the list. */
   readonly openMod = computed(() => this.all().find((m) => m.index === this.open()) ?? null);
   readonly readOnly = computed(() => !!this.ws.writeStatus()?.readOnly);
+  /** Mods without a Nexus ID and those whose archive name gives one (PLAN Phase 9). */
+  readonly ids = signal<NexusIdCandidates | null>(null);
   readonly mods = computed(() => {
     const f = this.filter();
     return this.all().filter(
@@ -736,8 +779,10 @@ export class UpdatesPage {
     const h = this.handle();
     if (h === undefined) return;
     try {
-      const r = await (await this.backend.ready).nexusUpdates(h, false);
+      const api = await this.backend.ready;
+      const r = await api.nexusUpdates(h, false);
       if (this.handle() !== h) return;
+      this.ids.set(await api.nexusIdCandidates(h));
       this.all.set(r.mods);
       const keep = new Set(r.mods.map((m) => m.index));
       this.selected.update((s) => new Set([...s].filter((i) => keep.has(i))));
@@ -857,6 +902,20 @@ export class UpdatesPage {
     const h = this.handle();
     if (h === undefined) return;
     await this.ws.edit(async () => (await this.backend.ready).nexusIgnoreUpdate(h, [m.index], !m.ignored));
+    await this.ws.refreshCounts();
+    await this.load();
+  }
+
+  async fillIds() {
+    const h = this.handle();
+    const c = this.ids();
+    if (h === undefined || !c) return;
+    await this.ws.edit(async () =>
+      (await this.backend.ready).nexusIdsFill(
+        h,
+        c.candidates.map((x) => x.index),
+      ),
+    );
     await this.ws.refreshCounts();
     await this.load();
   }

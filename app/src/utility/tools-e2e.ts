@@ -14,7 +14,16 @@ import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
-import type { Executable, PluginDetails, PluginStatus, ToolArchive, ToolDotnet, ToolRun, ToolsInfo } from '../shared/backend-api';
+import type {
+  Executable,
+  NexusIdCandidates,
+  PluginDetails,
+  PluginStatus,
+  ToolArchive,
+  ToolDotnet,
+  ToolRun,
+  ToolsInfo,
+} from '../shared/backend-api';
 import * as changes from './changes';
 import { startMcpServer } from './mcp';
 import { native } from './native';
@@ -109,6 +118,8 @@ const patch = plugin(['Skyrim.esm', 'Base.esp'], 0, [
   [0x01000900, 'Steel', 12], // differs from Base
 ]);
 write(join(mods, 'Base', 'Base.esp'), base);
+// No Nexus id, but a Nexus archive name (PLAN Phase 9, AutoMeta).
+write(join(mods, 'Base', 'meta.ini'), '[General]\r\nmodid=0\r\nversion=\r\ninstallationFile=Base Mod-12345-1-2-1700000000.7z\r\n');
 write(join(mods, 'Patch', 'Patch.esp'), patch);
 write(join(mods, 'Loose', 'Loose.esp'), plugin(['Skyrim.esm'], 0, [[0x01000a00, 'Small', 1]]));
 write(join(mods, 'Loose', 'textures', 'loose', 'a.dds'), 'DDS a');
@@ -239,6 +250,19 @@ async function main() {
   await analyze(ui.handle, true);
   st = status();
   check('nothing remembered after restoring', !st.switchedOff.length && !st.missingMasterPlugins.length, st);
+
+  // Nexus ids from archive names.
+  const ids = native.nexusIdCandidates(ui.handle) as NexusIdCandidates;
+  const cand = ids.candidates.find((c) => c.mod === 'Base');
+  check('Nexus id read from the archive name', cand?.modId === 12345 && cand.version === '1.2', ids);
+  check('Nexus ids filled in', (await native.nexusIdsFill(ui.handle, cand ? [cand.index] : [])) === 1);
+  const baseMeta = readFileSync(join(mods, 'Base', 'meta.ini'), 'utf8');
+  check(
+    'meta.ini has id, version and repository',
+    /modid=12345/.test(baseMeta) && /version=1\.2/.test(baseMeta) && /repository=Nexus/.test(baseMeta),
+    baseMeta,
+  );
+  check('no candidates left', !(native.nexusIdCandidates(ui.handle) as NexusIdCandidates).candidates.some((c) => c.mod === 'Base'));
 
   // Installing a tool from its downloaded archive (tools folder, Run page).
   const dyn = join(root, 'DynDOLOD 3.00-68518-3-00.zip');

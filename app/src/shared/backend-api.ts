@@ -213,6 +213,12 @@ export interface PluginInfo {
   staleMasterRefs: { master: string; records: number; examples: string[] }[];
 }
 
+/** Mods without a Nexus ID (PLAN Phase 9, AutoMeta). */
+export interface NexusIdCandidates {
+  missing: number;
+  candidates: { index: number; mod: string; file: string; modId: number; version: string }[];
+}
+
 export interface PluginDetails {
   info: PluginInfo;
   overrides: { plugin: string; records: number }[];
@@ -1268,6 +1274,10 @@ export type BackendApi = {
   updateApplyProgress(): { running: boolean; done: number; total: number; current: string };
   nexusUpdates(handle: number, all: boolean): Promise<{ game: string; mods: ModUpdate[] }>;
   nexusIgnoreUpdate(handle: number, indices: number[], ignore: boolean): Promise<number>;
+  /** Mods without a Nexus ID and those whose archive name gives one. */
+  nexusIdCandidates(handle: number): NexusIdCandidates;
+  /** Writes the Nexus ID read from the archive name into the mods' meta.ini; returns how many. */
+  nexusIdsFill(handle: number, indices: number[]): Promise<number>;
   nexusFixVersions(handle: number, indices: number[]): Promise<{ changed: { mod: string; from: string; to: string }[]; unknown: string[] }>;
   nexusEndorse(handle: number, index: number, endorse: boolean): Promise<string>;
   /** The user's endorsements for the instance's game: mod id → `Endorsed` / `Abstained`. */

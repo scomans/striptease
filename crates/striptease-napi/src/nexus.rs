@@ -788,6 +788,78 @@ fn indices_names(s: &Session, indices: &[u32]) -> Vec<(usize, String)> {
         .collect()
 }
 
+/// A mod without a Nexus id whose archive name carries one (PLAN Phase 9, AutoMeta).
+fn nexus_id_guess(m: &striptease_index::ModRow) -> Option<striptease_nexus::meta::ArchiveName> {
+    let repo = m.meta.repository.trim();
+    if m.is_separator
+        || m.meta.mod_id.is_some_and(|id| id > 0)
+        || !(repo.is_empty() || repo.eq_ignore_ascii_case("nexus"))
+    {
+        return None;
+    }
+    striptease_nexus::meta::parse_archive_name(&m.meta.installation_file)
+}
+
+/// Mods without a Nexus id (`missing`) and those whose archive name gives one
+/// (`candidates`: index, mod, file, modId, version), for filling them in.
+#[napi(catch_unwind, ts_return_type = "any")]
+pub fn nexus_id_candidates(handle: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let mut missing = 0;
+    let mut candidates = Vec::new();
+    for (i, m) in s.profile.mods.iter().enumerate() {
+        if m.is_separator || m.meta.mod_id.is_some_and(|id| id > 0) {
+            continue;
+        }
+        missing += 1;
+        if let Some(a) = nexus_id_guess(m) {
+            candidates.push(json!({
+                "index": i,
+                "mod": m.name,
+                "file": file_name_only(&m.meta.installation_file),
+                "modId": a.mod_id,
+                "version": a.version,
+            }));
+        }
+    }
+    Ok(Json(
+        json!({ "missing": missing, "candidates": candidates }),
+    ))
+}
+
+fn file_name_only(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Writes the Nexus id (and the version, where none is set) read from the archive names
+/// of the mods into their `meta.ini`. Returns how many changed.
+#[napi(ts_return_type = "Promise<number>")]
+pub fn nexus_ids_fill(handle: u32, indices: Vec<u32>) -> AsyncTask<Job<u32>> {
+    Job::new(move || {
+        let first = session(handle)?;
+        let _guard = first.shared.edit_lock.lock().map_err(err)?;
+        let s = session(handle)?;
+        let mut names = Vec::new();
+        for (i, name) in indices_names(&s, &indices) {
+            let Some(a) = nexus_id_guess(&s.profile.mods[i]) else {
+                continue;
+            };
+            striptease_nexus::meta::write_mod_identity(
+                &s.profile.instance.mod_path(&name),
+                a.mod_id,
+                &a.version,
+            )
+            .map_err(err)?;
+            names.push(name);
+        }
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        if !refs.is_empty() {
+            reload_meta(handle, &s, &refs)?;
+        }
+        Ok(names.len() as u32)
+    })
+}
+
 /// Ignores the current Nexus version of the mods (`ignore`), or resets that.
 #[napi(ts_return_type = "Promise<number>")]
 pub fn nexus_ignore_update(handle: u32, indices: Vec<u32>, ignore: bool) -> AsyncTask<Job<u32>> {

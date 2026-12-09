@@ -772,6 +772,18 @@ export declare function nexusEndorsements(handle: number): Promise<Record<number
  */
 export declare function nexusFixVersions(handle: number, indices: Array<number>): Promise<any>
 
+/**
+ * Mods without a Nexus id (`missing`) and those whose archive name gives one
+ * (`candidates`: index, mod, file, modId, version), for filling them in.
+ */
+export declare function nexusIdCandidates(handle: number): any
+
+/**
+ * Writes the Nexus id (and the version, where none is set) read from the archive names
+ * of the mods into their `meta.ini`. Returns how many changed.
+ */
+export declare function nexusIdsFill(handle: number, indices: Array<number>): Promise<number>
+
 /** Ignores the current Nexus version of the mods (`ignore`), or resets that. */
 export declare function nexusIgnoreUpdate(handle: number, indices: Array<number>, ignore: boolean): Promise<number>
 

@@ -998,7 +998,21 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
     })
     .map_err(err)?;
 
-    let meta = DownloadMeta::read(&path);
+    let mut meta = DownloadMeta::read(&path);
+    // No Nexus id next to the archive: read id and version from a Nexus archive name
+    // (PLAN Phase 9, AutoMeta), so update checks work for it.
+    if meta.as_ref().is_none_or(|m| m.mod_id <= 0)
+        && let Some(a) = striptease_nexus::meta::parse_archive_name(&file_name)
+    {
+        let m = meta.get_or_insert_with(DownloadMeta::default);
+        m.mod_id = a.mod_id;
+        if m.version.is_empty() {
+            m.version = a.version;
+        }
+        if m.repository.is_empty() {
+            m.repository = "Nexus".into();
+        }
+    }
     let category = meta.as_ref().filter(|m| m.category > 0).and_then(|m| {
         install::nexus_category_map(&inst.root)
             .get(&m.category)

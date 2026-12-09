@@ -20,6 +20,7 @@ import type {
   LootSortResult,
   AddPluginsResult,
   ModHover,
+  NexusIdCandidates,
   PluginStatus,
   LootResult,
   McpInfo,
@@ -245,6 +246,8 @@ const api: BackendApi = {
   updateApplyProgress: () => native.updateApplyProgress(),
   nexusUpdates: async (h, all) => (await native.nexusUpdates(h, all)) as { game: string; mods: ModUpdate[] },
   nexusIgnoreUpdate: (h, indices, ignore) => native.nexusIgnoreUpdate(h, indices, ignore),
+  nexusIdCandidates: (h) => native.nexusIdCandidates(h) as NexusIdCandidates,
+  nexusIdsFill: (h, indices) => edited(h, native.nexusIdsFill(h, indices)),
   nexusFixVersions: async (h, indices) =>
     (await native.nexusFixVersions(h, indices)) as { changed: { mod: string; from: string; to: string }[]; unknown: string[] },
   nexusEndorse: (h, index, endorse) => native.nexusEndorse(h, index, endorse),

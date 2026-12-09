@@ -178,10 +178,153 @@ pub fn write_mod_fields(mod_dir: &Path, f: &ModNexusFields) -> Result<()> {
     write_atomic(&path, text.as_bytes()).map_err(NexusError::io(&path))
 }
 
+/// Nexus mod id and version read from a Nexus archive name (PLAN Phase 9, AutoMeta).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveName {
+    pub mod_id: i64,
+    /// Empty if the name carries none.
+    pub version: String,
+}
+
+fn is_unix_time(seg: &str) -> bool {
+    seg.len() == 10
+        && seg.bytes().all(|b| b.is_ascii_digit())
+        && seg
+            .parse::<u64>()
+            .is_ok_and(|t| (1_000_000_000..4_000_000_000).contains(&t))
+}
+
+fn version_like(seg: &str) -> bool {
+    let rest = seg.strip_prefix(['v', 'V']).unwrap_or(seg);
+    rest.bytes().next().is_some_and(|b| b.is_ascii_digit())
+        && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Reads mod id and version from a file name the way Nexus builds it:
+/// `<name>-<mod id>-<version, dots as dashes>-<unix time>.<ext>`, e.g.
+/// `SkyUI_5_2_SE-12604-5-2SE-1572468787.7z` → 12604, `5.2SE`.
+///
+/// Without the trailing timestamp (renamed or older archives) the id must have at least
+/// three digits and a version must follow, so plain names like `Mod-2-0.zip` are not
+/// taken for Nexus names.
+pub fn parse_archive_name(file: &str) -> Option<ArchiveName> {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+    let stem = match name.rsplit_once('.') {
+        Some((stem, ext)) if ext.len() <= 4 && ext.bytes().all(|b| b.is_ascii_alphanumeric()) => {
+            stem
+        }
+        _ => name,
+    };
+    let mut segs: Vec<&str> = stem.split('-').collect();
+    let stamped = segs.len() >= 3 && is_unix_time(segs[segs.len() - 1]);
+    if stamped {
+        segs.pop();
+    }
+    // The first all-digit segment after the name that only version-like segments follow.
+    for i in 1..segs.len() {
+        let id = segs[i];
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let rest = &segs[i + 1..];
+        if !rest.iter().all(|s| version_like(s)) {
+            continue;
+        }
+        // Nexus ids have no leading zero, and Nexus names are never empty.
+        if id.starts_with('0') || segs[..i].iter().all(|s| s.trim().is_empty()) {
+            return None;
+        }
+        if !stamped && (id.len() < 3 || rest.is_empty()) {
+            return None;
+        }
+        return Some(ArchiveName {
+            mod_id: id.parse().ok()?,
+            version: rest.join("."),
+        });
+    }
+    None
+}
+
+/// Sets `modid` (and the version, if `version` is not empty and none is set) in
+/// `<mod>/meta.ini`; marks the mod as coming from Nexus.
+pub fn write_mod_identity(mod_dir: &Path, mod_id: i64, version: &str) -> Result<()> {
+    let path = mod_dir.join("meta.ini");
+    let old = read_text(&path);
+    let mut e = IniEdit::new(if old.trim().is_empty() {
+        "[General]\r\n"
+    } else {
+        &old
+    });
+    e.set("General", "modid", &mod_id.to_string());
+    let meta = striptease_core::ModMeta::parse(&old);
+    if !version.is_empty() && meta.version.trim().is_empty() {
+        e.set("General", "version", version);
+    }
+    if meta.repository.trim().is_empty() {
+        e.set("General", "repository", "Nexus");
+    }
+    let text = e.finish();
+    if text == old {
+        return Ok(());
+    }
+    write_atomic(&path, text.as_bytes()).map_err(NexusError::io(&path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use striptease_core::ModMeta;
+
+    #[test]
+    fn reads_nexus_archive_names() {
+        let p = |n: &str| parse_archive_name(n).map(|a| (a.mod_id, a.version));
+        assert_eq!(
+            p("SkyUI_5_2_SE-12604-5-2SE-1572468787.7z"),
+            Some((12604, "5.2SE".into()))
+        );
+        assert_eq!(
+            p("AI voice-138716-1-1736596953.zip"),
+            Some((138716, "1".into()))
+        );
+        assert_eq!(
+            p("DynDOLOD 3.00-68518-3-00.zip"),
+            Some((68518, "3.00".into()))
+        );
+        assert_eq!(
+            p("Foo-3-Bar-1234-1-0-1700000000.rar"),
+            Some((1234, "1.0".into()))
+        );
+        assert_eq!(p("Mod-266-v1-2-1700000000.7z"), Some((266, "v1.2".into())));
+        assert_eq!(
+            p("C:\\dl\\Thing-4567-1700000000.zip"),
+            Some((4567, "".into()))
+        );
+        assert_eq!(p("Mod-2-0.zip"), None, "too short without a timestamp");
+        assert_eq!(p("Cool Mod.7z"), None);
+        assert_eq!(p("-1234-1-1700000000.zip"), None, "no name");
+        assert_eq!(
+            p("Patch-0123-1-1700000000.zip"),
+            None,
+            "ids have no leading zero"
+        );
+    }
+
+    #[test]
+    fn writes_the_mod_identity() {
+        let dir = std::env::temp_dir().join(format!("striptease-identity-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("meta.ini"),
+            "[General]\r\nmodid=0\r\nversion=2.0\r\n",
+        )
+        .unwrap();
+        write_mod_identity(&dir, 12604, "5.2").unwrap();
+        let m = ModMeta::parse(&read_text(&dir.join("meta.ini")));
+        assert_eq!(m.mod_id, Some(12604));
+        assert_eq!(m.version, "2.0", "an existing version stays");
+        assert_eq!(m.repository, "Nexus");
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!(
