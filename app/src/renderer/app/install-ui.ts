@@ -7,6 +7,7 @@ import {
   Component,
   ElementRef,
   Injectable,
+  afterNextRender,
   afterRenderEffect,
   computed,
   effect,
@@ -156,15 +157,35 @@ const LOOT_PLACE_KEY = 'striptease.install.lootPlace';
         </fieldset>
       }
       @if (showRoot()) {
-        <label class="field">
-          <span class="muted">Mod folder inside the archive</span>
-          <select class="st-select" (change)="root.set($any($event.target).value)">
-            <option value="" [selected]="root() === ''">(archive root)</option>
-            @for (f of info.folders; track f) {
-              <option [value]="f" [selected]="root() === f">{{ f }}</option>
+        <div class="field">
+          <span class="muted" id="root-label">Mod folder inside the archive</span>
+          <div class="folders" role="listbox" aria-labelledby="root-label">
+            <button
+              type="button"
+              role="option"
+              class="folder"
+              [class.on]="root() === ''"
+              [attr.aria-selected]="root() === ''"
+              (click)="root.set('')"
+            >
+              (archive root)
+            </button>
+            @for (f of folders; track f.path) {
+              <button
+                type="button"
+                role="option"
+                class="folder"
+                [class.on]="root() === f.path"
+                [attr.aria-selected]="root() === f.path"
+                [style.padding-left.px]="8 + f.depth * 14"
+                [title]="f.path"
+                (click)="root.set(f.path)"
+              >
+                {{ f.name }}
+              </button>
             }
-          </select>
-        </label>
+          </div>
+        </div>
         @if (info.kind === 'unknown') {
           <div class="muted small">
             No plugins or game folders at the top: choose the folder that holds the mod's files (it becomes Data).
@@ -221,6 +242,34 @@ const LOOT_PLACE_KEY = 'striptease.install.lootPlace';
       flex-direction: column;
       gap: 4px;
     }
+    .folders {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--st-color-border);
+      border-radius: var(--st-radius);
+      padding: 2px;
+      max-height: 180px;
+      overflow: auto;
+    }
+    .folder {
+      all: unset;
+      flex: none;
+      padding: 3px 8px;
+      border-radius: var(--st-radius);
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .folder:hover {
+      background: var(--st-color-row-hover);
+    }
+    .folder:focus-visible {
+      outline: 1px solid var(--st-color-accent);
+    }
+    .folder.on {
+      background: var(--st-color-selection);
+    }
     .modes,
     .packages {
       display: flex;
@@ -255,12 +304,28 @@ export class InstallDialog {
   readonly ref = inject<DialogRef<InstallChoice>>(DialogRef);
   readonly data = inject<InstallDialogData>(DIALOG_DATA);
   readonly info = this.data.info;
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly name = signal(this.data.reinstall ?? this.info.suggested);
   private readonly lower = new Set(this.data.names.map((n) => n.toLowerCase()));
   readonly exists = computed(() => this.lower.has(this.name().trim().toLowerCase()));
   readonly mode = signal<InstallMode>(this.data.reinstall || this.info.sameName ? 'replace' : 'new');
   readonly plain = signal(false);
   readonly root = signal(this.info.root ?? '');
+  /** The archive's folders as a tree: each row shows only its own name, indented by depth. */
+  readonly folders = (this.info.folders ?? [])
+    .map((path) => ({ path, parts: path.split('/') }))
+    .sort((a, b) => {
+      // Segment by segment, so a folder's children always follow it directly.
+      for (let i = 0; i < Math.min(a.parts.length, b.parts.length); i++) {
+        const c = (a.parts[i] ?? '').localeCompare(b.parts[i] ?? '', undefined, { sensitivity: 'base' });
+        if (c) return c;
+      }
+      return a.parts.length - b.parts.length;
+    })
+    .map(({ path, parts }) => ({ path, name: parts[parts.length - 1], depth: parts.length - 1 }));
+  private readonly revealRoot = afterNextRender(() =>
+    this.host.nativeElement.querySelector('.folder.on')?.scrollIntoView({ block: 'nearest' }),
+  );
   readonly packages = signal(new Set(this.defaultPackages()));
   readonly enable = signal(localStorage.getItem(ENABLE_KEY) === '1');
   readonly plugins = signal(localStorage.getItem(PLUGINS_KEY) === '1');
