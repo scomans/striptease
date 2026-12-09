@@ -81,11 +81,14 @@ export interface InstallChoice {
   plugins: boolean;
   /** Move the activated plugins where LOOT sorts them. */
   lootPlace: boolean;
+  /** After installing, let Claude Code sort the new mod into the list (/place-new-mods). */
+  claudePlace: boolean;
 }
 
 const ENABLE_KEY = 'striptease.install.enable';
 const PLUGINS_KEY = 'striptease.install.plugins';
 const LOOT_PLACE_KEY = 'striptease.install.lootPlace';
+const CLAUDE_PLACE_KEY = 'striptease.install.claudePlace';
 
 @Component({
   selector: 'st-install-dialog',
@@ -208,6 +211,15 @@ const LOOT_PLACE_KEY = 'striptease.install.lootPlace';
           Put them where LOOT sorts them
         </label>
       }
+      @if (effectiveMode() === 'new' && cliFound()) {
+        <label
+          class="check"
+          title="After installing, Claude Code opens in the terminal and proposes where the mod belongs (separator and priority by its file conflicts) as a change set. You approve it on the Changes page."
+        >
+          <input type="checkbox" [checked]="claudePlace()" (change)="claudePlace.set($any($event.target).checked)" />
+          <span>Let <span class="st-claude">Claude</span> sort it into the mod list</span>
+        </label>
+      }
       <div class="buttons">
         <button type="button" class="st-button ghost" (click)="ref.close()">Cancel</button>
         <button type="submit" class="st-button primary" [disabled]="!!nameError() || (info.kind === 'bain' && !packages().size)">
@@ -304,6 +316,7 @@ export class InstallDialog {
   readonly ref = inject<DialogRef<InstallChoice>>(DialogRef);
   readonly data = inject<InstallDialogData>(DIALOG_DATA);
   readonly info = this.data.info;
+  private readonly ws = inject(Workspace);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly name = signal(this.data.reinstall ?? this.info.suggested);
   private readonly lower = new Set(this.data.names.map((n) => n.toLowerCase()));
@@ -330,6 +343,9 @@ export class InstallDialog {
   readonly enable = signal(localStorage.getItem(ENABLE_KEY) === '1');
   readonly plugins = signal(localStorage.getItem(PLUGINS_KEY) === '1');
   readonly lootPlace = signal(localStorage.getItem(LOOT_PLACE_KEY) !== '0');
+  readonly claudePlace = signal(localStorage.getItem(CLAUDE_PLACE_KEY) === '1');
+  /** Claude Code is installed (not known yet counts as installed; the terminal says otherwise). */
+  readonly cliFound = computed(() => this.ws.cli()?.found !== false);
   /** New unless the name exists; then replace or merge. */
   readonly effectiveMode = computed<InstallMode>(() => (this.exists() ? (this.mode() === 'new' ? 'replace' : this.mode()) : 'new'));
   readonly wizard = computed(() => this.info.kind === 'fomod' && !this.plain());
@@ -366,7 +382,9 @@ export class InstallDialog {
   ok() {
     if (this.nameError()) return;
     const mode = this.effectiveMode();
+    const claudeShown = mode === 'new' && this.cliFound();
     if (mode === 'new') localStorage.setItem(ENABLE_KEY, this.enable() ? '1' : '0');
+    if (claudeShown) localStorage.setItem(CLAUDE_PLACE_KEY, this.claudePlace() ? '1' : '0');
     const pluginsShown = mode !== 'new' || this.enable();
     if (pluginsShown) {
       localStorage.setItem(PLUGINS_KEY, this.plugins() ? '1' : '0');
@@ -381,6 +399,7 @@ export class InstallDialog {
       enable: mode === 'new' && this.enable(),
       plugins: pluginsShown && this.plugins(),
       lootPlace: this.lootPlace(),
+      claudePlace: claudeShown && this.claudePlace(),
     });
   }
 }
@@ -1272,6 +1291,8 @@ export class Installer {
   readonly busy = signal('');
   /** Increases when downloads change (installed markers). */
   readonly downloadsSeq = signal(0);
+  /** Mods installed in the current run that Claude should sort into the list. */
+  private toPlace: string[] = [];
 
   private async api(): Promise<Client<BackendApi>> {
     return this.backend.ready;
@@ -1317,6 +1338,7 @@ export class Installer {
   async install(files: string[], place: Placement = {}): Promise<InstallResult | undefined> {
     let last: InstallResult | undefined;
     let next: Placement = place;
+    this.toPlace = [];
     try {
       for (const [k, file] of files.entries()) {
         const label = file.split(/[\\/]/).pop() ?? file;
@@ -1331,6 +1353,10 @@ export class Installer {
       this.busy.set('');
     }
     if (last) void this.refreshReview();
+    // One Claude Code run for all mods of this run that should be sorted in.
+    const placeNames = this.toPlace;
+    this.toPlace = [];
+    if (placeNames.length) void this.ws.runInTerminal('/place-new-mods ' + placeNames.map((n) => `"${n}"`).join(' '));
     return last;
   }
 
@@ -1451,6 +1477,7 @@ export class Installer {
     this.ws.afterEdit(r.edit);
     this.downloadsSeq.update((n) => n + 1);
     if (choice.plugins && r.plugins.length) await this.activatePlugins(r.name, r.plugins, choice.lootPlace);
+    if (choice.claudePlace && !reinstall && !saveOnly) this.toPlace.push(r.name);
     return r;
   }
 }

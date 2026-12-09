@@ -138,6 +138,30 @@ the mods with the most conflicts).
    matter of taste.
 `;
 
+const PLACE_NEW_MODS = `---
+description: Sort freshly installed mods into the mod list (priority and separator)
+argument-hint: "<mod names, each in double quotes>"
+---
+The user just installed these mods and asked you to sort them into the existing mod
+list: $ARGUMENTS
+
+1. \`instance_summary\` for the setup goals; \`list_mods\` to see the separators and
+   the order around where the new mods landed.
+2. For each new mod: \`mod_details\` (what it is, its plugins, notes, Nexus category)
+   and \`file_conflicts\` (which installed mods share files with it).
+3. Decide where it belongs:
+   - the separator that fits its kind (look at what the other mods under each
+     separator are for; follow the user's existing scheme, do not invent a new one),
+   - its priority from its conflicts: patches and fixes win over what they patch,
+     more specific replacers over general ones, a mod's own patches right below it.
+   A mod with no conflicts only needs the right separator.
+4. Propose all moves as one change set with \`propose_mod_order\` (\`intoSeparator\`,
+   \`winsOver\`, \`losesTo\`), one short reason per move. Do not move other mods.
+   When a mod already sits in the right place, leave it and say so.
+5. Call \`apply_change_set\` (the user approves it in the app) and report where each mod
+   went and why. Ask with \`ask_user\` when the right place is a matter of taste.
+`;
+
 const REVIEW_INSTALL_OPTIONS = `---
 description: Review installation options (FOMOD) after installing or removing mods
 ---
@@ -292,6 +316,7 @@ export function writeProjectFiles(instanceDir: string, bridge: string | null): P
     [join('.claude', 'commands', 'check-load-order.md'), CHECK_LOAD_ORDER],
     [join('.claude', 'commands', 'sort-plugins.md'), SORT_PLUGINS],
     [join('.claude', 'commands', 'sort-mods.md'), SORT_MODS],
+    [join('.claude', 'commands', 'place-new-mods.md'), PLACE_NEW_MODS],
     [join('.claude', 'commands', 'review-install-options.md'), REVIEW_INSTALL_OPTIONS],
     [join('.claude', 'commands', 'explain-mod.md'), EXPLAIN_MOD],
     [join('.claude', 'commands', 'update-mods.md'), UPDATE_MODS],
