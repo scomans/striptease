@@ -3,6 +3,8 @@
 //!
 //! Where they are:
 //! - SKSE plugin logs: `Documents/My Games/<game>/SKSE/*.log` (in the Wine prefix on Linux).
+//!   SKSE for 1.6.117x has a path bug that writes them to `My Games/SKYRIM.INI/SKSE/`
+//!   instead; that folder is searched too.
 //! - Crash Logger SSE: `crash-*.log` in the same folder; Trainwreck: `SKSE/Crashlogs/`.
 //! - .NET Script Framework: `Data/NetScriptFramework/Crash/Crash_*.txt` (written through
 //!   the overlay, so it lands in the overwrite folder).
@@ -48,14 +50,20 @@ pub struct LogFile {
     pub matched_by: Option<&'static str>,
 }
 
-/// Folders to look in: the SKSE folder of `My Games`, its `Crashlogs`, and the .NET
+/// Folders to look in: the SKSE folder of `My Games` (and of the misnamed
+/// `My Games/SKYRIM.INI` folder some SKSE builds write to), its `Crashlogs`, and the .NET
 /// Script Framework crash folder in the overwrite folder.
 pub fn log_dirs(my_games: Option<&Path>, overwrite: &Path) -> Vec<(PathBuf, Option<LogKind>)> {
     let mut v = Vec::new();
     if let Some(m) = my_games {
-        let skse = striptease_core::fsutil::join_case_insensitive(m, "SKSE");
-        v.push((skse.join("Crashlogs"), Some(LogKind::Crash)));
-        v.push((skse, None));
+        let misnamed = m
+            .parent()
+            .map(|p| striptease_core::fsutil::join_case_insensitive(p, "SKYRIM.INI"));
+        for base in std::iter::once(m.to_path_buf()).chain(misnamed) {
+            let skse = striptease_core::fsutil::join_case_insensitive(&base, "SKSE");
+            v.push((skse.join("Crashlogs"), Some(LogKind::Crash)));
+            v.push((skse, None));
+        }
     }
     v.push((
         striptease_core::fsutil::join_case_insensitive(overwrite, "NetScriptFramework/Crash"),
@@ -432,9 +440,13 @@ mod tests {
         fs::write(skse.join("po3_PapyrusExtender.log"), "a\nb\nError: x\nc\n").unwrap();
         fs::write(skse.join("crash-2026-12-01-10-00-00.log"), "crash").unwrap();
         fs::write(skse.join("Crashlogs/crash-x.log"), "crash").unwrap();
+        let misnamed = tmp.path().join("My Games/SKYRIM.INI/SKSE");
+        fs::create_dir_all(&misnamed).unwrap();
+        fs::write(misnamed.join("MCMHelper.log"), "x").unwrap();
         let ow = tmp.path().join("overwrite");
         let logs = list_logs(&log_dirs(Some(&my_games), &ow), &dlls());
-        assert_eq!(logs.len(), 3);
+        assert_eq!(logs.len(), 4);
+        assert!(logs.iter().any(|l| l.name == "MCMHelper.log" && l.kind == LogKind::Skse));
         let pe = logs.iter().find(|l| l.name.starts_with("po3")).unwrap();
         assert_eq!(pe.kind, LogKind::Skse);
         assert_eq!(pe.r#mod.as_deref(), Some("Papyrus Extender"));
