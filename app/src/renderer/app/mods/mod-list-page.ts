@@ -41,9 +41,10 @@ import type { Client } from '../../../shared/rpc';
 import type { CategoriesData } from './categories-dialog';
 import { ContextMenu, type MenuEntry } from '../shell/context-menu';
 import { Dialogs, IgnoredConflictsDialog, validateModName } from '../shell/dialogs';
-import type { DownloadDrag, DownloadsActions } from '../downloads/downloads-panel';
+import type { DownloadsActions } from '../downloads/downloads-panel';
 import { FomodReviewDialog, Installer, type Placement, ReconstructResultDialog } from '../downloads/install-ui';
 import { type DetailsTab, ModDetailsPanel } from './mod-details';
+import { type DropTarget, INDENT, ModListDrag } from './mod-list-drag';
 import type { ModInfoData, ModInfoResult } from './mod-info-dialog';
 import { ModUpdates } from './mod-updates';
 import { JumpDialog, LayoutImportDialog, ModHoverCard, MoveDialog, type MoveTarget, separatorTitle } from './mod-overlays';
@@ -115,54 +116,12 @@ const CHIPS: { flag: number; label: string }[] = [
   { flag: ModFlag.Fomod, label: 'FOMOD' },
 ];
 
-const ARCHIVE = /\.(7z|zip|rar)$/i;
 const DOWNLOADS_KEY = 'striptease.downloads.open';
-
-/** Paths of files dropped from the desktop (exposed by the preload). */
-function droppedPath(f: File): string | undefined {
-  const bridge = (window as unknown as { stripteaseFiles?: { pathFor(f: File): string } }).stripteaseFiles;
-  return bridge?.pathFor(f) || undefined;
-}
 
 const CHUNK = 100;
 /** Drop computations for things that are not list entries (downloads, files). */
-const NO_ENTRIES = { indices: [] as number[], separators: false, startX: 0 };
-const INDENT = 14;
 const CONFLICT_CLASS = ['', 'win', 'lose', 'both'];
 const CONFLICT_TITLE = ['', 'Mostly overwrites others', 'Mostly overwritten', 'Overwrites and is overwritten'];
-
-/** Where a drag would drop. `line` is the y of the insert line (or of the target row). */
-interface DropTarget {
-  target: number;
-  into?: number;
-  depth?: number;
-  line: number;
-  intoPos?: number;
-}
-
-interface DragState {
-  startX: number;
-  startY: number;
-  pos: number;
-  row: ModRow;
-  active: boolean;
-  indices: number[];
-  separators: boolean;
-  drop: DropTarget | null;
-  x: number;
-  y: number;
-}
-
-/** Downloads dragged from the panel. */
-interface FileDrag {
-  files: string[];
-  startX: number;
-  startY: number;
-  active: boolean;
-  drop: DropTarget | null;
-  x: number;
-  y: number;
-}
 
 interface MenuState {
   x: number;
@@ -259,8 +218,8 @@ interface MenuState {
         <button class="st-button ghost" (click)="endFocus()">Show all (Ctrl+Shift+Space)</button>
       </div>
     }
-    <div class="main" [class.file-dragging]="!!fileDrag()?.active">
-      <div class="left" (dragover)="osDragOver($event)" (dragleave)="osDragLeave($event)" (drop)="osDrop($event)">
+    <div class="main" [class.file-dragging]="!!dnd.fileDrag()?.active">
+      <div class="left" (dragover)="dnd.osDragOver($event)" (dragleave)="dnd.osDragLeave($event)" (drop)="dnd.osDrop($event)">
         <div class="header-clip">
           <div
             class="header cols"
@@ -312,7 +271,7 @@ interface MenuState {
                   [class.unmanaged]="row.state === 'Unmanaged'"
                   [class.selected]="isSelected(row.index)"
                   [class.focused]="row.focused"
-                  [class.drop-into]="dropTarget()?.into === row.index"
+                  [class.drop-into]="dnd.dropTarget()?.into === row.index"
                   tabindex="-1"
                   (mousedown)="down($event, row, i)"
                   (contextmenu)="openMenu($event, row, i)"
@@ -439,9 +398,9 @@ interface MenuState {
               }
             </ng-template>
           </st-virtual-list>
-          @if (dropTarget(); as d) {
+          @if (dnd.dropTarget(); as d) {
             @if (d.into === undefined) {
-              <div class="drop-line" [style.top.px]="d.line" [style.left.px]="dropIndent(d)"></div>
+              <div class="drop-line" [style.top.px]="d.line" [style.left.px]="dnd.dropIndent(d, scrollLeft())"></div>
             }
           }
         </div>
@@ -495,14 +454,14 @@ interface MenuState {
         <ng-container *ngComponentOutlet="c; inputs: downloadsInputs()" />
       }
     </div>
-    @if (fileDrag(); as fd) {
+    @if (dnd.fileDrag(); as fd) {
       @if (fd.active) {
         <div class="drag-label" [style.left.px]="fd.x + 14" [style.top.px]="fd.y + 10">
           Install {{ fd.files.length === 1 ? fd.files[0] : fd.files.length + ' archives' }}
         </div>
       }
     }
-    @if (drag(); as d) {
+    @if (dnd.drag(); as d) {
       @if (d.active) {
         <div class="drag-label" [style.left.px]="d.x + 14" [style.top.px]="d.y + 10">
           {{ d.indices.length === 1 ? (d.row.separator ? title(d.row.name) : d.row.name) : d.indices.length + ' entries' }}
@@ -658,18 +617,34 @@ export class ModListPage implements AfterViewInit {
   /** MO2 Improved's pins for this profile, offered once. */
   readonly pinOffer = signal<string[]>([]);
   readonly focusCount = signal(0);
-  readonly drag = signal<DragState | null>(null);
-  readonly fileDrag = signal<FileDrag | null>(null);
-  /** Drop position of files dragged in from the desktop. */
-  readonly osDrop_ = signal<DropTarget | null>(null);
-  readonly dropTarget = computed(() => this.drag()?.drop ?? this.fileDrag()?.drop ?? this.osDrop_());
+  /** Row drags, download drags and desktop drops. */
+  readonly dnd = new ModListDrag({
+    scrollElement: () => this.list().scrollElement,
+    rowHeight: () => this.themes.rowHeight(),
+    rows: () => this.rows(),
+    count: () => this.count(),
+    modCount: () => this.session().modCount,
+    unfiltered: () => !this.filter() && !this.flags() && !this.focusCount(),
+    canReorder: () => this.canDrag(),
+    readOnly: () => this.readOnly(),
+    rowByIndex: (i) => this.rowByIndex(i),
+    clicked: (row) => {
+      // A click: the clicked row alone, and its details for mods.
+      this.selection.set(new Set([row.index]));
+      if (!row.separator) this.selected.set(row);
+    },
+    reorder: (indices, names, drop) =>
+      void this.edited((c, h) => c.moveMods(h, indices, drop.target, drop.into, drop.depth), true).then(() => this.reselect(names)),
+    install: (files, drop) => void this.installFiles(files, drop),
+    reject: (message) => this.ws.editError.set(message),
+  });
   readonly downloadsOpen = signal(localStorage.getItem(DOWNLOADS_KEY) === '1');
   /** The downloads panel is loaded when first opened (keeps the start bundle small). */
   readonly downloadsPanel = signal<Type<unknown> | null>(null);
   private readonly downloadsActions: DownloadsActions = {
     closed: () => this.toggleDownloads(),
     install: (files) => void this.installFiles(files, null),
-    dragStart: (d) => this.startFileDrag(d),
+    dragStart: (d) => this.dnd.startFileDrag(d),
   };
   readonly downloadsInputs = computed(() => ({
     handle: this.session().handle,
@@ -708,7 +683,6 @@ export class ModListPage implements AfterViewInit {
   private client?: Client<BackendApi>;
   private hoverTimer?: ReturnType<typeof setTimeout>;
   private hoverSeq = 0;
-  private autoScroll?: ReturnType<typeof setInterval>;
 
   constructor() {
     void this.backend.ready.then((c) => {
@@ -747,11 +721,7 @@ export class ModListPage implements AfterViewInit {
     });
     this.destroyRef.onDestroy(() => {
       clearTimeout(this.hoverTimer);
-      clearInterval(this.autoScroll);
-      window.removeEventListener('mousemove', this.onMove);
-      window.removeEventListener('mouseup', this.onUp);
-      window.removeEventListener('mousemove', this.onFileMove);
-      window.removeEventListener('mouseup', this.onFileUp);
+      this.dnd.dispose();
     });
   }
 
@@ -1214,111 +1184,7 @@ export class ModListPage implements AfterViewInit {
     if (!keep) this.selection.set(new Set([row.index]));
     this.anchor = pos;
     const indices = keep ? [...sel].sort((a, b) => a - b) : [row.index];
-    this.drag.set({
-      startX: e.clientX,
-      startY: e.clientY,
-      pos,
-      row,
-      active: false,
-      indices,
-      separators: indices.some((i) => (i === row.index ? row.separator : this.rowByIndex(i)?.separator)),
-      drop: null,
-      x: e.clientX,
-      y: e.clientY,
-    });
-    window.addEventListener('mousemove', this.onMove);
-    window.addEventListener('mouseup', this.onUp);
-  }
-
-  private readonly onMove = (e: MouseEvent) => {
-    const d = this.drag();
-    if (!d) return;
-    if (!d.active) {
-      if (Math.abs(e.clientX - d.startX) + Math.abs(e.clientY - d.startY) < 5 || !this.canDrag()) return;
-      d.active = true;
-      this.startAutoScroll();
-    }
-    this.drag.set({ ...d, x: e.clientX, y: e.clientY, drop: this.dropAt(e.clientX, e.clientY, e.altKey, d) });
-  };
-
-  private readonly onUp = (e: MouseEvent) => {
-    window.removeEventListener('mousemove', this.onMove);
-    window.removeEventListener('mouseup', this.onUp);
-    clearInterval(this.autoScroll);
-    const d = this.drag();
-    this.drag.set(null);
-    if (!d) return;
-    if (!d.active) {
-      // A click: the clicked row alone, and its details for mods.
-      this.selection.set(new Set([d.row.index]));
-      if (!d.row.separator) this.selected.set(d.row);
-      return;
-    }
-    const drop = this.dropAt(e.clientX, e.clientY, e.altKey, d);
-    if (!drop) return;
-    const names = d.indices.map((i) => (i === d.row.index ? d.row.name : this.rowByIndex(i)?.name)).filter((n): n is string => !!n);
-    void this.edited((c, h) => c.moveMods(h, d.indices, drop.target, drop.into, drop.depth), true).then(() => this.reselect(names));
-  };
-
-  /** Scrolls while the pointer is near the top or bottom edge during a drag. */
-  private startAutoScroll() {
-    clearInterval(this.autoScroll);
-    this.autoScroll = setInterval(() => {
-      const d = this.drag() ?? this.fileDrag();
-      if (!d?.active) return;
-      const el = this.list().scrollElement;
-      const r = el.getBoundingClientRect();
-      const edge = 32;
-      let dy = 0;
-      if (d.y < r.top + edge) dy = -Math.ceil((r.top + edge - d.y) / 2);
-      else if (d.y > r.bottom - edge) dy = Math.ceil((d.y - (r.bottom - edge)) / 2);
-      if (dy) {
-        el.scrollTop += dy;
-        const drag = this.drag();
-        const files = this.fileDrag();
-        if (drag) this.drag.set({ ...drag, drop: this.dropAt(drag.x, drag.y, false, drag) });
-        else if (files) this.fileDrag.set({ ...files, drop: this.dropAt(files.x, files.y, false, NO_ENTRIES) });
-      }
-    }, 30);
-  }
-
-  /**
-   * Drop position under the pointer. Upper half of a row: before it; lower half: after
-   * it; middle half of a separator row: into its block. With Alt, a dragged separator
-   * changes its level by the sideways pointer movement.
-   */
-  private dropAt(
-    x: number,
-    y: number,
-    alt: boolean,
-    d: { indices: number[]; separators: boolean; startX: number; row?: ModRow },
-  ): DropTarget | null {
-    const el = this.list().scrollElement;
-    const r = el.getBoundingClientRect();
-    if (y < r.top - 8 || y > r.bottom + 8) return null;
-    const h = this.themes.rowHeight();
-    const offset = Math.max(0, y - r.top + el.scrollTop);
-    const n = this.count();
-    const pos = Math.min(n, Math.floor(offset / h));
-    const frac = (offset - pos * h) / h;
-    const toView = (p: number) => p * h - el.scrollTop;
-    // Alt: one level per indent step the pointer moved sideways since the drag started.
-    const depth = alt && d.separators ? Math.max(0, Math.min(8, (d.row?.level ?? 0) + Math.round((x - d.startX) / INDENT))) : undefined;
-    const row = this.rows()[pos];
-    if (pos >= n || !row) {
-      const total = this.session().modCount;
-      return { target: total, line: toView(n), depth };
-    }
-    if (row.separator && frac > 0.25 && frac < 0.75 && !d.indices.includes(row.index)) {
-      return { target: row.index, into: row.index, line: toView(pos), intoPos: pos, depth };
-    }
-    if (frac < 0.5) return { target: row.index, line: toView(pos), depth };
-    // After this row: before the next visible one (behind a collapsed block), or right
-    // behind it in a filtered list.
-    const next = this.rows()[pos + 1];
-    const unfiltered = !this.filter() && !this.flags() && !this.focusCount();
-    const target = next && unfiltered ? next.index : pos + 1 >= n ? this.session().modCount : row.index + 1;
-    return { target, line: toView(pos + 1), depth };
+    this.dnd.begin(e, row, pos, indices);
   }
 
   // ----- installing ------------------------------------------------------------------
@@ -1443,81 +1309,6 @@ export class ModListPage implements AfterViewInit {
       this.reset(n);
       void this.ws.refreshCounts();
     }
-  }
-
-  /** A drag from the downloads panel. */
-  startFileDrag(d: DownloadDrag) {
-    this.fileDrag.set({
-      files: d.files,
-      startX: d.event.clientX,
-      startY: d.event.clientY,
-      active: false,
-      drop: null,
-      x: d.event.clientX,
-      y: d.event.clientY,
-    });
-    window.addEventListener('mousemove', this.onFileMove);
-    window.addEventListener('mouseup', this.onFileUp);
-  }
-
-  private readonly onFileMove = (e: MouseEvent) => {
-    const d = this.fileDrag();
-    if (!d) return;
-    if (!d.active) {
-      if (Math.abs(e.clientX - d.startX) + Math.abs(e.clientY - d.startY) < 5 || this.readOnly()) return;
-      d.active = true;
-      this.startAutoScroll();
-    }
-    this.fileDrag.set({ ...d, x: e.clientX, y: e.clientY, drop: this.dropOnList(e.clientX, e.clientY) });
-  };
-
-  private readonly onFileUp = (e: MouseEvent) => {
-    window.removeEventListener('mousemove', this.onFileMove);
-    window.removeEventListener('mouseup', this.onFileUp);
-    clearInterval(this.autoScroll);
-    const d = this.fileDrag();
-    this.fileDrag.set(null);
-    if (!d?.active) return;
-    const drop = this.dropOnList(e.clientX, e.clientY);
-    if (drop) void this.installFiles(d.files, drop);
-  };
-
-  /** Drop position for installs: only over the list, and only in MO2 order. */
-  private dropOnList(x: number, y: number): DropTarget | null {
-    const r = this.list().scrollElement.getBoundingClientRect();
-    if (x < r.left || x > r.right || !this.canDrag()) return null;
-    return this.dropAt(x, y, false, NO_ENTRIES);
-  }
-
-  osDragOver(e: DragEvent) {
-    if (!e.dataTransfer?.types.includes('Files') || this.readOnly()) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
-    this.osDrop_.set(this.dropOnList(e.clientX, e.clientY));
-  }
-
-  osDragLeave(e: DragEvent) {
-    const to = e.relatedTarget as Node | null;
-    if (!to || !(e.currentTarget as HTMLElement).contains(to)) this.osDrop_.set(null);
-  }
-
-  osDrop(e: DragEvent) {
-    if (!e.dataTransfer?.files.length) return;
-    e.preventDefault();
-    const drop = this.dropOnList(e.clientX, e.clientY);
-    this.osDrop_.set(null);
-    const paths = [...e.dataTransfer.files].map(droppedPath).filter((p): p is string => !!p && ARCHIVE.test(p));
-    if (!paths.length) {
-      this.ws.editError.set('Only .7z, .zip and .rar archives can be installed.');
-      return;
-    }
-    void this.installFiles(paths, drop);
-  }
-
-  dropIndent(d: DropTarget): number {
-    const row = this.rows()[Math.round((d.line + this.list().scrollElement.scrollTop) / this.themes.rowHeight())];
-    const level = d.depth ?? row?.level ?? 0;
-    return 80 + level * INDENT - this.scrollLeft();
   }
 
   aux(e: MouseEvent, row: ModRow) {
@@ -1746,7 +1537,7 @@ export class ModListPage implements AfterViewInit {
   // ----- hover card ------------------------------------------------------------------
 
   hoverStart(e: MouseEvent, row: ModRow) {
-    if (this.drag() || this.menu()) return;
+    if (this.dnd.drag() || this.menu()) return;
     clearTimeout(this.hoverTimer);
     const seq = ++this.hoverSeq;
     const x = Math.min(e.clientX + 16, window.innerWidth - 360);
@@ -1754,7 +1545,7 @@ export class ModListPage implements AfterViewInit {
     this.hoverTimer = setTimeout(async () => {
       try {
         const data = await (await this.api()).modHover(this.session().handle, row.index);
-        if (seq === this.hoverSeq && !this.drag()) this.hover.set({ data, x, y });
+        if (seq === this.hoverSeq && !this.dnd.drag()) this.hover.set({ data, x, y });
       } catch {
         // mod vanished
       }
