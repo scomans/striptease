@@ -53,20 +53,20 @@ import type {
   LogFileInfo,
 } from '../shared/backend-api';
 import { serve, type Endpoint } from '../shared/rpc';
-import * as fomodSuggest from './fomod-suggest';
-import * as goals from './goals';
-import * as changes from './changes';
-import { findClaude } from './cli';
-import { masterlistFiles, masterlistStatus, updateMasterlist } from './masterlist';
-import { startMcpServer } from './mcp';
+import * as fomodSuggest from './ai/fomod-suggest';
+import * as goals from './ai/goals';
+import * as changes from './ai/changes';
+import { findClaude } from './ai/cli';
+import { masterlistFiles, masterlistStatus, updateMasterlist } from './integrations/masterlist';
+import { startMcpServer } from './ai/mcp';
 import { native } from './native';
 import { bundledBin, installHelper, installedBin } from './paths';
-import { writeProjectFiles } from './project-files';
-import { launch, launches } from './launch';
-import { initNexus, nxmCommand, nxmEvents, nxmLink, refreshNxmHandler } from './nexus';
+import { writeProjectFiles } from './ai/project-files';
+import { launch, launches } from './integrations/launch';
+import { initNexus, nxmCommand, nxmEvents, nxmLink, refreshNxmHandler } from './integrations/nexus';
 import { addPlugins, analyze, closeSession, edited, editedInstance, isVr, lootSort, openUiSession, sessionInfo } from './sessions';
-import { serveTerminal } from './terminal';
-import * as tools from './tools';
+import { serveTerminal } from './integrations/terminal';
+import * as tools from './integrations/tools';
 
 function endpointFor(port: MessagePortMain): Endpoint {
   port.start();

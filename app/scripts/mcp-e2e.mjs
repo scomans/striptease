@@ -1,4 +1,4 @@
-// Builds and runs the MCP end-to-end test (src/utility/mcp-e2e.ts) with Node.
+// Builds and runs the MCP end-to-end test (src/utility/e2e/mcp-e2e.ts) with Node.
 // Needs STRIPTEASE_TEST_INSTANCE (a test copy with a STRIPTEASE_TEST_COPY file) and
 // STRIPTEASE_CONFIG_DIR; the addon must be built (pnpm build:native).
 import { spawnSync } from 'node:child_process';
@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { build } from 'esbuild';
 
 await build({
-  entryPoints: ['src/utility/mcp-e2e.ts'],
+  entryPoints: ['src/utility/e2e/mcp-e2e.ts'],
   outfile: 'dist/mcp-e2e.js',
   bundle: true,
   sourcemap: true,

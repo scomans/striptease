@@ -6,7 +6,7 @@
 import { resolve } from 'node:path';
 
 import type { AnalysisSummary, OpenResult } from '../shared/backend-api';
-import { masterlistFiles } from './masterlist';
+import { masterlistFiles } from './integrations/masterlist';
 import { native } from './native';
 
 interface Entry {

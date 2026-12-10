@@ -15,7 +15,7 @@ await Promise.all([
   build({ ...node, entryPoints: ['src/main/main.ts'], outfile: 'dist/main.js' }),
   build({ ...node, entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.js' }),
   build({ ...node, entryPoints: ['src/utility/utility.ts'], outfile: 'dist/utility.js' }),
-  build({ ...node, entryPoints: ['src/utility/mcp-standalone.ts'], outfile: 'dist/mcp-standalone.js' }),
+  build({ ...node, entryPoints: ['src/utility/ai/mcp-standalone.ts'], outfile: 'dist/mcp-standalone.js' }),
 ]);
 execFileSync('pnpm', ['exec', 'ng', 'build'], { stdio: 'inherit', shell: process.platform === 'win32' });
 cpSync('themes', 'dist/themes', { recursive: true });

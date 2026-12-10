@@ -1,4 +1,4 @@
-// Builds and runs the tool adapter end-to-end test (src/utility/tools-e2e.ts) with Node on
+// Builds and runs the tool adapter end-to-end test (src/utility/e2e/tools-e2e.ts) with Node on
 // a synthetic instance in a fresh temporary folder (own app configuration, fake launcher).
 // The addon must be built (pnpm build:native).
 import { spawnSync } from 'node:child_process';
@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { build } from 'esbuild';
 
 await build({
-  entryPoints: ['src/utility/tools-e2e.ts'],
+  entryPoints: ['src/utility/e2e/tools-e2e.ts'],
   outfile: 'dist/tools-e2e.js',
   bundle: true,
   sourcemap: true,
