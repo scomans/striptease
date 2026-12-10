@@ -1,11 +1,11 @@
-// Dashboard of the opened profile (PLAN 4.6.10): mod states with counts (click → filtered
-// mod list), SKSE status, plugins, LOOT, overwrite markers,
-// system checks and the AI CLI entry points.
+// Dashboard of the opened profile (PLAN 4.6.10): a summary strip, a "needs attention" list
+// that turns the analysis into next steps, mod states with counts (click → filtered mod
+// list), then the detail cards (plugins, SKSE, LOOT, overwrite, system, Claude Code).
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
 import { type MasterlistStatus, ModFlag, type SystemStatus, type Whiteout, flagCount } from '../../../shared/backend-api';
 import { Backend, Trpc } from '../shell/services';
-import { Workspace } from '../shell/workspace';
+import { type Page, Workspace } from '../shell/workspace';
 
 interface StateTile {
   flag: number;
@@ -13,6 +13,19 @@ interface StateTile {
   hint: string;
   tone: 'danger' | 'warning' | 'info' | 'muted';
 }
+
+/** One next step derived from the analysis; `run` opens the place where it is solved. */
+interface Attention {
+  tone: 'danger' | 'warning' | 'info';
+  title: string;
+  detail: string;
+  action: string;
+  run: () => void;
+}
+
+/** Slots of the load order: 254 full plugins, 4096 light ones (not in VR). */
+const FULL_SLOTS = 254;
+const LIGHT_SLOTS = 4096;
 
 const TILES: StateTile[] = [
   { flag: ModFlag.SkseBroken, label: 'SKSE plugin broken', hint: 'Does not load on the installed game', tone: 'danger' },
@@ -26,6 +39,19 @@ const TILES: StateTile[] = [
   { flag: ModFlag.HasTags, label: 'With tags', hint: 'Tagged in the knowledge base', tone: 'muted' },
 ];
 
+const EXPLORE: { page: Page; label: string; hint: string }[] = [
+  { page: 'mods', label: 'Mods', hint: 'Order, conflicts, install' },
+  { page: 'plugins', label: 'Plugins', hint: 'Load order, LOOT, ESL' },
+  { page: 'data', label: 'Data', hint: 'Virtual file tree' },
+  { page: 'archives', label: 'Archives', hint: 'BSA / BA2 contents' },
+  { page: 'saves', label: 'Saves', hint: 'Details, missing mods' },
+  { page: 'world', label: 'World', hint: 'Heatmap of the map' },
+  { page: 'logs', label: 'Logs', hint: 'Crash and SKSE logs' },
+  { page: 'updates', label: 'Updates', hint: 'Nexus and GitHub' },
+  { page: 'tools', label: 'Tools', hint: 'Patchers, cleaners' },
+  { page: 'changes', label: 'Changes', hint: 'Proposals and undo' },
+];
+
 @Component({
   selector: 'st-overview-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -35,6 +61,65 @@ const TILES: StateTile[] = [
         <div class="st-banner">{{ ws.analysisError() }}</div>
       }
       @if (ws.analysis(); as a) {
+        @if (ws.session(); as s) {
+          <header class="hero st-card">
+            <div class="title">
+              <h1>{{ s.gameName }}</h1>
+              <span class="muted"
+                >Profile <b>{{ s.profile }}</b>{{ a.skse.vr ? ' · VR' : '' }}</span
+              >
+            </div>
+            <div class="stats">
+              <button class="stat" (click)="ws.page.set('mods')" title="Open the mod list">
+                <span class="n"
+                  >{{ s.activeCount }}<small> / {{ s.modCount }}</small></span
+                >
+                <span class="label">mods active</span>
+              </button>
+              <button class="stat" (click)="ws.page.set('plugins')" title="Open the plugin list">
+                <span class="n"
+                  >{{ a.plugins.stats.active }}<small> / {{ a.plugins.total }}</small></span
+                >
+                <span class="label">plugins active</span>
+              </button>
+              <button class="stat" (click)="ws.page.set('data')" title="Open the virtual file tree">
+                <span class="n">{{ s.stats.files.toLocaleString() }}</span>
+                <span class="label">files in the tree</span>
+              </button>
+              <button class="stat" (click)="ws.page.set('mods')" title="Open the mod list">
+                <span class="n">{{ s.stats.conflictedFiles.toLocaleString() }}</span>
+                <span class="label">conflicted files</span>
+              </button>
+              <button class="stat" (click)="ws.page.set('overwrite')" title="Open overwrite">
+                <span class="n" [class.zero]="!s.overwriteFiles">{{ s.overwriteFiles.toLocaleString() }}</span>
+                <span class="label">files in overwrite</span>
+              </button>
+            </div>
+            <div class="health" [class]="'health ' + health().tone">
+              <span class="dot"></span>
+              {{ health().text }}
+            </div>
+          </header>
+        }
+
+        <section class="attention st-card">
+          <h2>{{ attention().length ? 'Needs attention' : 'Everything in order' }}</h2>
+          @for (item of attention(); track item.title) {
+            <div [class]="'row ' + item.tone">
+              <span class="bar"></span>
+              <div class="text">
+                <b>{{ item.title }}</b>
+                <span class="muted small">{{ item.detail }}</span>
+              </div>
+              <button class="st-button" (click)="item.run()">{{ item.action }}</button>
+            </div>
+          } @empty {
+            <p class="muted">
+              No broken SKSE plugins, plugin problems, pending updates or open proposals. Mod states and the details are below.
+            </p>
+          }
+        </section>
+
         <section class="tiles">
           @for (t of tiles; track t.flag) {
             @let n = count(t.flag);
@@ -45,28 +130,81 @@ const TILES: StateTile[] = [
           }
         </section>
 
+        <section class="explore">
+          @for (e of explore; track e.page) {
+            <button class="link" (click)="ws.page.set(e.page)">
+              <b>{{ e.label }}</b>
+              <span class="muted small">{{ e.hint }}</span>
+            </button>
+          }
+        </section>
+
         <section class="grid">
           <div class="st-card card">
+            <h2>Plugins</h2>
+            <div class="meter" [title]="a.plugins.stats.activeRegular + ' of ' + fullSlots + ' full slots'">
+              <div class="meter-head">
+                <span>Full slots</span>
+                <span class="muted">{{ a.plugins.stats.activeRegular }} / {{ fullSlots }}</span>
+              </div>
+              <div class="track">
+                <div
+                  [class]="'fill ' + slotTone(a.plugins.stats.activeRegular, fullSlots)"
+                  [style.width.%]="pct(a.plugins.stats.activeRegular, fullSlots)"
+                ></div>
+              </div>
+            </div>
+            @if (!a.skse.vr) {
+              <div class="meter" [title]="a.plugins.stats.activeLight + ' of ' + lightSlots + ' light slots'">
+                <div class="meter-head">
+                  <span>Light slots</span>
+                  <span class="muted">{{ a.plugins.stats.activeLight }} / {{ lightSlots }}</span>
+                </div>
+                <div class="track"><div class="fill ok" [style.width.%]="pct(a.plugins.stats.activeLight, lightSlots)"></div></div>
+              </div>
+            }
+            <dl>
+              <dt>Problems</dt>
+              <dd [class.bad]="a.plugins.withProblems > 0">{{ a.plugins.withProblems }}</dd>
+              <dt>Record conflicts</dt>
+              <dd>{{ a.plugins.stats.conflictedRecords.toLocaleString() }} records</dd>
+              <dt>Could be ESL</dt>
+              <dd>{{ a.plugins.eslEligible }}</dd>
+            </dl>
+            <div class="actions">
+              <button class="st-button" (click)="ws.page.set('plugins')">Plugin list</button>
+              <button class="st-button st-claude" (click)="ws.runInTerminal('/check-load-order')">Check with Claude</button>
+            </div>
+          </div>
+
+          <div class="st-card card">
             <h2>SKSE</h2>
+            <div class="chips">
+              <span [class]="'chip ' + (a.skse.skseRuntimes.length ? (a.skse.skseMatchesGame ? 'ok' : 'bad') : 'warn')">
+                {{
+                  a.skse.skseRuntimes.length
+                    ? a.skse.skseMatchesGame
+                      ? 'SKSE matches the game'
+                      : 'SKSE does not match'
+                    : 'SKSE not installed'
+                }}
+              </span>
+              <span [class]="'chip ' + (a.skse.addressLibraryPresent ? 'ok' : 'bad')">
+                Address Library {{ a.skse.addressLibraryPresent ? 'present' : 'missing' }}
+              </span>
+              <span [class]="'chip ' + (a.skse.brokenMods ? 'bad' : 'ok')">{{ a.skse.brokenMods }} broken</span>
+              @if (a.skse.updatePending) {
+                <span class="chip warn">Game update waiting</span>
+              }
+            </div>
             <dl>
               <dt>Game</dt>
-              <dd>{{ a.skse.gameRuntime ?? 'unknown' }}{{ a.skse.vr ? ' (VR)' : '' }}</dd>
+              <dd>{{ a.skse.gameRuntime ?? 'unknown' }}</dd>
               <dt>SKSE</dt>
-              <dd [class.bad]="!a.skse.skseMatchesGame">
-                {{ a.skse.skseRuntimes.join(', ') || 'not installed' }}
-                @if (!a.skse.skseMatchesGame) {
-                  — does not match the game
-                }
-              </dd>
-              <dt>Address Library</dt>
-              <dd [class.bad]="!a.skse.addressLibraryPresent">
-                {{ a.skse.addressLibraryPresent ? 'present' : 'missing' }} <span class="muted mono">{{ a.skse.addressLibraryFile }}</span>
-              </dd>
-              <dt>Broken now</dt>
-              <dd [class.bad]="a.skse.brokenMods > 0">{{ a.skse.brokenMods }} mods</dd>
-              @if (a.skse.updatePending) {
-                <dt>Game update</dt>
-                <dd class="warn">waiting in Steam</dd>
+              <dd>{{ a.skse.skseRuntimes.join(', ') || 'not installed' }}</dd>
+              @if (a.skse.addressLibraryFile) {
+                <dt>Address Library</dt>
+                <dd class="muted mono small">{{ a.skse.addressLibraryFile }}</dd>
               }
             </dl>
             @if (a.skse.notes.length) {
@@ -91,37 +229,14 @@ const TILES: StateTile[] = [
           </div>
 
           <div class="st-card card">
-            <h2>Plugins</h2>
-            <dl>
-              <dt>Active</dt>
-              <dd>
-                {{ a.plugins.stats.active }} of {{ a.plugins.total }} ({{ a.plugins.stats.activeRegular }} full,
-                {{ a.plugins.stats.activeLight }} light)
-              </dd>
-              <dt>Problems</dt>
-              <dd [class.bad]="a.plugins.withProblems > 0">{{ a.plugins.withProblems }}</dd>
-              <dt>Record conflicts</dt>
-              <dd>{{ a.plugins.stats.conflictedRecords.toLocaleString() }} records</dd>
-              <dt>Could be ESL</dt>
-              <dd>{{ a.plugins.eslEligible }}</dd>
-            </dl>
-            <div class="actions">
-              <button class="st-button" (click)="ws.page.set('plugins')">Plugin list</button>
-              <button class="st-button st-claude" (click)="ws.runInTerminal('/check-load-order')">Check with Claude</button>
-            </div>
-          </div>
-
-          <div class="st-card card">
             <h2>LOOT</h2>
             @if (a.loot.ok) {
-              <dl>
-                <dt>Messages</dt>
-                <dd>{{ a.loot.general }} general, {{ a.loot.pluginsWithEntries }} plugins</dd>
-                <dt>Errors / warnings</dt>
-                <dd [class.bad]="a.loot.errors > 0">{{ a.loot.errors }} / {{ a.loot.warnings }}</dd>
-                <dt>Dirty</dt>
-                <dd [class.warn]="a.loot.dirty > 0">{{ a.loot.dirty }} plugins</dd>
-              </dl>
+              <div class="chips">
+                <span [class]="'chip ' + (a.loot.errors ? 'bad' : 'ok')">{{ a.loot.errors }} errors</span>
+                <span [class]="'chip ' + (a.loot.warnings ? 'warn' : 'ok')">{{ a.loot.warnings }} warnings</span>
+                <span [class]="'chip ' + (a.loot.dirty ? 'warn' : 'ok')">{{ a.loot.dirty }} dirty</span>
+              </div>
+              <p class="muted small">{{ a.loot.general }} general messages, {{ a.loot.pluginsWithEntries }} plugins with entries</p>
             } @else {
               <p class="muted">{{ a.loot.error }}</p>
             }
@@ -159,11 +274,14 @@ const TILES: StateTile[] = [
             } @else {
               <p class="muted">No overlay deletion markers.</p>
             }
+            <div class="actions">
+              <button class="st-button" (click)="ws.page.set('overwrite')">Open overwrite</button>
+            </div>
           </div>
 
           @if (system(); as sys) {
             @if (sys.userns) {
-              <div class="st-card card">
+              <div class="st-card card" id="system-card">
                 <h2>System</h2>
                 @if (sys.userns.problem) {
                   <p class="bad">{{ sys.userns.problem }}</p>
@@ -179,7 +297,8 @@ const TILES: StateTile[] = [
                     </details>
                   }
                 } @else {
-                  <p class="muted">Overlay deployment works on this system (user namespaces available).</p>
+                  <div class="chips"><span class="chip ok">Overlay deployment works</span></div>
+                  <p class="muted small">User namespaces are available on this system.</p>
                 }
               </div>
             }
@@ -228,6 +347,118 @@ const TILES: StateTile[] = [
       display: flex;
       flex-direction: column;
       gap: var(--st-space-3);
+      max-width: 1400px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+    }
+    .hero {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--st-space-3) var(--st-space-4);
+      padding: var(--st-space-3) var(--st-space-4);
+      border-left: 3px solid var(--st-color-accent);
+    }
+    .title {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 180px;
+    }
+    .stats {
+      display: flex;
+      flex: 1;
+      flex-wrap: wrap;
+      gap: var(--st-space-2) var(--st-space-4);
+    }
+    .stat {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 4px var(--st-space-2);
+      color: var(--st-color-fg);
+      font: inherit;
+      text-align: left;
+      background: none;
+      border: 0;
+      border-radius: var(--st-radius);
+      cursor: pointer;
+    }
+    .stat:hover {
+      background: var(--st-color-row-hover);
+    }
+    .stat .n {
+      font-size: 24px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    .stat .n small {
+      color: var(--st-color-fg-muted);
+      font-size: var(--st-font-size);
+      font-weight: 400;
+    }
+    .stat .n.zero {
+      color: var(--st-color-fg-disabled);
+    }
+    .stat .label {
+      color: var(--st-color-fg-muted);
+      font-size: var(--st-font-size-small);
+    }
+    .health {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+      padding: 4px var(--st-space-3);
+      border-radius: 999px;
+      background: var(--st-color-surface-2);
+      font-weight: 600;
+    }
+    .health .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--st-color-success);
+    }
+    .health.warning .dot {
+      background: var(--st-color-warning);
+    }
+    .health.danger .dot {
+      background: var(--st-color-danger);
+    }
+    .attention {
+      padding: var(--st-space-3);
+      display: flex;
+      flex-direction: column;
+      gap: var(--st-space-2);
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-3);
+      padding: var(--st-space-2) var(--st-space-3);
+      background: var(--st-color-surface-2);
+      border-radius: var(--st-radius);
+    }
+    .row .bar {
+      align-self: stretch;
+      width: 3px;
+      border-radius: 2px;
+      background: var(--st-color-info);
+    }
+    .row.danger .bar {
+      background: var(--st-color-danger);
+    }
+    .row.warning .bar {
+      background: var(--st-color-warning);
+    }
+    .row .text {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      gap: 2px;
     }
     .tiles {
       display: grid;
@@ -270,6 +501,28 @@ const TILES: StateTile[] = [
     .tile.zero .n {
       color: var(--st-color-fg-disabled);
     }
+    .explore {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: var(--st-space-2);
+    }
+    .link {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: var(--st-space-2) var(--st-space-3);
+      color: var(--st-color-fg);
+      font: inherit;
+      text-align: left;
+      background: none;
+      border: 1px dashed var(--st-color-border);
+      border-radius: var(--st-radius);
+      cursor: pointer;
+    }
+    .link:hover {
+      background: var(--st-color-row-hover);
+      border-style: solid;
+    }
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
@@ -281,6 +534,60 @@ const TILES: StateTile[] = [
       display: flex;
       flex-direction: column;
       gap: var(--st-space-2);
+    }
+    h2 {
+      margin: 0;
+      font-size: var(--st-font-size-large);
+    }
+    .meter {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .meter-head {
+      display: flex;
+      justify-content: space-between;
+    }
+    .track {
+      height: 6px;
+      overflow: hidden;
+      background: var(--st-color-surface-2);
+      border-radius: 3px;
+    }
+    .fill {
+      height: 100%;
+      min-width: 2px;
+      border-radius: 3px;
+      background: var(--st-color-success);
+    }
+    .fill.warn {
+      background: var(--st-color-warning);
+    }
+    .fill.bad {
+      background: var(--st-color-danger);
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--st-space-2);
+    }
+    .chip {
+      padding: 2px var(--st-space-2);
+      font-size: var(--st-font-size-small);
+      border: 1px solid var(--st-color-border);
+      border-radius: 999px;
+    }
+    .chip.ok {
+      color: var(--st-color-success);
+      border-color: color-mix(in srgb, var(--st-color-success) 40%, transparent);
+    }
+    .chip.warn {
+      color: var(--st-color-warning);
+      border-color: color-mix(in srgb, var(--st-color-warning) 40%, transparent);
+    }
+    .chip.bad {
+      color: var(--st-color-danger);
+      border-color: color-mix(in srgb, var(--st-color-danger) 40%, transparent);
     }
     dl {
       display: grid;
@@ -299,9 +606,6 @@ const TILES: StateTile[] = [
     }
     .bad {
       color: var(--st-color-danger);
-    }
-    .warn {
-      color: var(--st-color-warning);
     }
     .small {
       font-size: var(--st-font-size-small);
@@ -350,6 +654,9 @@ export class OverviewPage {
   private readonly backend = inject(Backend);
   private readonly trpc = inject(Trpc).client;
   readonly tiles = TILES;
+  readonly explore = EXPLORE;
+  readonly fullSlots = FULL_SLOTS;
+  readonly lightSlots = LIGHT_SLOTS;
 
   readonly masterlist = signal<MasterlistStatus | null>(null);
   readonly whiteouts = signal<Whiteout[]>([]);
@@ -358,6 +665,111 @@ export class OverviewPage {
   readonly downloadError = signal('');
   readonly removing = signal(false);
   private readonly vr = computed(() => this.ws.analysis()?.skse.vr ?? /vr/i.test(this.ws.session()?.gameName ?? ''));
+
+  /** Next steps from the analysis, most severe first. Empty when nothing needs a decision. */
+  readonly attention = computed<Attention[]>(() => {
+    const a = this.ws.analysis();
+    if (!a) return [];
+    const go = (page: Page) => () => this.ws.page.set(page);
+    const out: Attention[] = [];
+    const broken = this.count(ModFlag.SkseBroken);
+    if (broken || !a.skse.skseMatchesGame || !a.skse.addressLibraryPresent) {
+      const why = !a.skse.skseMatchesGame
+        ? 'SKSE does not match the installed game'
+        : !a.skse.addressLibraryPresent
+          ? 'Address Library is missing'
+          : '';
+      out.push({
+        tone: 'danger',
+        title: broken ? `${broken} SKSE plugin mod(s) will not load` : 'SKSE setup is incomplete',
+        detail: why || 'They do not support the installed game version.',
+        action: 'SKSE report',
+        run: go('skse'),
+      });
+    }
+    if (a.plugins.withProblems) {
+      out.push({
+        tone: 'danger',
+        title: `${a.plugins.withProblems} plugin(s) with problems`,
+        detail: 'Missing or late masters, unreadable files.',
+        action: 'Show mods',
+        run: () => this.ws.showMods(ModFlag.PluginProblem),
+      });
+    }
+    if (a.skse.updatePending) {
+      out.push({
+        tone: 'warning',
+        title: 'Skyrim update waiting in Steam',
+        detail: 'Check the SKSE plugins before the game updates.',
+        action: 'Check with Claude',
+        run: () => this.ws.runInTerminal('/check-after-update'),
+      });
+    }
+    if (a.loot.ok && (a.loot.errors || a.loot.dirty)) {
+      out.push({
+        tone: 'warning',
+        title: `LOOT: ${a.loot.errors} error(s), ${a.loot.dirty} dirty plugin(s)`,
+        detail: 'Cleaning recommendations and load order errors from the masterlist.',
+        action: 'Show plugins',
+        run: go('plugins'),
+      });
+    }
+    const updates = this.count(ModFlag.UpdateAvailable);
+    if (updates) {
+      out.push({
+        tone: 'info',
+        title: `${updates} mod update(s) available`,
+        detail: 'Newer versions on Nexus.',
+        action: 'Updates',
+        run: go('updates'),
+      });
+    }
+    const open = this.ws.ai()?.open.length ?? 0;
+    if (open) {
+      out.push({
+        tone: 'info',
+        title: `${open} open proposal(s) from Claude`,
+        detail: 'Change sets waiting for your decision.',
+        action: 'Changes',
+        run: go('changes'),
+      });
+    }
+    if (this.whiteouts().length) {
+      out.push({
+        tone: 'info',
+        title: `${this.whiteouts().length} overlay deletion marker(s)`,
+        detail: 'Hidden files in overwrite that MO2 does not know.',
+        action: 'Overwrite',
+        run: go('overwrite'),
+      });
+    }
+    if (this.system()?.userns?.problem) {
+      out.push({
+        tone: 'danger',
+        title: 'Overlay deployment is blocked',
+        detail: 'User namespaces are not allowed on this system.',
+        action: 'Show fix',
+        run: () => document.getElementById('system-card')?.scrollIntoView({ behavior: 'smooth' }),
+      });
+    }
+    if (this.masterlist() && !this.masterlist()?.present) {
+      out.push({
+        tone: 'info',
+        title: 'LOOT masterlist not downloaded',
+        detail: 'Without it LOOT has no messages or sorting rules.',
+        action: 'Download',
+        run: () => void this.updateMasterlist(),
+      });
+    }
+    return out;
+  });
+
+  readonly health = computed(() => {
+    const items = this.attention();
+    if (items.some((i) => i.tone === 'danger')) return { tone: 'danger', text: 'Problems found' };
+    if (items.some((i) => i.tone === 'warning')) return { tone: 'warning', text: 'Needs a look' };
+    return { tone: 'ok', text: 'Healthy' };
+  });
 
   constructor() {
     effect(() => {
@@ -379,6 +791,14 @@ export class OverviewPage {
 
   count(flag: number): number {
     return flagCount(this.ws.analysis()?.flagCounts ?? [], flag);
+  }
+
+  pct(n: number, max: number): number {
+    return Math.min(100, (n / max) * 100);
+  }
+
+  slotTone(n: number, max: number): string {
+    return n / max > 0.95 ? 'bad' : n / max > 0.8 ? 'warn' : 'ok';
   }
 
   age(ms: number | null): string {
