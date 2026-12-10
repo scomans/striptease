@@ -6,6 +6,7 @@ import { join } from 'node:path';
 
 import type { FomodEvaluation, FomodSuggestion, FomodView, PendingChoice } from '../../shared/backend-api';
 import * as changes from './changes';
+import * as events from '../events';
 import { native } from '../native';
 import { writeAtomic } from '../paths';
 import { mcpSession } from '../sessions';
@@ -142,7 +143,7 @@ export async function suggest(dir: string, mod: string, archive: string, picks: 
     const all = readAll(dir);
     all[mod] = { file: archive, choices, notes, summary, at: Date.now() };
     writeAtomic(file(dir), JSON.stringify(all, null, 2) + '\n');
-    changes.notifyUi();
+    events.notifyUi();
     return { stored: true, files: ev.files, missingSources: ev.missing, requirementsMet: ev.dependenciesMet, warnings };
   });
 }

@@ -15,7 +15,7 @@ import {
   type ModFilePage,
   type ModRow,
 } from '../../../shared/backend-api';
-import { EndorseButton } from './endorse';
+import { EndorseButton } from '../downloads/endorse';
 import { FilePreviewView } from '../data/file-preview';
 import { formatSize } from './mod-overlays';
 import { Backend, Trpc } from '../shell/services';

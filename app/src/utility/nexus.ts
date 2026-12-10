@@ -3,10 +3,10 @@
 //
 // The API key lives in the OS keyring and never passes through JavaScript except once,
 // from the settings dialog to `nexusSetKey`.
-import type { ChangeSet, QueueItem } from '../../shared/backend-api';
-import { native } from '../native';
-import { configDir } from '../paths';
-import { currentUiSession, onUiSession } from '../sessions';
+import type { ChangeSet, QueueItem } from '../shared/backend-api';
+import { native } from './native';
+import { configDir } from './paths';
+import { currentUiSession, onUiSession } from './sessions';
 
 /** The command line that opens this app with a link (set by the main process). */
 export function nxmCommand(): string[] {

@@ -5,8 +5,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { MasterlistStatus } from '../../shared/backend-api';
-import { configDir, writeAtomic } from '../paths';
+import type { MasterlistStatus } from '../shared/backend-api';
+import { configDir, writeAtomic } from './paths';
 
 const BRANCH = 'v0.29';
 

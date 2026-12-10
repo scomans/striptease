@@ -2,7 +2,7 @@
 // button (`st-endorse`) serves mod details, downloads and tools. Only on the user's click.
 import { ChangeDetectionStrategy, Component, Injectable, computed, effect, inject, input, signal, untracked } from '@angular/core';
 
-import { Nexus } from '../downloads/nexus-service';
+import { Nexus } from './nexus-service';
 import { Backend } from '../shell/services';
 import { Workspace } from '../shell/workspace';
 

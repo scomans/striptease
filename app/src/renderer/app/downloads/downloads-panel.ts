@@ -22,7 +22,7 @@ import type { DownloadRow, DownloadTag, QueueItem } from '../../../shared/backen
 import type { DeleteData, TagManagerData } from './download-dialogs';
 import { Dialogs } from '../shell/dialogs';
 import { formatSize } from './install-ui';
-import { Endorsements } from '../mods/endorse';
+import { Endorsements } from './endorse';
 import { Nexus } from './nexus-service';
 import { Backend, Themes, Trpc } from '../shell/services';
 import { ContextMenu, type MenuEntry } from '../shell/context-menu';

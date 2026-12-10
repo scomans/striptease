@@ -20,7 +20,7 @@ import type {
   ToolResource,
   ToolsInfo,
 } from '../../../shared/backend-api';
-import { EndorseButton } from '../mods/endorse';
+import { EndorseButton } from '../downloads/endorse';
 import { Installer } from '../downloads/install-ui';
 import { MenuAt } from '../shell/menu-at';
 import { Backend, Trpc } from '../shell/services';

@@ -33,7 +33,8 @@ import { startMcpServer } from '../ai/mcp';
 import { native } from '../native';
 import { analyze, openUiSession } from '../sessions';
 import { zip } from './test-zip';
-import * as tools from '../integrations/tools';
+import * as tools from '../tool-runs';
+import * as toolSetup from '../tool-setup';
 
 const root = process.env.STRIPTEASE_TEST_ROOT ?? '';
 if (!root || !process.env.STRIPTEASE_CONFIG_DIR) {
@@ -189,7 +190,7 @@ process.env.STRIPTEASE_TOOL_LAUNCHER = launcher;
 const read = (p: string) => (existsSync(p) ? readFileSync(p) : null);
 
 async function main() {
-  tools.configureTools();
+  toolSetup.configureTools();
   const ui = await openUiSession(dir);
   const profile = ui.profile;
 

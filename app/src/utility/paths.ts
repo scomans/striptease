@@ -66,3 +66,22 @@ export function writeAtomic(file: string, data: string | Uint8Array, mode?: numb
   if (mode !== undefined && process.platform !== 'win32') chmodSync(tmp, mode);
   renameSync(tmp, file);
 }
+
+/** The `striptease-launch` helper (the e2e tests point STRIPTEASE_TOOL_LAUNCHER at a fake). */
+export function launcherPath(): string {
+  if (process.env.STRIPTEASE_TOOL_LAUNCHER) return process.env.STRIPTEASE_TOOL_LAUNCHER;
+  try {
+    const p = installHelper('striptease-launch');
+    if (p) return p;
+  } catch {
+    // fall back to the bundled copy
+  }
+  return bundledBin('striptease-launch');
+}
+
+/** The launcher, checked to exist. */
+export function launcherBin(): string {
+  const bin = launcherPath();
+  if (!existsSync(bin)) throw new Error(`striptease-launch not found (${bin})`);
+  return bin;
+}

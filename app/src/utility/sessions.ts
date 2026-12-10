@@ -3,10 +3,10 @@
 // The UI opens sessions explicitly. MCP tools need one for whatever instance the AI CLI
 // asks about: they reuse an open UI session of the same instance and profile, or open
 // their own, which is closed after some idle time.
-import { resolve } from 'node:path';
 
 import type { AnalysisSummary, OpenResult } from '../shared/backend-api';
-import { masterlistFiles } from './integrations/masterlist';
+import { instanceKey } from './events';
+import { masterlistFiles } from './masterlist';
 import { native } from './native';
 
 interface Entry {
@@ -17,8 +17,6 @@ interface Entry {
 
 const sessions = new Map<number, Entry>();
 const MCP_IDLE_MS = 10 * 60_000;
-
-const key = (dir: string) => (process.platform === 'win32' ? resolve(dir).toLowerCase() : resolve(dir));
 
 export const isVr = (r: OpenResult) => /vr/i.test(r.gameName);
 
@@ -62,9 +60,9 @@ export function closeSession(handle: number): void {
 export function edited<T>(handle: number, value: T): T {
   const e = sessions.get(handle);
   if (e) {
-    const k = key(e.result.instanceDir);
+    const k = instanceKey(e.result.instanceDir);
     for (const [h, o] of sessions) {
-      if (h !== handle && o.owner === 'mcp' && key(o.result.instanceDir) === k) closeSession(h);
+      if (h !== handle && o.owner === 'mcp' && instanceKey(o.result.instanceDir) === k) closeSession(h);
     }
   }
   return value;
@@ -72,9 +70,9 @@ export function edited<T>(handle: number, value: T): T {
 
 /** The same for edits by instance folder (profiles, executables). */
 export function editedInstance(dir: string): void {
-  const k = key(dir);
+  const k = instanceKey(dir);
   for (const [h, o] of sessions) {
-    if (o.owner === 'mcp' && key(o.result.instanceDir) === k) closeSession(h);
+    if (o.owner === 'mcp' && instanceKey(o.result.instanceDir) === k) closeSession(h);
   }
 }
 
@@ -107,7 +105,7 @@ const opening = new Map<string, Promise<OpenResult>>();
 
 /** A session for MCP tools, analyzed. Concurrent calls for the same instance share one. */
 export function mcpSession(dir: string, profile?: string): Promise<OpenResult> {
-  const k = `${key(dir)}\u0000${profile ?? ''}`;
+  const k = `${instanceKey(dir)}\u0000${profile ?? ''}`;
   let p = opening.get(k);
   if (!p) {
     p = findOrOpen(dir, profile).finally(() => opening.delete(k));
@@ -117,10 +115,12 @@ export function mcpSession(dir: string, profile?: string): Promise<OpenResult> {
 }
 
 async function findOrOpen(dir: string, profile?: string): Promise<OpenResult> {
-  const k = key(dir);
+  const k = instanceKey(dir);
   const now = Date.now();
   // Without a profile any session of the instance will do; the UI's is preferred.
-  const candidates = [...sessions.values()].filter((e) => key(e.result.instanceDir) === k && (!profile || e.result.profile === profile));
+  const candidates = [...sessions.values()].filter(
+    (e) => instanceKey(e.result.instanceDir) === k && (!profile || e.result.profile === profile),
+  );
   let found = candidates.find((e) => e.owner === 'ui') ?? candidates[0];
   if (!found) {
     const r = await native.openSession(dir, profile);

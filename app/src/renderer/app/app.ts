@@ -16,36 +16,36 @@ import {
   viewChild,
 } from '@angular/core';
 
-import type { StartMode } from '../../../shared/app-api';
-import type { Executable, LaunchInfo, OpenResult } from '../../../shared/backend-api';
-import { AiQuestions } from '../changes/ai-questions';
-import { type BenchResult, BenchPage } from './bench-page';
-import { ContextMenu, type MenuEntry } from './context-menu';
-import { Dialogs } from './dialogs';
-import { ExecutablesPage } from '../tools/executables-page';
-import { InstancesPage } from '../instance/instances-page';
-import { ModListPage } from '../mods/mod-list-page';
-import { OverviewPage } from '../instance/overview-page';
-import { OverwritePage } from '../instance/overwrite-page';
-import { PluginsPage } from '../plugins/plugins-page';
-import { Prefs } from './prefs';
-import { ProfilesDialog, type ProfilesData } from '../instance/profiles-dialog';
-import { Backend, Themes, Trpc } from './services';
-import { Shortcuts, ShortcutsHelp } from './shortcuts';
-import { SksePage } from '../plugins/skse-page';
-import { Nexus } from '../downloads/nexus-service';
-import { TerminalPanel } from '../tools/terminal-panel';
-import { PAGES, type Page, Workspace } from './workspace';
+import type { StartMode } from '../../shared/app-api';
+import type { Executable, LaunchInfo, OpenResult } from '../../shared/backend-api';
+import { AiQuestions } from './changes/ai-questions';
+import { type BenchResult, BenchPage } from './shell/bench-page';
+import { ContextMenu, type MenuEntry } from './shell/context-menu';
+import { Dialogs } from './shell/dialogs';
+import { ExecutablesPage } from './tools/executables-page';
+import { InstancesPage } from './instance/instances-page';
+import { ModListPage } from './mods/mod-list-page';
+import { OverviewPage } from './instance/overview-page';
+import { OverwritePage } from './instance/overwrite-page';
+import { PluginsPage } from './plugins/plugins-page';
+import { Prefs } from './shell/prefs';
+import { ProfilesDialog, type ProfilesData } from './instance/profiles-dialog';
+import { Backend, Themes, Trpc } from './shell/services';
+import { Shortcuts, ShortcutsHelp } from './shell/shortcuts';
+import { SksePage } from './plugins/skse-page';
+import { Nexus } from './downloads/nexus-service';
+import { TerminalPanel } from './tools/terminal-panel';
+import { PAGES, type Page, Workspace } from './shell/workspace';
 
 /** Pages loaded on first use (keeps the start bundle small). */
 const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
-  data: () => import('../data/data-page').then((m) => m.DataPage),
-  archives: () => import('../data/archives-page').then((m) => m.ArchivesPage),
-  saves: () => import('../data/saves-page').then((m) => m.SavesPage),
-  logs: () => import('../data/logs-page').then((m) => m.LogsPage),
-  updates: () => import('../mods/updates-page').then((m) => m.UpdatesPage),
-  tools: () => import('../tools/tools-page').then((m) => m.ToolsPage),
-  changes: () => import('../changes/changes-page').then((m) => m.ChangesPage),
+  data: () => import('./data/data-page').then((m) => m.DataPage),
+  archives: () => import('./data/archives-page').then((m) => m.ArchivesPage),
+  saves: () => import('./data/saves-page').then((m) => m.SavesPage),
+  logs: () => import('./data/logs-page').then((m) => m.LogsPage),
+  updates: () => import('./mods/updates-page').then((m) => m.UpdatesPage),
+  tools: () => import('./tools/tools-page').then((m) => m.ToolsPage),
+  changes: () => import('./changes/changes-page').then((m) => m.ChangesPage),
 };
 
 @Component({
@@ -706,7 +706,7 @@ export class App {
 
   openSettings() {
     // Loaded on first use (keeps the start bundle small).
-    void import('../instance/settings-dialog').then((m) => this.dialogs.open(m.SettingsDialog));
+    void import('./instance/settings-dialog').then((m) => this.dialogs.open(m.SettingsDialog));
   }
 
   async close() {

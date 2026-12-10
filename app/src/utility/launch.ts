@@ -8,11 +8,11 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Executable, LaunchInfo, OverwriteRulesResult } from '../../shared/backend-api';
-import * as changes from '../ai/changes';
-import { native } from '../native';
-import { bundledBin, installHelper, stateDir } from '../paths';
-import { edited, mcpSession } from '../sessions';
+import type { Executable, LaunchInfo, OverwriteRulesResult } from '../shared/backend-api';
+import * as events from './events';
+import { native } from './native';
+import { launcherPath, stateDir } from './paths';
+import { edited, mcpSession } from './sessions';
 
 const running = new Map<number, LaunchInfo>();
 
@@ -36,16 +36,6 @@ export function splitArgs(s: string): string[] {
   return out;
 }
 
-function launcher(): string {
-  try {
-    const p = installHelper('striptease-launch');
-    if (p) return p;
-  } catch {
-    // fall back to the bundled copy
-  }
-  return bundledBin('striptease-launch');
-}
-
 function pruneLogs(dir: string): void {
   try {
     const logs = readdirSync(dir)
@@ -64,7 +54,7 @@ export function launch(dir: string, profile: string, title: string): LaunchInfo 
   const exe = list.find((e) => e.title === title);
   if (!exe) throw new Error(`no executable named "${title}"`);
   if (!exe.exists) throw new Error(`${exe.binary} does not exist`);
-  const bin = launcher();
+  const bin = launcherPath();
   if (!existsSync(bin)) throw new Error(`striptease-launch not found (${bin})`);
 
   const args = ['tool', dir, '--profile', profile];
@@ -111,7 +101,7 @@ async function applyOverwriteRules(dir: string, profile: string, info: LaunchInf
     if (!r.edit) return;
     edited(h, r);
     info.overwriteRules = { moved: r.moved, discarded: r.discarded };
-    changes.markEdited(dir);
+    events.markEdited(dir);
   } catch {
     // instance not writable or session gone
   }

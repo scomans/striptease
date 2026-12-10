@@ -1,4 +1,4 @@
-// Change sets, autonomy, questions to the user and the event feed for the UI
+// Change sets, autonomy and questions to the user
 // (PLAN 4.6.6, 4.6.7, Phase 3).
 //
 // - Every change the AI wants goes through a change set (native.changeSetPropose). The
@@ -9,13 +9,14 @@
 // - While MO2 has the instance open, approved change sets are queued and applied as soon
 //   as the instance is writable again (PLAN 4.4).
 // - Questions (`ask_user`) and decisions are delivered to MCP tool calls that wait for
-//   them; the UI learns about news through a long poll (`waitEvents`).
+//   them; the UI learns about news through a long poll (`waitEvents`, see events.ts).
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 
 import type { AiState, Autonomy, ChangeSet, LootRules, OpenResult, Question } from '../../shared/backend-api';
-import { masterlistFiles } from '../integrations/masterlist';
-import { fetchUpdates } from '../integrations/nexus';
+import { editSeqOf, instanceKey as key, markEdited, publish, seq } from '../events';
+import { masterlistFiles } from '../masterlist';
+import { fetchUpdates } from '../nexus';
 import { native } from '../native';
 import { configDir, writeAtomic } from '../paths';
 import { edited, isVr, mcpSession } from '../sessions';
@@ -24,14 +25,8 @@ const DEFAULT_AUTONOMY: Autonomy = { level: 'propose', maxSize: 5 };
 /** The stdio bridge gives up on a request after 600 s; waiting tools stay below. */
 export const MAX_WAIT_S = 540;
 
-const key = (dir: string) => (process.platform === 'win32' ? resolve(dir).toLowerCase() : resolve(dir));
-
 // ----- events ------------------------------------------------------------------------------
 
-let seq = 1;
-const waiters = new Set<() => void>();
-/** Edits made here (apply, undo, restore) per instance: the UI reloads its rows. */
-const editSeq = new Map<string, number>();
 /** Change sets the AI asked to apply (shown prominently until decided). */
 const requested = new Set<string>();
 /**
@@ -70,36 +65,6 @@ export function cancelApply(dir: string, id: number): boolean {
   return true;
 }
 
-function bump(): void {
-  seq++;
-  for (const w of waiters) w();
-  waiters.clear();
-}
-
-/** Tells the UI to reload its AI state (suggestions and other side data changed). */
-export function notifyUi(): void {
-  bump();
-}
-
-export function markEdited(dir: string): void {
-  editSeq.set(key(dir), seq + 1);
-  bump();
-}
-
-/** Resolves once something changed after `since` (or after `timeoutMs`). */
-export function waitEvents(since: number, timeoutMs: number): Promise<number> {
-  if (seq > since) return Promise.resolve(seq);
-  return new Promise((done) => {
-    const finish = () => {
-      clearTimeout(timer);
-      waiters.delete(finish);
-      done(seq);
-    };
-    const timer = setTimeout(finish, Math.min(Math.max(timeoutMs, 0), 60_000));
-    waiters.add(finish);
-  });
-}
-
 // ----- autonomy ----------------------------------------------------------------------------
 
 const settingsFile = () => join(configDir(), 'ai.json');
@@ -127,7 +92,7 @@ export function setAutonomy(dir: string, value: Autonomy): Autonomy {
   };
   s.instances[key(dir)] = clean;
   writeAtomic(settingsFile(), JSON.stringify(s, null, 2) + '\n');
-  bump();
+  publish();
   return clean;
 }
 
@@ -219,7 +184,7 @@ export async function propose(
   const s = await mcpSession(dir, profile);
   const [ml, pl] = masterlist(s);
   let cs = (await native.changeSetPropose(s.handle, actor, title, reason, ops, ml, pl)) as ChangeSet;
-  bump();
+  publish();
   if (actor !== 'user' && autoApplicable(dir, cs)) cs = await apply(dir, cs.id, 'autonomy');
   return cs;
 }
@@ -231,12 +196,12 @@ export async function apply(dir: string, id: number, by: string): Promise<Change
   applying.set(k, run);
   // Approved: no longer "waiting for the user" while it runs.
   requested.delete(k);
-  bump();
+  publish();
   try {
     return await applyNow(dir, id, by, run);
   } finally {
     applying.delete(k);
-    bump();
+    publish();
   }
 }
 
@@ -264,7 +229,7 @@ async function applyNow(dir: string, id: number, by: string, run: ApplyRun): Pro
   if (cs.status === 'queued') watchQueue(dir);
   else markEdited(dir);
   decided(dir, cs);
-  bump();
+  publish();
   return cs;
 }
 
@@ -284,7 +249,7 @@ async function cancelled(dir: string, id: number): Promise<ChangeSet> {
 export async function updateByHand(dir: string, id: number, mod: string): Promise<ChangeSet> {
   const s = await mcpSession(dir);
   const cs = native.changeSetUpdateByHand(s.handle, id, mod) as ChangeSet;
-  bump();
+  publish();
   return cs;
 }
 
@@ -292,7 +257,7 @@ export async function reject(dir: string, id: number, by: string, note?: string)
   const s = await mcpSession(dir);
   const cs = native.changeSetReject(s.handle, id, by, note) as ChangeSet;
   decided(dir, cs);
-  bump();
+  publish();
   return cs;
 }
 
@@ -333,7 +298,7 @@ export async function requestApply(dir: string, id: number, waitS: number): Prom
   // Already approved and running: just wait for the result (no new request in the UI).
   if (!applying.has(k)) {
     requested.add(k);
-    bump();
+    publish();
   }
   cs = await new Promise<ChangeSet>((done) => {
     const set = decisions.get(k) ?? new Set();
@@ -393,7 +358,7 @@ export function ask(
         if (q.status !== 'open') return;
         q.status = 'timeout';
         questions.delete(id);
-        bump();
+        publish();
         done({ ...q });
       },
       Math.min(waitS, MAX_WAIT_S) * 1000,
@@ -405,7 +370,7 @@ export function ask(
         done(answered);
       },
     });
-    bump();
+    publish();
   });
 }
 
@@ -425,7 +390,7 @@ export function answer(id: number, text: string | null): void {
     answer: text,
   };
   q.resolve?.(result);
-  bump();
+  publish();
 }
 
 // ----- UI state ----------------------------------------------------------------------------
@@ -435,8 +400,8 @@ export async function state(dir: string): Promise<AiState> {
   const k = key(dir);
   const open = await list(dir, true, 100);
   return {
-    seq,
-    editSeq: editSeq.get(k) ?? 0,
+    seq: seq(),
+    editSeq: editSeqOf(k),
     open,
     requested: open.filter((c) => requested.has(csKey(dir, c.id))).map((c) => c.id),
     applying: open

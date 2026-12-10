@@ -56,17 +56,19 @@ import { serve, type Endpoint } from '../shared/rpc';
 import * as fomodSuggest from './ai/fomod-suggest';
 import * as goals from './ai/goals';
 import * as changes from './ai/changes';
+import * as events from './events';
 import { findClaude } from './ai/cli';
-import { masterlistFiles, masterlistStatus, updateMasterlist } from './integrations/masterlist';
+import { masterlistFiles, masterlistStatus, updateMasterlist } from './masterlist';
 import { startMcpServer } from './ai/mcp';
 import { native } from './native';
 import { bundledBin, installHelper, installedBin } from './paths';
 import { writeProjectFiles } from './ai/project-files';
-import { launch, launches } from './integrations/launch';
-import { initNexus, nxmCommand, nxmEvents, nxmLink, refreshNxmHandler } from './integrations/nexus';
+import { launch, launches } from './launch';
+import { initNexus, nxmCommand, nxmEvents, nxmLink, refreshNxmHandler } from './nexus';
 import { addPlugins, analyze, closeSession, edited, editedInstance, isVr, lootSort, openUiSession, sessionInfo } from './sessions';
-import { serveTerminal } from './integrations/terminal';
-import * as tools from './integrations/tools';
+import { serveTerminal } from './terminal';
+import * as toolRuns from './tool-runs';
+import * as toolSetup from './tool-setup';
 
 function endpointFor(port: MessagePortMain): Endpoint {
   port.start();
@@ -78,7 +80,7 @@ function endpointFor(port: MessagePortMain): Endpoint {
 
 initNexus();
 refreshNxmHandler();
-tools.configureTools();
+toolSetup.configureTools();
 
 let mcp: McpInfo | undefined;
 const mcpReady = startMcpServer(Number(process.env.STRIPTEASE_MCP_PORT ?? 0), undefined, true).then((info) => {
@@ -204,16 +206,16 @@ const api: BackendApi = {
     (await native.toolArchiveInstall(h, file)) as Awaited<ReturnType<BackendApi['toolArchiveInstall']>>,
   toolNexusDownload: (h, modId) => native.toolNexusDownload(h, modId),
   toolDotnet: (h, tool) => native.toolDotnet(h, tool) as ToolDotnet,
-  installDotnet: (dir, framework, major) => tools.installDotnet(dir, framework, major),
+  installDotnet: (dir, framework, major) => toolSetup.installDotnet(dir, framework, major),
   gameRegistry: (h) => native.gameRegistry(h) as GameRegistry,
-  fixGameRegistry: (dir, h) => tools.fixGameRegistry(dir, h),
+  fixGameRegistry: (dir, h) => toolSetup.fixGameRegistry(dir, h),
   toolFolderTrash: (h, folder) => native.toolFolderTrash(h, folder),
   toolIgnoredDirty: (h) => native.toolIgnoredDirty(h),
   toolIgnoreDirty: (h, plugin, ignore) => native.toolIgnoreDirty(h, plugin, ignore),
-  toolRun: (dir, profile, request) => tools.startRun(dir, profile, request, 'user'),
-  toolRuns: (dir, limit) => tools.runs(dir, limit),
-  toolRunApply: (dir, profile, id) => tools.applyRun(dir, profile, id),
-  toolRunRevert: (dir, profile, id) => tools.revertRun(dir, profile, id),
+  toolRun: (dir, profile, request) => toolRuns.startRun(dir, profile, request, 'user'),
+  toolRuns: (dir, limit) => toolRuns.runs(dir, limit),
+  toolRunApply: (dir, profile, id) => toolRuns.applyRun(dir, profile, id),
+  toolRunRevert: (dir, profile, id) => toolRuns.revertRun(dir, profile, id),
   recordConflicts: async (h, plugin, limit) =>
     (await native.recordConflicts(h, plugin, null, limit)) as Awaited<ReturnType<BackendApi['recordConflicts']>>,
   skseLogs: (h) => native.skseLogs(h) as LogFileInfo[],
@@ -294,7 +296,7 @@ const api: BackendApi = {
     (await native.downloadsCleanupPreview(h)) as { files: string[]; kept: { file: string; reason: string }[]; bytes: number },
 
   aiState: (dir) => changes.state(dir),
-  aiWait: (since, timeoutMs) => changes.waitEvents(since, timeoutMs),
+  aiWait: (since, timeoutMs) => events.waitEvents(since, timeoutMs),
   changeSets: (dir, openOnly, limit) => changes.list(dir, openOnly, limit),
   changeSetApply: (dir, id) => changes.apply(dir, id, 'user'),
   changeSetCancelApply: (dir, id) => changes.cancelApply(dir, id),
@@ -322,7 +324,7 @@ const api: BackendApi = {
     const info = sessionInfo(h);
     const f = masterlistFiles(isVr(info));
     const r = edited(h, (await native.backupRestore(h, id, parts, f.masterlist, f.prelude)) as RestoreResult);
-    changes.markEdited(info.instanceDir);
+    events.markEdited(info.instanceDir);
     return r;
   },
   mo2ImprovedSnapshotsOffer: (h) => native.mo2ImprovedSnapshotsOffer(h),

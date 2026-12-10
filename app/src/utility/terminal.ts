@@ -2,9 +2,9 @@
 // a MessagePort of their own so the terminal stream never queues behind list requests.
 import { homedir } from 'node:os';
 
-import type { TerminalApi, TerminalMessage } from '../../shared/backend-api';
-import { type Endpoint, serve } from '../../shared/rpc';
-import { native } from '../native';
+import type { TerminalApi, TerminalMessage } from '../shared/backend-api';
+import { type Endpoint, serve } from '../shared/rpc';
+import { native } from './native';
 
 /** Claude Code's command line or executable (native install, npm package, Windows). */
 const CLAUDE = /(^|[\\/])claude(\.exe|\.cmd)?$|[\\/]claude[\\/]versions[\\/]|claude-code/i;

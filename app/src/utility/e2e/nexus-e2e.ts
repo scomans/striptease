@@ -185,7 +185,7 @@ async function main() {
   // Loaded after the environment is set.
   const { native } = await import('../native');
   const changes = await import('../ai/changes');
-  const { initNexus, nxmLink, nxmEvents } = await import('../integrations/nexus');
+  const { initNexus, nxmLink, nxmEvents } = await import('../nexus');
   const { openUiSession } = await import('../sessions');
 
   // Synthetic instance with one Nexus mod (version 1.0, file 1).

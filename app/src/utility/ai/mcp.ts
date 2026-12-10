@@ -44,7 +44,8 @@ import * as changes from './changes';
 import { native } from '../native';
 import { mcpStateFile, writeAtomic } from '../paths';
 import { analyze, mcpSession } from '../sessions';
-import * as tools from '../integrations/tools';
+import * as toolRuns from '../tool-runs';
+import * as toolSetup from '../tool-setup';
 
 const flagNames = Object.keys(ModFlag) as ModFlagName[];
 
@@ -964,7 +965,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     },
     tool(async ({ instanceDir, profile }) => {
       const s = await open(instanceDir, profile);
-      const info = await tools.toolsInfo(s.handle);
+      const info = await toolSetup.toolsInfo(s.handle);
       return text({
         tools: info.catalog.map((t) => ({
           id: t.id,
@@ -982,7 +983,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
           })),
         })),
         recordsHelper: info.recordsHelper ? 'installed (field-level record diffs)' : 'not installed (subrecord-level diffs)',
-        activeRun: tools.activeRun(s.instanceDir) ?? null,
+        activeRun: toolRuns.activeRun(s.instanceDir) ?? null,
       });
     }),
   );
@@ -1010,7 +1011,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     },
     tool(async ({ instanceDir, profile, tool: id, action, params, binary, reason, waitSeconds }) => {
       const s = await open(instanceDir, profile);
-      const info = await tools.toolsInfo(s.handle);
+      const info = await toolSetup.toolsInfo(s.handle);
       const def = info.catalog.find((t) => t.id === id);
       const act = def?.actions.find((a) => a.id === action);
       if (!def || !act) throw new Error(`unknown tool action ${id}/${action}; see list_tools`);
@@ -1028,11 +1029,11 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       if (q.status !== 'answered' || q.answer !== 'Run')
         return text({ status: 'declined', answer: q.answer ?? q.status, next: 'The user did not allow the run. Ask before trying again.' });
       const started = Date.now();
-      const run = await tools.startRun(s.instanceDir, s.profile, { tool: id, action, params, binary }, 'ai');
+      const run = await toolRuns.startRun(s.instanceDir, s.profile, { tool: id, action, params, binary }, 'ai');
       const left = Math.max(0, waitSeconds * 1000 - (Date.now() - started));
-      const r = run.status === 'running' ? await tools.waitRun(s.instanceDir, run.id, left) : run;
+      const r = run.status === 'running' ? await toolRuns.waitRun(s.instanceDir, run.id, left) : run;
       return text({
-        ...tools.brief(r),
+        ...toolRuns.brief(r),
         next:
           r.status === 'running'
             ? act.automation === 'cli'
@@ -1056,7 +1057,9 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         waitSeconds: z.number().int().min(0).max(changes.MAX_WAIT_S).default(300),
       },
     },
-    tool(async ({ instanceDir, id, waitSeconds }) => text(tools.brief(await tools.waitRun(dirOf(instanceDir), id, waitSeconds * 1000)))),
+    tool(async ({ instanceDir, id, waitSeconds }) =>
+      text(toolRuns.brief(await toolRuns.waitRun(dirOf(instanceDir), id, waitSeconds * 1000))),
+    ),
   );
 
   server.registerTool(
@@ -1068,8 +1071,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     },
     tool(async ({ instanceDir, limit }) =>
       text(
-        tools.runs(dirOf(instanceDir), limit).map((r) => {
-          const b = tools.brief(r, 0);
+        toolRuns.runs(dirOf(instanceDir), limit).map((r) => {
+          const b = toolRuns.brief(r, 0);
           delete b.fileList;
           delete b.logs;
           return { ...b, startedAt: new Date(r.startedAt).toISOString() };
