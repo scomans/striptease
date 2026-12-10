@@ -99,6 +99,7 @@ async function main() {
     'loot_rules',
     'ask_user',
     'list_backups',
+    'save_mod_summary',
   ];
   check(
     'tools listed',
@@ -271,6 +272,36 @@ async function main() {
   );
   check('offered only once', native.mo2ImprovedSnapshotsOffer(ui.handle) === 0);
   rmSync(snapDir, { recursive: true, force: true });
+
+  // ----- 6. mod summaries: AI text, stale marker, the user's text is protected -----------------
+  const names = async (states: string[]) => {
+    const r = await call('list_mods', { states, limit: 500 });
+    return ((r.json?.['mods'] ?? []) as { name: string }[]).map((m) => m.name);
+  };
+  const summaryOf = async () => (await call('mod_details', { name: modA })).json?.['summary'] as { text: string; by: string } | null;
+  check('mod starts without a summary', (await names(['NoSummary'])).includes(modA) && (await summaryOf()) === null);
+  const aiSaved = await call('save_mod_summary', { name: modA, text: 'Test summary by the AI.' });
+  check('AI summary saved', aiSaved.json?.['saved'] === true, aiSaved.text);
+  const stored = await summaryOf();
+  check('summary is stored as written by the AI', stored?.text === 'Test summary by the AI.' && stored.by === 'ai', stored);
+  check('mod is no longer listed as NoSummary or SummaryStale', !(await names(['NoSummary', 'SummaryStale'])).includes(modA));
+  const tooLong = await call('save_mod_summary', { name: modA, text: 'x'.repeat(401) });
+  check('over-long summary is an error', tooLong.isError, tooLong.text);
+  const unknownMod = await call('save_mod_summary', { name: 'no such mod', text: 'x' });
+  check('summary for an unknown mod is an error', unknownMod.isError, unknownMod.text);
+  const unclear = await call('save_mod_summary', { name: modA, text: 'unclear' });
+  check('"unclear" is accepted and replaces the AI text', unclear.json?.['saved'] === true && (await summaryOf())?.text === 'unclear');
+  const modIdx = native.modIndex(ui.handle, modA) as number;
+  native.setModSummary(ui.handle, modIdx, 'Written by the user.', 'user');
+  const refused = await call('save_mod_summary', { name: modA, text: 'The AI tries again.' });
+  const kept = await summaryOf();
+  check(
+    "AI never replaces the user's summary",
+    refused.json?.['saved'] === false && kept?.text === 'Written by the user.' && kept.by === 'user',
+    refused.text,
+  );
+  native.setModSummary(ui.handle, modIdx, '', 'user');
+  check('clearing brings the mod back to NoSummary', (await names(['NoSummary'])).includes(modA) && (await summaryOf()) === null);
 
   const history = (await changes.list(dir, false, 20)) as ChangeSet[];
   report['history'] = history.map((c) => ({ id: c.id, status: c.status, title: c.title }));
