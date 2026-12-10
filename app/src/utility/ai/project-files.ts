@@ -308,6 +308,20 @@ how sure you are, and suggest the next step (update, disable, reorder) as a chan
 after asking.
 `;
 
+const EXPLAIN_LOG = `---
+description: Explain an SKSE plugin log - what the errors and warnings mean
+argument-hint: "<log name>"
+---
+Explain the log "$ARGUMENTS". Find it with \`skse_logs\` (it names the mod the log belongs
+to) and read it with \`read_log\`: first the lines containing "error", "warn" and "fail"
+(\`grep\`), then the end of the log. Say which plugin wrote it, what each distinct problem
+means in plain words, and whether it matters (harmless noise, a missing file or setting,
+or a real fault). Check the mod with \`mod_details\` and \`skse_report\` (is the DLL
+compatible with the game version?). Quote the decisive lines. If a log does not say what is
+wrong, say so; do not guess. Change nothing; if something should change, propose a change
+set and ask for approval.
+`;
+
 function sha(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
@@ -371,6 +385,7 @@ export function writeProjectFiles(instanceDir: string, bridge: string | null): P
     [join('.claude', 'commands', 'clean-plugins.md'), CLEAN_PLUGINS],
     [join('.claude', 'commands', 'analyze-crash.md'), ANALYZE_CRASH],
     [join('.claude', 'commands', 'analyze-freeze.md'), ANALYZE_FREEZE],
+    [join('.claude', 'commands', 'explain-log.md'), EXPLAIN_LOG],
   ];
   for (const [rel, content] of files) {
     const file = join(instanceDir, rel);

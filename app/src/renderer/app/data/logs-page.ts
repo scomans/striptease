@@ -90,6 +90,7 @@ interface Group {
               }
             </span>
             <span class="st-spacer"></span>
+            <button class="st-button st-claude" (click)="ws.runInTerminal('/analyze-freeze')">Analyze with Claude</button>
             <button class="st-button ghost" (click)="freeze.set(null)">Close</button>
           </div>
           <div class="freeze-body">
@@ -170,6 +171,13 @@ interface Group {
               [value]="grep()"
               (input)="setGrep($any($event.target).value)"
             />
+            <button
+              class="st-button st-claude"
+              [title]="l.kind === 'crash' ? 'Find the likely cause of this crash' : 'Explain the errors and warnings of this log'"
+              (click)="ws.runInTerminal((l.kind === 'crash' ? '/analyze-crash ' : '/explain-log ') + l.name)"
+            >
+              {{ l.kind === 'crash' ? 'Analyze with Claude' : 'Explain with Claude' }}
+            </button>
             <button class="st-button" title="Open in the system's text editor" (click)="openExternal(l.path)">Open in editor</button>
           </div>
           @if (crash(); as c) {
