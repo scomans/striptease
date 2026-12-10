@@ -18,7 +18,7 @@
 //! fitting mip level), images, NIF meshes (summary and geometry), audio (WAV/OGG/MP3
 //! directly; XWM/FUZ through ffmpeg if it is installed) and text.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -171,7 +171,7 @@ fn collect_archives(s: &Session) -> Vec<ArchiveSlot> {
         winner.insert(c.0.clone(), i);
     }
     // Load order of the archives that load.
-    let plugins = striptease_analysis::plugin_inputs(p, crate::manage::variant(&p.instance));
+    let plugins = striptease_analysis::plugin_inputs(p, crate::variant(&p.instance));
     let mut order: HashMap<String, (u32, Option<String>)> = HashMap::new();
     let mut ini: Vec<String> = copies
         .iter()
@@ -920,6 +920,211 @@ fn read_limited(path: &Path) -> Result<Vec<u8>, String> {
     fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Bytes of `rel` (a path of the Data view) as provider `o` has it, and where they came from.
+fn read_provider(v: &DataView, s: &Session, o: u32, rel: &str) -> napi::Result<(Vec<u8>, String)> {
+    Ok(match v.sources[o as usize] {
+        Src::Archive(a) => {
+            let a = &v.archives[a as usize];
+            let arch = a
+                .archive
+                .as_ref()
+                .ok_or_else(|| err("archive not readable"))?;
+            (
+                arch.read_path(rel).map_err(err)?,
+                format!("{}: {}", a.name, rel.replace('/', "\\")),
+            )
+        }
+        Src::Game => {
+            let p = striptease_core::fsutil::join_case_insensitive(&v.game_data, rel);
+            (
+                read_limited(&p).map_err(err)?,
+                p.to_string_lossy().into_owned(),
+            )
+        }
+        Src::Loose(so) => {
+            let p = s.profile.origin_file(so, rel);
+            (
+                read_limited(&p).map_err(err)?,
+                p.to_string_lossy().into_owned(),
+            )
+        }
+    })
+}
+
+/// `(level, x, y)` of a terrain LOD diffuse file name of `world` (`<world>.<level>.<x>.<y>.dds`,
+/// lower case); normal maps (`_n`) and other files do not match.
+fn terrain_tile_name(world: &str, name: &str) -> Option<(i32, i32, i32)> {
+    let rest = name.to_lowercase();
+    let rest = rest
+        .strip_prefix(world)?
+        .strip_prefix('.')?
+        .strip_suffix(".dds")?;
+    let mut parts = rest.split('.');
+    let level = parts.next()?.parse().ok()?;
+    let x = parts.next()?.parse().ok()?;
+    let y = parts.next()?.parse().ok()?;
+    parts.next().is_none().then_some((level, x, y))
+}
+
+/// Widest tile image the map decodes; bigger textures are shrunk to this.
+const TERRAIN_TILE_MAX_PX: u32 = 1024;
+
+/// Terrain LOD levels (cells per tile side) a worldspace has textures for, coarsest first, with
+/// the tile size in pixels the map gets out of them, as JSON text `[{ level, px }]`. The size is
+/// read from the winning file of each level, since it differs by profile (xLODGen settings).
+/// Needs the Data view.
+#[napi(ts_return_type = "Promise<string>")]
+pub fn data_terrain_levels(handle: u32, world: String) -> AsyncTask<Job<String>> {
+    Job::new(move || {
+        let v = view(handle)?;
+        let s = session(handle)?;
+        let world = world.to_lowercase();
+        let t = &v.tree;
+        // One tile per level to measure.
+        let mut samples: BTreeMap<i32, (u32, String)> = BTreeMap::new();
+        if let Some(dir) = t.node(ROOT).lookup(&format!("textures/terrain/{world}")) {
+            for &c in t.node(dir).children() {
+                let n = t.node(c);
+                if let (Some((level, ..)), Some(winner)) =
+                    (terrain_tile_name(&world, n.name()), n.winner())
+                {
+                    samples.entry(level).or_insert((winner, n.path()));
+                }
+            }
+        }
+        let levels: Vec<serde_json::Value> = samples
+            .iter()
+            .rev()
+            .map(|(level, (o, rel))| {
+                let px = read_provider(&v, &s, *o, rel)
+                    .ok()
+                    .and_then(|(bytes, _)| striptease_formats::dds::info(&bytes).ok())
+                    .map_or(256, |i| i.width.min(TERRAIN_TILE_MAX_PX));
+                serde_json::json!({ "level": level, "px": px })
+            })
+            .collect();
+        serde_json::to_string(&levels).map_err(err)
+    })
+}
+
+/// The terrain LOD tiles of one `level` at the given south-west cells (`coords`: x, y pairs),
+/// decoded to PNG data URLs, as JSON text `[{ x, y, url }]`. A tile covers `level` × `level`
+/// cells, north up. Tiles the profile does not have are left out. The winning file is the
+/// profile's, so xLODGen output replaces the game's own. Needs the Data view.
+#[napi(ts_return_type = "Promise<string>")]
+pub fn data_terrain_tiles(
+    handle: u32,
+    world: String,
+    level: i32,
+    coords: Vec<i32>,
+) -> AsyncTask<Job<String>> {
+    Job::new(move || {
+        let v = view(handle)?;
+        let s = session(handle)?;
+        if v.generation != s.generation {
+            return Err(err("the Data view is outdated; reopen it"));
+        }
+        let world = world.to_lowercase();
+        let t = &v.tree;
+        let found: Vec<(i32, i32, u32, String)> = coords
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .filter_map(|&[x, y]| {
+                let n = t.node(ROOT).lookup(&format!(
+                    "textures/terrain/{world}/{world}.{level}.{x}.{y}.dds"
+                ))?;
+                Some((x, y, t.node(n).winner()?, t.node(n).path()))
+            })
+            .collect();
+        let tiles: Vec<serde_json::Value> = found
+            .par_iter()
+            .filter_map(|(x, y, o, rel)| {
+                let (bytes, _) = read_provider(&v, &s, *o, rel).ok()?;
+                let d = striptease_formats::dds::decode(&bytes, TERRAIN_TILE_MAX_PX).ok()?;
+                let url = png_data_url(&d.rgba, d.width, d.height).ok()?;
+                Some(serde_json::json!({ "x": x, "y": y, "url": url }))
+            })
+            .collect();
+        serde_json::to_string(&tiles).map_err(err)
+    })
+}
+
+/// The whole world at one terrain LOD `level` as a single image: every tile shrunk to
+/// `tile_px` pixels and put in place, north up. JSON text `{ x, y, w, h, url }` (south-west cell
+/// of the image and its size in cells, a PNG data URL), `null` when there are no tiles.
+/// One request instead of one per tile; the finer tiles are fetched when the user zooms in.
+#[napi(ts_return_type = "Promise<string>")]
+pub fn data_terrain_overview(
+    handle: u32,
+    world: String,
+    level: i32,
+    tile_px: u32,
+) -> AsyncTask<Job<String>> {
+    Job::new(move || {
+        let v = view(handle)?;
+        let s = session(handle)?;
+        if v.generation != s.generation {
+            return Err(err("the Data view is outdated; reopen it"));
+        }
+        let world = world.to_lowercase();
+        let t = &v.tree;
+        let Some(dir) = t.node(ROOT).lookup(&format!("textures/terrain/{world}")) else {
+            return Ok("null".into());
+        };
+        let tiles: Vec<(i32, i32, u32, String)> = t
+            .node(dir)
+            .children()
+            .iter()
+            .filter_map(|&c| {
+                let n = t.node(c);
+                let (l, x, y) = terrain_tile_name(&world, n.name())?;
+                (l == level).then_some((x, y, n.winner()?, n.path()))
+            })
+            .collect();
+        let (Some(min_x), Some(max_x), Some(min_y), Some(max_y)) = (
+            tiles.iter().map(|t| t.0).min(),
+            tiles.iter().map(|t| t.0).max(),
+            tiles.iter().map(|t| t.1).min(),
+            tiles.iter().map(|t| t.1).max(),
+        ) else {
+            return Ok("null".into());
+        };
+        let step = level.max(1);
+        let (cols, rows) = (
+            ((max_x - min_x) / step + 1) as u32,
+            ((max_y - min_y) / step + 1) as u32,
+        );
+        let px = tile_px.clamp(16, 512);
+        let width = (cols * px) as usize;
+        let decoded: Vec<(u32, u32, Vec<u8>, u32)> = tiles
+            .par_iter()
+            .filter_map(|(x, y, o, rel)| {
+                let (bytes, _) = read_provider(&v, &s, *o, rel).ok()?;
+                let d = striptease_formats::dds::decode(&bytes, px).ok()?;
+                let col = ((x - min_x) / step) as u32;
+                let row = ((max_y - y) / step) as u32;
+                Some((col, row, d.rgba, d.width))
+            })
+            .collect();
+        let mut rgba = vec![0u8; width * (rows * px) as usize * 4];
+        for (col, row, tile, tw) in decoded {
+            let th = (tile.len() / 4) as u32 / tw.max(1);
+            for ty in 0..th.min(px) {
+                let src = (ty * tw) as usize * 4;
+                let len = tw.min(px) as usize * 4;
+                let dst = (((row * px + ty) as usize) * width + (col * px) as usize) * 4;
+                rgba[dst..dst + len].copy_from_slice(&tile[src..src + len]);
+            }
+        }
+        let url = png_data_url(&rgba, cols * px, rows * px).map_err(err)?;
+        serde_json::to_string(&serde_json::json!({
+            "x": min_x, "y": min_y, "w": cols as i32 * step, "h": rows as i32 * step, "url": url,
+        }))
+        .map_err(err)
+    })
+}
+
 /// Preview of a file of the Data view, from its winner or from `origin` (a provider
 /// from [`data_providers`]).
 #[napi(ts_return_type = "Promise<FilePreview>")]
@@ -947,33 +1152,7 @@ pub fn data_preview(
             Some(_) => return Err(err("that origin does not provide the file")),
             None => t.node(n).winner().ok_or_else(|| err("not a file"))?,
         };
-        let (bytes, source) = match v.sources[o as usize] {
-            Src::Archive(a) => {
-                let a = &v.archives[a as usize];
-                let arch = a
-                    .archive
-                    .as_ref()
-                    .ok_or_else(|| err("archive not readable"))?;
-                (
-                    arch.read_path(&rel).map_err(err)?,
-                    format!("{}: {}", a.name, rel.replace('/', "\\")),
-                )
-            }
-            Src::Game => {
-                let p = striptease_core::fsutil::join_case_insensitive(&v.game_data, &rel);
-                (
-                    read_limited(&p).map_err(err)?,
-                    p.to_string_lossy().into_owned(),
-                )
-            }
-            Src::Loose(so) => {
-                let p = s.profile.origin_file(so, &rel);
-                (
-                    read_limited(&p).map_err(err)?,
-                    p.to_string_lossy().into_owned(),
-                )
-            }
-        };
+        let (bytes, source) = read_provider(&v, &s, o, &rel)?;
         Ok(preview_bytes(&name, &bytes, source, max_dim))
     })
 }

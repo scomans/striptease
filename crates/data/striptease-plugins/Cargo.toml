@@ -16,3 +16,4 @@ rayon.workspace = true
 rusqlite.workspace = true
 rustc-hash.workspace = true
 memmap2 = "0.9"
+flate2 = "1"

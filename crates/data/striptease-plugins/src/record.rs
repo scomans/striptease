@@ -49,17 +49,17 @@ pub enum ScanError {
     Corrupt(usize),
 }
 
-fn u32_at(b: &[u8], o: usize) -> Option<u32> {
+pub(crate) fn u32_at(b: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
 }
 
-fn zstring(b: &[u8]) -> String {
+pub(crate) fn zstring(b: &[u8]) -> String {
     let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
     // Plugin strings are Windows-1252 in practice; Latin-1 is close enough for display.
     b[..end].iter().map(|&c| c as char).collect()
 }
 
-const HEADER: usize = 24;
+pub(crate) const HEADER: usize = 24;
 
 /// Parses the header record's subrecords.
 fn parse_tes4(data: &[u8], scan: &mut PluginScan) {
@@ -87,6 +87,13 @@ fn parse_tes4(data: &[u8], scan: &mut PluginScan) {
         }
         pos += size;
     }
+}
+
+/// The `MAST` entries of a `TES4` record's data.
+pub(crate) fn parse_masters(data: &[u8]) -> Vec<String> {
+    let mut scan = PluginScan::default();
+    parse_tes4(data, &mut scan);
+    scan.masters
 }
 
 /// Skims a whole plugin file.

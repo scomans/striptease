@@ -110,6 +110,14 @@ impl GameVariant {
         }
     }
 
+    /// The variant of an instance: by the game name MO2 stores, else by the files in the
+    /// game folder, else Skyrim SE.
+    pub fn resolve(mo2_game_name: &str, game_dir: &Path) -> Self {
+        Self::from_mo2_game_name(mo2_game_name)
+            .or_else(|| Self::identify(game_dir))
+            .unwrap_or(Self::SkyrimSE)
+    }
+
     /// Detects the variant from the files in a game folder.
     pub fn identify(game_dir: &Path) -> Option<Self> {
         Self::ALL

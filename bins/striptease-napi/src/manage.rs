@@ -24,7 +24,7 @@ use striptease_core::{EntryState, Executable, Instance, ModEntry};
 use striptease_game::{GameInstall, GameVariant};
 
 use crate::edit::{EditResult, check_writable, commit, edit_job};
-use crate::{Job, Json, Session, err, session};
+use crate::{Job, Json, Session, err, session, variant};
 
 // ----- plugins --------------------------------------------------------------------------------
 
@@ -672,12 +672,6 @@ pub fn plugin_status(handle: u32) -> napi::Result<Json> {
 /// The game install of an instance (for the INI folder and the runner).
 pub(crate) fn game_install(instance: &Instance) -> Option<GameInstall> {
     striptease_game::install_for(&instance.game_path, &striptease_game::Env::from_system())
-}
-
-pub(crate) fn variant(instance: &Instance) -> GameVariant {
-    GameVariant::from_mo2_game_name(&instance.game_name)
-        .or_else(|| GameVariant::identify(&instance.game_path))
-        .unwrap_or(GameVariant::SkyrimSE)
 }
 
 fn ini_source(instance: &Instance) -> Option<PathBuf> {

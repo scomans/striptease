@@ -105,6 +105,46 @@ export interface BreakingMod {
   dlls: string[];
 }
 
+/** One exterior cell of the world heatmap (PLAN Phase 9). */
+export interface HeatCell {
+  x: number;
+  y: number;
+  /** Mods with a plugin touching the cell, indices into `Heatmap.mods` (0 = base game). */
+  mods: number[];
+  /** Of those: mods that replace the cell's landscape. */
+  land: number[];
+  plugins: number;
+  /** Reference and navmesh records the mods (not the base game) place in the cell. */
+  refs: number;
+  /** 5×5 landscape heights in steps of 8 game units, row by row from the south. */
+  heights?: number[];
+}
+
+export interface HeatWorld {
+  id: string;
+  name: string;
+  /** Sorted by `(y, x)`. */
+  cells: HeatCell[];
+}
+
+export interface Heatmap {
+  /** Mod names; index 0 is the base game. */
+  mods: string[];
+  /** Worldspaces, the one with most cells first. */
+  worlds: HeatWorld[];
+  scanMs: number;
+  scanned: number;
+  cached: number;
+  /** Active plugins that could not be read. */
+  failed: string[];
+}
+
+/** A terrain LOD level: cells per tile side and the pixels of a tile (its sharpness is `px / level` per cell). */
+export interface TerrainLevel {
+  level: number;
+  px: number;
+}
+
 export interface SkseReport {
   vr: boolean;
   gameRuntime: string | null;
@@ -1210,6 +1250,21 @@ export type BackendApi = {
   setPluginSort(handle: number, key: PluginSortKey, desc: boolean): number;
   pluginDetails(handle: number, index: number): PluginDetails;
   skseReport(handle: number, target?: string): SkseReport;
+  /** Exterior cells the active plugins touch; reads every active plugin on first use. */
+  heatmap(handle: number, force?: boolean): Promise<Heatmap>;
+  /** Landscape heights of one world (its `id`) as flat records `x, y, h0 … h24`: 5×5 samples per cell. */
+  heatmapHeights(handle: number, world: string): Promise<number[]>;
+  /** Terrain LOD levels of a worldspace, coarsest first, with the tile size the map gets from each; needs `dataOpen`. */
+  terrainLevels(handle: number, world: string): Promise<TerrainLevel[]>;
+  /** The world at one level as a single image; `x`, `y`, `w`, `h` in cells. */
+  terrainOverview(
+    handle: number,
+    world: string,
+    level: number,
+    tilePx: number,
+  ): Promise<{ x: number; y: number; w: number; h: number; url: string } | null>;
+  /** Terrain LOD tiles of one level at the given south-west cells (x, y pairs), as PNG data URLs. */
+  terrainTiles(handle: number, world: string, level: number, coords: number[]): Promise<{ x: number; y: number; url: string }[]>;
   lootReport(handle: number): LootResult;
   whiteouts(handle: number): Whiteout[];
   removeWhiteouts(handle: number, paths: string[]): number;
@@ -1426,7 +1481,10 @@ export type BackendApi = {
     files: string[],
     includeFomod: boolean,
   ): Promise<{ deleted: string[]; skipped: { file: string; reason: string }[] }>;
-  downloadsCleanupPreview(handle: number, removedOnly: boolean): Promise<{ files: string[]; kept: { file: string; reason: string }[]; bytes: number }>;
+  downloadsCleanupPreview(
+    handle: number,
+    removedOnly: boolean,
+  ): Promise<{ files: string[]; kept: { file: string; reason: string }[]; bytes: number }>;
 
   // Change sets, AI questions, autonomy (PLAN 4.6.6, 4.6.7). By instance folder: change
   // sets belong to the instance and name their profile.

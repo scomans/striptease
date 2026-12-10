@@ -11,6 +11,8 @@
 //! Field-level differences (which values differ) need the Mutagen helper (Phase 7).
 
 pub mod cache;
+pub mod cells;
+pub mod heatmap;
 pub mod record;
 
 use std::collections::HashMap;
@@ -156,12 +158,15 @@ fn file_stamp(path: &Path) -> Option<(i64, i64)> {
     Some((meta.len() as i64, mtime))
 }
 
-fn scan_file(path: &Path) -> Result<PluginScan, String> {
+fn open_mapped(path: &Path) -> Result<memmap2::Mmap, String> {
     let file = fs::File::open(path).map_err(|e| e.to_string())?;
     // SAFETY: read-only mapping; a concurrent truncation would at worst yield a parse
     // error or SIGBUS, which is the documented risk of memory-mapping user files.
-    let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| e.to_string())?;
-    record::scan_bytes(&map).map_err(|e| e.to_string())
+    unsafe { memmap2::Mmap::map(&file) }.map_err(|e| e.to_string())
+}
+
+fn scan_file(path: &Path) -> Result<PluginScan, String> {
+    record::scan_bytes(&open_mapped(path)?).map_err(|e| e.to_string())
 }
 
 fn has_ext(name: &str, ext: &str) -> bool {

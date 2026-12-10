@@ -42,6 +42,7 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
   data: () => import('./data/data-page').then((m) => m.DataPage),
   archives: () => import('./data/archives-page').then((m) => m.ArchivesPage),
   saves: () => import('./data/saves-page').then((m) => m.SavesPage),
+  world: () => import('./plugins/world-page').then((m) => m.WorldPage),
   logs: () => import('./data/logs-page').then((m) => m.LogsPage),
   updates: () => import('./mods/updates-page').then((m) => m.UpdatesPage),
   tools: () => import('./tools/tools-page').then((m) => m.ToolsPage),

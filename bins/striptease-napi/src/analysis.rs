@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use napi::bindgen_prelude::AsyncTask;
 use napi_derive::napi;
@@ -15,6 +15,7 @@ use striptease_analysis::striptease_loot::{LootPlugin, Severity};
 use striptease_analysis::{AnalysisOptions, ProfileAnalysis};
 use striptease_core::EntryState;
 use striptease_knowledge::{Annotation, Knowledge};
+use striptease_plugins::heatmap::Heatmap;
 
 use crate::{Job, Json, Session, err, session};
 
@@ -1043,6 +1044,55 @@ pub fn session_loot_report(handle: u32) -> napi::Result<Json> {
         Ok(l) => json!({ "ok": true, "report": l }),
         Err(e) => json!({ "ok": false, "error": e }),
     }))
+}
+
+// ----- world heatmap --------------------------------------------------------------------
+
+/// Heatmaps built per session handle, for the generation they were built for.
+type HeatmapCache = HashMap<u32, (u64, Arc<Heatmap>)>;
+static HEATMAPS: LazyLock<Mutex<HeatmapCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The session's heatmap: built from the plugins on first use (or when `force`d, or after an
+/// edit) and kept, so the heights can be asked for later without reading them again.
+fn heatmap_of(handle: u32, force: bool) -> napi::Result<Arc<Heatmap>> {
+    let s = session(handle)?;
+    if !force
+        && let Some((generation, map)) = HEATMAPS.lock().map_err(err)?.get(&handle)
+        && *generation == s.generation
+    {
+        return Ok(map.clone());
+    }
+    let p = &s.profile;
+    let inputs = striptease_analysis::plugin_inputs(p, crate::variant(&p.instance));
+    let cache = p.instance.data_dir().join("plugins.db");
+    let map = Arc::new(striptease_plugins::heatmap::build(&inputs, Some(&cache)));
+    HEATMAPS
+        .lock()
+        .map_err(err)?
+        .insert(handle, (s.generation, map.clone()));
+    Ok(map)
+}
+
+/// Exterior cells the active plugins touch, per worldspace, as JSON text (see
+/// `striptease_plugins::heatmap::Heatmap`; without landscape heights, see
+/// [`session_heatmap_heights`]). Text, not an object: a large profile has hundreds of
+/// thousands of values, more than napi converts into a JS object.
+#[napi(ts_return_type = "Promise<string>")]
+pub fn session_heatmap(handle: u32, force: Option<bool>) -> AsyncTask<Job<String>> {
+    Job::new(move || {
+        let map = heatmap_of(handle, force.unwrap_or(false))?;
+        serde_json::to_string(&*map).map_err(err)
+    })
+}
+
+/// Landscape heights of one worldspace of the heatmap (`world` is its `id`) as a JSON array of
+/// flat records `x, y, h0 … h24`: the 5×5 height samples per cell, in steps of 8 game units.
+#[napi(ts_return_type = "Promise<string>")]
+pub fn session_heatmap_heights(handle: u32, world: String) -> AsyncTask<Job<String>> {
+    Job::new(move || {
+        let map = heatmap_of(handle, false)?;
+        serde_json::to_string(&map.heights(&world)).map_err(err)
+    })
 }
 
 // ----- overwrite markers ----------------------------------------------------------------

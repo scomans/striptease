@@ -71,7 +71,7 @@ struct PluginState {
 
 fn plugin_state(s: &Session, with_disabled: bool) -> PluginState {
     let p = &s.profile;
-    let listed = striptease_analysis::plugin_inputs(p, crate::manage::variant(&p.instance))
+    let listed = striptease_analysis::plugin_inputs(p, crate::variant(&p.instance))
         .into_iter()
         .map(|i| (i.name.to_lowercase(), (i.active, i.origin)))
         .collect();

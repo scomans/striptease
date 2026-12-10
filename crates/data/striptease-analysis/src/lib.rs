@@ -456,9 +456,7 @@ fn loot_report(
 /// plugin list.
 pub fn analyze(p: &LoadedProfile, opts: &AnalysisOptions) -> ProfileAnalysis {
     let t0 = Instant::now();
-    let variant = GameVariant::from_mo2_game_name(&p.instance.game_name)
-        .or_else(|| GameVariant::identify(&p.instance.game_path))
-        .unwrap_or(GameVariant::SkyrimSE);
+    let variant = GameVariant::resolve(&p.instance.game_name, &p.instance.game_path);
     let cache = p.instance.data_dir().join("plugins.db");
     let mut timings = Timings::default();
 

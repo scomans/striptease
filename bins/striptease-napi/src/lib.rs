@@ -101,6 +101,11 @@ impl ToNapiValue for Json {
     }
 }
 
+/// Game variant of an instance.
+pub(crate) fn variant(instance: &striptease_core::Instance) -> striptease_game::GameVariant {
+    striptease_game::GameVariant::resolve(&instance.game_name, &instance.game_path)
+}
+
 // ----- sessions --------------------------------------------------------------------
 
 struct Session {

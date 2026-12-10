@@ -424,7 +424,7 @@ export class ChangesPage {
       const [all, rules] = await Promise.all([backend.changeSets(s.instanceDir, false, 50), backend.lootRules(s.instanceDir, s.profile)]);
       if (this.ws.session()?.handle !== s.handle) return;
       this.allSets.set(all);
-      this.runs.set(backend.toolRuns(s.instanceDir, 200));
+      this.runs.set(await backend.toolRuns(s.instanceDir, 200));
       this.history.set(all.filter((c) => c.status !== 'pending' && c.status !== 'queued'));
       this.rules.set(rules);
       this.backups.set(await backend.backups(s.handle));

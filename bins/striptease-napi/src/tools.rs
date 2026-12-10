@@ -116,7 +116,7 @@ pub fn tool_archive_install(handle: u32, file: String) -> AsyncTask<Job<Json>> {
         let plan = setup::inspect(&ar, &dir).map_err(terr)?;
         let programs = setup::install(&ar, &plan, &dir).map_err(terr)?;
         crate::install::mark_tool_download(&s, Path::new(&file));
-        let g = game(crate::manage::variant(&s.profile.instance));
+        let g = game(crate::variant(&s.profile.instance));
         let programs: Vec<_> = programs
             .iter()
             .map(|p| {
@@ -446,7 +446,7 @@ fn provider(p: &LoadedProfile) -> impl Fn(&str) -> Option<Provider> + '_ {
 
 /// Load order with the winning file of every plugin.
 fn plugin_files(p: &LoadedProfile) -> Vec<striptease_plugins::PluginInput> {
-    striptease_analysis::plugin_inputs(p, crate::manage::variant(&p.instance))
+    striptease_analysis::plugin_inputs(p, crate::variant(&p.instance))
 }
 
 fn as_file(i: &striptease_plugins::PluginInput) -> Option<PluginFile> {
@@ -596,7 +596,7 @@ pub fn tool_run_prepare(
         }
         let (run, id) = RunDir::create(&p.instance.data_dir()).map_err(terr)?;
         let ctx = Context {
-            game: game(crate::manage::variant(&p.instance)),
+            game: game(crate::variant(&p.instance)),
             data_dir: data_dir(p),
             output_dir: run.output(),
             wine_paths: cfg!(unix),
@@ -941,7 +941,7 @@ pub fn tool_builtin(
 
 fn esl_flag(s: &Session, run: &RunDir, rec: &mut RunRecord, plugin: &str) -> napi::Result<String> {
     let p = &s.profile;
-    if crate::manage::variant(&p.instance) == GameVariant::SkyrimVR
+    if crate::variant(&p.instance) == GameVariant::SkyrimVR
         && p.tree
             .node(striptease_tree::ROOT)
             .lookup("skse/plugins/skyrimvresl.dll")
@@ -1367,7 +1367,7 @@ pub fn record_diff(
             .filter(|p| rust.plugins.iter().any(|n| n == &p.name))
             .map(|p| json!({ "name": p.name, "path": p.path }))
             .collect();
-        let release = match crate::manage::variant(&s.profile.instance) {
+        let release = match crate::variant(&s.profile.instance) {
             GameVariant::SkyrimVR => "SkyrimVR",
             _ => "SkyrimSE",
         };
@@ -1409,7 +1409,7 @@ pub fn record_diff(
 
 fn dll_owners(p: &LoadedProfile, s: &Session) -> Vec<logs::DllOwner> {
     let analysis = s.analysis.read().ok().and_then(|a| a.clone());
-    let (inputs, _) = striptease_analysis::skse_inputs(p, crate::manage::variant(&p.instance));
+    let (inputs, _) = striptease_analysis::skse_inputs(p, crate::variant(&p.instance));
     inputs
         .iter()
         .enumerate()

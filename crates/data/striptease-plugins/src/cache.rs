@@ -5,9 +5,12 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::cells::{self, CellScan};
 use crate::record::PluginScan;
 
 const SCHEMA_VERSION: i64 = 1;
+/// Layout of the `cells` rows; bump it when [`cells::encode`] changes.
+const CELLS_VERSION: i64 = 1;
 
 pub struct ScanCache {
     conn: Connection,
@@ -45,6 +48,13 @@ impl ScanCache {
             )?;
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
+        // Independent of the skim's schema version: a layout change drops only its own rows.
+        conn.execute_batch(&format!(
+            "CREATE TABLE IF NOT EXISTS cells (path TEXT PRIMARY KEY, size INTEGER NOT NULL,
+                                               mtime INTEGER NOT NULL, version INTEGER NOT NULL,
+                                               data BLOB NOT NULL);
+             DELETE FROM cells WHERE version != {CELLS_VERSION};"
+        ))?;
         Ok(conn)
     }
 
@@ -69,6 +79,41 @@ impl ScanCache {
             )?;
             for (path, size, mtime, scan) in rows {
                 stmt.execute(params![path, size, mtime, encode(scan)])?;
+            }
+        }
+        tx.commit()
+    }
+}
+
+impl ScanCache {
+    pub fn get_cells(&self, path: &str, size: i64, mtime: i64) -> Option<CellScan> {
+        let blob: Vec<u8> = self
+            .conn
+            .query_row(
+                "SELECT data FROM cells WHERE path = ?1 AND size = ?2 AND mtime = ?3",
+                params![path, size, mtime],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()??;
+        cells::decode(&blob)
+    }
+
+    pub fn put_all_cells(&mut self, rows: &[(&str, i64, i64, &CellScan)]) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT OR REPLACE INTO cells (path, size, mtime, version, data)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for (path, size, mtime, scan) in rows {
+                stmt.execute(params![
+                    path,
+                    size,
+                    mtime,
+                    CELLS_VERSION,
+                    cells::encode(scan)
+                ])?;
             }
         }
         tx.commit()
