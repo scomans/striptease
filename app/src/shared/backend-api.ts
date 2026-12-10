@@ -61,6 +61,8 @@ export const ModFlag = {
   HasSkse: 1 << 10,
   HasPlugins: 1 << 11,
   Fomod: 1 << 12,
+  NoSummary: 1 << 13,
+  SummaryStale: 1 << 14,
 } as const;
 export type ModFlagName = keyof typeof ModFlag;
 
@@ -337,6 +339,8 @@ export interface ModDetails {
   path: string;
   notes: string;
   tags: string[];
+  /** What the mod is for; null if nobody wrote one. */
+  summary: { text: string; by: 'user' | 'ai'; forVersion: string; at: number } | null;
   overwrites: { name: string; files: number }[];
   overwrittenBy: { name: string; files: number }[];
   findings: {
@@ -365,7 +369,7 @@ export interface Whiteout {
 }
 
 export interface SearchResult {
-  mods: { index: number; name: string; match: 'name' | 'tags' | 'notes' }[];
+  mods: { index: number; name: string; match: 'name' | 'tags' | 'notes' | 'summary' }[];
   plugins: { index: number; name: string; origin: string | null; active: boolean }[];
   files: { path: string; origin: string | null }[];
 }
@@ -667,6 +671,8 @@ export interface ModHover {
   overwrittenBy: number;
   version: string;
   updateAvailable: boolean;
+  /** What the mod is for (empty if there is no summary). */
+  summary: string;
 }
 
 export interface PluginStatus {
@@ -1241,6 +1247,8 @@ export type BackendApi = {
   modFlagCounts(handle: number): number[];
   modDetails(handle: number, index: number): ModDetails;
   setModNotes(handle: number, index: number, notes: string): void;
+  /** Sets or clears (empty text) the summary; `by` is `user` or `ai`. False if the AI was refused over a user text. */
+  setModSummary(handle: number, index: number, text: string, by: 'user' | 'ai'): boolean;
   setModTags(handle: number, index: number, tags: string[]): void;
   allTags(handle: number): N.TagCount[];
   pluginRows(handle: number, start: number, count: number): N.PluginRow[];

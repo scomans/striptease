@@ -349,6 +349,9 @@ export class LayoutImportDialog {
   template: `
     @let h = data();
     <strong>{{ h.name }}</strong>
+    @if (h.summary) {
+      <p class="summary">{{ h.summary }}</p>
+    }
     <div class="muted">
       {{ h.files.toLocaleString() }} files · {{ size(h.size) }}
       @if (h.version) {
@@ -434,6 +437,10 @@ export class LayoutImportDialog {
     }
     strong {
       font-size: var(--st-font-size);
+      overflow-wrap: anywhere;
+    }
+    .summary {
+      margin: 0;
       overflow-wrap: anywhere;
     }
     .line {

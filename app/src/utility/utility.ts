@@ -132,6 +132,7 @@ const api: BackendApi = {
   modFlagCounts: (h) => native.modFlagCounts(h),
   modDetails: (h, index) => native.modDetails(h, index) as ModDetails,
   setModNotes: (h, index, notes) => native.setModNotes(h, index, notes),
+  setModSummary: (h, index, text, by) => native.setModSummary(h, index, text, by),
   setModTags: (h, index, tags) => native.setModTags(h, index, tags),
   allTags: (h) => native.allTags(h),
   pluginRows: (h, start, count) => native.pluginRows(h, start, count),

@@ -114,6 +114,8 @@ const CHIPS: { flag: number; label: string }[] = [
   { flag: ModFlag.HasNotes, label: 'Notes' },
   { flag: ModFlag.HasTags, label: 'Tagged' },
   { flag: ModFlag.Fomod, label: 'FOMOD' },
+  { flag: ModFlag.NoSummary, label: 'No summary' },
+  { flag: ModFlag.SummaryStale, label: 'Old summary' },
 ];
 
 const DOWNLOADS_KEY = 'striptease.downloads.open';

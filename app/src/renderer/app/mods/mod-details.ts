@@ -292,6 +292,23 @@ const THUMBS = 60;
     } @else if (details(); as d) {
       <div class="grid3">
         <div>
+          <h3>
+            Summary
+            @if (d.summary?.by === 'ai') {
+              <span class="st-claude small" title="Written by Claude; edit it to make it yours">Claude</span>
+            }
+          </h3>
+          <textarea
+            class="st-input notes"
+            rows="2"
+            maxlength="400"
+            placeholder="What is this mod for?"
+            [value]="d.summary?.text ?? ''"
+            (change)="saveSummary(d, $any($event.target).value)"
+          ></textarea>
+          @if (d.summary && d.summary.forVersion !== d.meta.version) {
+            <p class="muted small">Written for version {{ d.summary.forVersion || 'unknown' }}; the mod has been updated since.</p>
+          }
           <h3>Notes</h3>
           <textarea class="st-input notes" rows="4" [value]="d.notes" (change)="saveNotes(d, $any($event.target).value)"></textarea>
           <h3>Tags</h3>
@@ -983,6 +1000,11 @@ export class ModDetailsPanel {
 
   async saveNotes(d: ModDetails, notes: string) {
     await (await this.backend.ready).setModNotes(this.handle(), d.index, notes);
+    this.annotated.emit(d.index);
+  }
+
+  async saveSummary(d: ModDetails, text: string) {
+    await (await this.backend.ready).setModSummary(this.handle(), d.index, text, 'user');
     this.annotated.emit(d.index);
   }
 

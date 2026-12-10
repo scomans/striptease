@@ -38,6 +38,7 @@ import {
   type SkseReport,
   type Whiteout,
 } from '../../shared/backend-api';
+import * as events from '../events';
 import * as fomodSuggest from './fomod-suggest';
 import * as goals from './goals';
 import * as changes from './changes';
@@ -175,6 +176,30 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       const { s, index } = await modIndex(instanceDir, profile, name);
       const d = native.modDetails(s.handle, index) as ModDetails;
       return text({ ...d, states: namesOf(d.flags) });
+    }),
+  );
+
+  server.registerTool(
+    'save_mod_summary',
+    {
+      title: 'Save a mod summary',
+      description:
+        'Stores one or two sentences on what a mod is for (shown in the mod list and details, marked as written by ' +
+        'the AI). Describes, changes nothing in the setup. Write only what \`mod_details\` or \`nexus_mod_info\` ' +
+        'actually tell you; if they say too little, pass the text "unclear" instead of guessing. A summary the user ' +
+        'wrote is never replaced (the result says so). Replaces an earlier AI summary.',
+      inputSchema: {
+        instanceDir,
+        profile,
+        name: z.string().describe('Mod name as in the mod list'),
+        text: z.string().min(1).max(400).describe('What the mod does, in plain words, at most 400 characters'),
+      },
+    },
+    tool(async ({ instanceDir, profile, name, text: summary }) => {
+      const { s, index } = await modIndex(instanceDir, profile, name);
+      const written = native.setModSummary(s.handle, index, summary, 'ai');
+      if (written) events.markEdited(s.instanceDir);
+      return text({ saved: written, reason: written ? undefined : 'the user wrote a summary for this mod; left as it is' });
     }),
   );
 

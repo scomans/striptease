@@ -39,6 +39,7 @@ const TILES: StateTile[] = [
   { flag: ModFlag.Unused, label: 'Unused', hint: 'Active, but no file wins', tone: 'muted' },
   { flag: ModFlag.HasNotes, label: 'With notes', hint: 'Notes in MO2 or here', tone: 'muted' },
   { flag: ModFlag.HasTags, label: 'With tags', hint: 'Tagged in the knowledge base', tone: 'muted' },
+  { flag: ModFlag.NoSummary, label: 'No summary', hint: 'Ask Claude: /summarize-mods', tone: 'muted' },
 ];
 
 const EXPLORE: { page: Page; label: string; hint: string }[] = [

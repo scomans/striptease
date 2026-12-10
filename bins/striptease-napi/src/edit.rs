@@ -1083,7 +1083,7 @@ pub fn mod_hover(handle: u32, index: u32) -> AsyncTask<Job<Json>> {
             .and_then(|o| s.profile.fingerprints.get(o as usize).copied())
             .unwrap_or(0);
         if let Some(card) = s.shared.hover_card(&m.name, fp) {
-            return Ok(Json((*card).clone()));
+            return with_summary(&s, &m.name, (*card).clone());
         }
         let dir = s.profile.instance.mod_path(&m.name);
         let mut files = Vec::new();
@@ -1150,8 +1150,17 @@ pub fn mod_hover(handle: u32, index: u32) -> AsyncTask<Job<Json>> {
             "updateAvailable": m.meta.update_available(),
         });
         s.shared.cache_hover_card(&m.name, fp, v.clone());
-        Ok(Json(v))
+        with_summary(&s, &m.name, v)
     })
+}
+
+/// Adds the mod's summary to a hover card. It is not part of the cached card: that one
+/// only changes with the mod's folder, while the summary can change at any time.
+fn with_summary(s: &Session, name: &str, mut card: Value) -> napi::Result<Json> {
+    let notes = s.shared.view()?;
+    let summary = notes.annotation(name).map_or("", |a| a.summary.as_str());
+    card["summary"] = json!(summary);
+    Ok(Json(card))
 }
 
 #[napi(object)]

@@ -47,6 +47,9 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
 - When a decision depends on the user's preferences, ask with \`ask_user\` (it shows the
   question in the app) or in the terminal. If a change set is rejected, ask why before
   proposing something similar.
+- Mod summaries (\`save_mod_summary\`) only describe what a mod is for. Save them from
+  \`mod_details\` or \`nexus_mod_info\` facts, never from the mod's name alone. \`list_mods\`
+  with the states \`NoSummary\` or \`SummaryStale\` finds the mods that need one.
 - Do not start the game; the user does that. Modding tools (xEdit cleaning, Synthesis,
   BodySlide, DynDOLOD, …) only through \`run_tool\` (\`list_tools\` shows what is
   installed and how far each is automated); the user approves every run in the app and
@@ -241,7 +244,27 @@ Explain the mod "$ARGUMENTS" in this instance: \`mod_details\` (version, notes, 
 plugins, SKSE plugins, dependencies), \`file_conflicts\`, and for its plugins
 \`plugin_details\`. Say what it is for, what it depends on and what depends on it,
 whether its conflicts look intended, and anything that looks wrong. Change nothing; if
-something should change, propose a change set and ask for approval.
+something should change, propose a change set and ask for approval. At the end, if the
+mod has no summary (\`mod_details\` shows \`summary\` empty), ask with \`ask_user\` whether to
+save a short one with \`save_mod_summary\`.
+`;
+
+const SUMMARIZE_MODS = `---
+description: Write short "what is this mod for" summaries for mods that have none
+argument-hint: "[text filter]"
+---
+Write summaries for mods that have none (or an outdated one):
+
+1. \`list_mods\` with states \`NoSummary\` and \`SummaryStale\`, text filter "$ARGUMENTS" (may be
+   empty). Say how many there are and start with at most 20; ask before doing more.
+2. For each mod: \`mod_details\` (Nexus data, notes and tags, plugins, SKSE plugins,
+   dependencies). When a Nexus id is known and the details say too little, also
+   \`nexus_mod_info\`.
+3. Save one or two sentences with \`save_mod_summary\`: what the mod does, what it needs
+   or replaces. Use plain words, no marketing. If the facts do not say what the mod is
+   for, save "unclear" or skip it; never guess from the name.
+4. Mods with a summary the user wrote are left alone. Report how many you wrote, skipped
+   and why, then list the unclear ones.
 `;
 
 const CLEAN_PLUGINS = `---
@@ -342,6 +365,7 @@ export function writeProjectFiles(instanceDir: string, bridge: string | null): P
     [join('.claude', 'commands', 'place-new-mods.md'), PLACE_NEW_MODS],
     [join('.claude', 'commands', 'review-install-options.md'), REVIEW_INSTALL_OPTIONS],
     [join('.claude', 'commands', 'explain-mod.md'), EXPLAIN_MOD],
+    [join('.claude', 'commands', 'summarize-mods.md'), SUMMARIZE_MODS],
     [join('.claude', 'commands', 'update-mods.md'), UPDATE_MODS],
     [join('.claude', 'commands', 'pick-installer-options.md'), PICK_INSTALLER_OPTIONS],
     [join('.claude', 'commands', 'clean-plugins.md'), CLEAN_PLUGINS],

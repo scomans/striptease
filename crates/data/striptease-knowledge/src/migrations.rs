@@ -65,6 +65,8 @@ const MIGRATIONS: &[&str] = &[
          PRIMARY KEY (game, mod_id)
      ) WITHOUT ROWID;
      ALTER TABLE change_sets ADD COLUMN result_json TEXT;",
+    // 4: short description of what a mod is for (written by the AI or the user)
+    "ALTER TABLE mods ADD COLUMN summary_json TEXT;",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

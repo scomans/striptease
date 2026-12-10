@@ -1380,6 +1380,13 @@ export declare function setModSort(handle: number, key: string, desc?: boolean |
  */
 export declare function setModSourceUrl(handle: number, index: number, url: string): Promise<void>
 
+/**
+ * Sets (or, with empty text, clears) the summary of a mod: what it is for. `by` is
+ * `user` or `ai`; the AI never replaces a text the user wrote (returns `false` then).
+ * The summary is tied to the mod version installed now, so a later update marks it stale.
+ */
+export declare function setModSummary(handle: number, index: number, text: string, by: string): boolean
+
 /** Replaces the tags of a mod (trimmed, deduplicated, empty ones dropped). */
 export declare function setModTags(handle: number, index: number, tags: Array<string>): void
 

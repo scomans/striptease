@@ -66,6 +66,23 @@ pub struct FomodChoice {
     pub recorded_at: i64,
 }
 
+/// What a mod is for, in a sentence or two. Written by the AI or the user; a text from
+/// the user is never replaced by the AI (see [`Knowledge::set_summary`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModSummary {
+    pub text: String,
+    /// Who wrote it: `ai` or `user`.
+    pub by: String,
+    /// Mod version the text was written for; a different installed version makes it stale.
+    #[serde(default)]
+    pub for_version: String,
+    pub at: i64,
+}
+
+/// Longest summary kept (characters); longer texts are cut.
+pub const SUMMARY_MAX: usize = 400;
+
 /// Irreplaceable data of one mod; also the format of `.striptease/mods/<mod>.json`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,9 +99,11 @@ pub struct ModRecord {
     pub tags: Vec<String>,
     #[serde(default)]
     pub fomod: Option<FomodChoice>,
+    #[serde(default)]
+    pub summary: Option<ModSummary>,
 }
 
-const JSON_FORMAT: u32 = 1;
+const JSON_FORMAT: u32 = 2;
 
 /// Notes and tags of one mod, see [`Knowledge::annotations`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -93,6 +112,9 @@ pub struct Annotation {
     pub name: String,
     pub notes: String,
     pub tags: Vec<String>,
+    /// Text of the summary, empty if there is none.
+    pub summary: String,
+    pub summary_for_version: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -203,7 +225,7 @@ impl Knowledge {
         let row = self
             .conn
             .query_row(
-                "SELECT id, archive_json, notes, fomod_json FROM mods WHERE name = ?1",
+                "SELECT id, archive_json, notes, fomod_json, summary_json FROM mods WHERE name = ?1",
                 [name],
                 |r| {
                     Ok((
@@ -211,11 +233,12 @@ impl Knowledge {
                         r.get::<_, Option<String>>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, Option<String>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((id, archive, notes, fomod)) = row else {
+        let Some((id, archive, notes, fomod, summary)) = row else {
             return Ok(ModRecord {
                 format: JSON_FORMAT,
                 name: name.to_string(),
@@ -235,7 +258,43 @@ impl Knowledge {
             notes,
             tags,
             fomod: fomod.map(|f| serde_json::from_str(&f)).transpose()?,
+            summary: summary.map(|s| serde_json::from_str(&s)).transpose()?,
         })
+    }
+
+    /// Sets or clears (empty `text`) the summary of a mod. The AI (`by == "ai"`) never
+    /// replaces a text the user wrote; returns `false` in that case and changes nothing.
+    pub fn set_summary(
+        &mut self,
+        name: &str,
+        text: &str,
+        by: &str,
+        for_version: &str,
+    ) -> Result<bool> {
+        let text = text.trim();
+        if by != "user" {
+            let current = self.mod_record(name)?.summary;
+            if current.is_some_and(|s| s.by == "user") {
+                return Ok(false);
+            }
+        }
+        let id = self.mod_id(name)?;
+        let json = if text.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(&ModSummary {
+                text: text.chars().take(SUMMARY_MAX).collect(),
+                by: by.to_string(),
+                for_version: for_version.to_string(),
+                at: now(),
+            })?)
+        };
+        self.conn.execute(
+            "UPDATE mods SET summary_json = ?2 WHERE id = ?1",
+            params![id, json],
+        )?;
+        self.export_mod(name)?;
+        Ok(true)
     }
 
     pub fn set_notes(&mut self, name: &str, notes: &str) -> Result<()> {
@@ -334,8 +393,9 @@ impl Knowledge {
     /// search). Mods without notes and tags are left out.
     pub fn annotations(&self) -> Result<Vec<Annotation>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT m.name, m.notes, t.tag FROM mods m LEFT JOIN tags t ON t.mod_id = m.id
-             WHERE m.notes <> '' OR t.tag IS NOT NULL ORDER BY m.name, t.tag",
+            "SELECT m.name, m.notes, t.tag, m.summary_json FROM mods m LEFT JOIN tags t ON t.mod_id = m.id
+             WHERE m.notes <> '' OR t.tag IS NOT NULL OR m.summary_json IS NOT NULL
+             ORDER BY m.name, t.tag",
         )?;
         let mut out: Vec<Annotation> = Vec::new();
         let rows = stmt.query_map([], |r| {
@@ -343,15 +403,21 @@ impl Knowledge {
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
             ))
         })?;
         for row in rows {
-            let (name, notes, tag) = row?;
+            let (name, notes, tag, summary) = row?;
             if out.last().is_none_or(|a| a.name != name) {
+                let summary: ModSummary = summary
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_default();
                 out.push(Annotation {
                     name,
                     notes,
                     tags: Vec::new(),
+                    summary: summary.text,
+                    summary_for_version: summary.for_version,
                 });
             }
             if let Some(tag) = tag {
@@ -452,7 +518,8 @@ impl Knowledge {
         let empty = record.archive.is_none()
             && record.notes.is_empty()
             && record.tags.is_empty()
-            && record.fomod.is_none();
+            && record.fomod.is_none()
+            && record.summary.is_none();
         if empty {
             match fs::remove_file(&path) {
                 Ok(()) => {}
@@ -485,15 +552,18 @@ impl Knowledge {
         let tx = self.conn.transaction()?;
         for r in &records {
             tx.execute(
-                "INSERT INTO mods (name, created_at, notes, archive_json, fomod_json) VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO mods (name, created_at, notes, archive_json, fomod_json, summary_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(name) DO UPDATE SET notes = excluded.notes,
-                     archive_json = excluded.archive_json, fomod_json = excluded.fomod_json",
+                     archive_json = excluded.archive_json, fomod_json = excluded.fomod_json,
+                     summary_json = excluded.summary_json",
                 params![
                     r.name,
                     now(),
                     r.notes,
                     r.archive.as_ref().map(serde_json::to_string).transpose()?,
                     r.fomod.as_ref().map(serde_json::to_string).transpose()?,
+                    r.summary.as_ref().map(serde_json::to_string).transpose()?,
                 ],
             )?;
             for t in &r.tags {
@@ -535,11 +605,15 @@ mod tests {
                         name: "SkyUI".into(),
                         notes: "needs MCM".into(),
                         tags: vec!["core".into(), "ui".into()],
+                        summary: String::new(),
+                        summary_for_version: String::new(),
                     },
                     Annotation {
                         name: "Tagged".into(),
                         notes: String::new(),
                         tags: vec!["x".into()],
+                        summary: String::new(),
+                        summary_for_version: String::new(),
                     },
                 ]
             );
@@ -630,5 +704,55 @@ mod tests {
         let b = json_file_name("A? B");
         assert!(a.starts_with("A_ B-") && b.starts_with("A_ B-"));
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn summary_survives_rename_and_database_loss_and_user_text_wins() {
+        let dir = tmp("summary");
+        {
+            let mut kb = Knowledge::open(&dir).unwrap();
+            assert!(
+                kb.set_summary("SkyUI", "Menu overhaul.", "ai", "5.2")
+                    .unwrap()
+            );
+            let s = kb.mod_record("SkyUI").unwrap().summary.unwrap();
+            assert_eq!(
+                (s.text.as_str(), s.by.as_str(), s.for_version.as_str()),
+                ("Menu overhaul.", "ai", "5.2")
+            );
+            // The AI may rewrite its own text, the user's text is protected.
+            assert!(
+                kb.set_summary("SkyUI", "Better menus.", "ai", "5.3")
+                    .unwrap()
+            );
+            assert!(
+                kb.set_summary("SkyUI", "My own words.", "user", "5.3")
+                    .unwrap()
+            );
+            assert!(!kb.set_summary("SkyUI", "AI again.", "ai", "5.4").unwrap());
+            assert_eq!(
+                kb.mod_record("SkyUI").unwrap().summary.unwrap().text,
+                "My own words."
+            );
+            kb.rename_mod("SkyUI", "SkyUI SE").unwrap();
+            assert_eq!(kb.annotations().unwrap()[0].summary, "My own words.");
+            let long = "x".repeat(SUMMARY_MAX + 50);
+            kb.set_summary("Long", &long, "ai", "").unwrap();
+            assert_eq!(
+                kb.mod_record("Long").unwrap().summary.unwrap().text.len(),
+                SUMMARY_MAX
+            );
+        }
+        // Lost database: the JSON backups restore the summaries.
+        fs::remove_file(dir.join("striptease.db")).unwrap();
+        let mut kb = Knowledge::open(&dir).unwrap();
+        assert_eq!(
+            kb.mod_record("SkyUI SE").unwrap().summary.unwrap().by,
+            "user"
+        );
+        // Clearing removes the record file when nothing else is left.
+        assert!(kb.set_summary("SkyUI SE", "", "user", "").unwrap());
+        assert!(!kb.json_path("SkyUI SE").exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -36,7 +36,11 @@ pub mod flag {
     pub const HAS_PLUGINS: u32 = 1 << 11;
     /// Installed with a FOMOD installer (recorded, imported, FOMOD Plus or marked).
     pub const FOMOD: u32 = 1 << 12;
-    pub const COUNT: usize = 13;
+    /// No summary of what the mod is for (separators never count).
+    pub const NO_SUMMARY: u32 = 1 << 13;
+    /// The summary was written for another version than the installed one.
+    pub const SUMMARY_STALE: u32 = 1 << 14;
+    pub const COUNT: usize = 15;
 }
 
 /// Recomputes the flags of every mod (cheap: one pass over the mods).
@@ -74,6 +78,14 @@ pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
                 .is_some_and(|a| !a.tags.is_empty())
             {
                 f |= flag::HAS_TAGS;
+            }
+            match notes.annotation(&m.name) {
+                Some(a) if !a.summary.is_empty() => {
+                    if a.summary_for_version != m.meta.version {
+                        f |= flag::SUMMARY_STALE;
+                    }
+                }
+                _ => f |= flag::NO_SUMMARY,
             }
             if m.meta.fomod_plus.is_some() || notes.has_fomod(&m.name) {
                 f |= flag::FOMOD;
@@ -346,6 +358,7 @@ pub(crate) fn filter_mods(s: &Session, text: &str, flags: u32) -> napi::Result<V
         }
         if let Some(a) = notes.annotation(&m.name)
             && (a.notes.to_lowercase().contains(&needle)
+                || a.summary.to_lowercase().contains(&needle)
                 || a.tags.iter().any(|t| t.to_lowercase().contains(&needle)))
         {
             return true;
@@ -466,12 +479,17 @@ fn update_annotation(
     change(&mut kb, &name).map_err(err)?;
     let record = kb.mod_record(&name).map_err(err)?;
     {
-        let annotation =
-            (!record.notes.is_empty() || !record.tags.is_empty()).then(|| Annotation {
-                name: name.clone(),
-                notes: record.notes,
-                tags: record.tags,
-            });
+        let summary = record.summary.unwrap_or_default();
+        let annotation = (!record.notes.is_empty()
+            || !record.tags.is_empty()
+            || !summary.text.is_empty())
+        .then(|| Annotation {
+            name: name.clone(),
+            notes: record.notes,
+            tags: record.tags,
+            summary: summary.text,
+            summary_for_version: summary.for_version,
+        });
         s.shared.set_annotation(&name, annotation)?;
     }
     compute_flags(s)?;
@@ -485,6 +503,26 @@ fn update_annotation(
 pub fn set_mod_notes(handle: u32, index: u32, notes: String) -> napi::Result<()> {
     let s = session(handle)?;
     update_annotation(&s, index, |kb, name| kb.set_notes(name, &notes))
+}
+
+/// Sets (or, with empty text, clears) the summary of a mod: what it is for. `by` is
+/// `user` or `ai`; the AI never replaces a text the user wrote (returns `false` then).
+/// The summary is tied to the mod version installed now, so a later update marks it stale.
+#[napi(catch_unwind)]
+pub fn set_mod_summary(handle: u32, index: u32, text: String, by: String) -> napi::Result<bool> {
+    let s = session(handle)?;
+    let version = s
+        .profile
+        .mods
+        .get(index as usize)
+        .map(|m| m.meta.version.clone())
+        .ok_or_else(|| err("index out of range"))?;
+    let mut written = false;
+    update_annotation(&s, index, |kb, name| {
+        written = kb.set_summary(name, &text, &by, &version)?;
+        Ok(())
+    })?;
+    Ok(written)
 }
 
 /// Replaces the tags of a mod (trimmed, deduplicated, empty ones dropped).
@@ -545,6 +583,11 @@ pub fn mod_details(handle: u32, index: u32) -> napi::Result<Json> {
     let annotation = notes.annotation(&m.name);
     let flags = s.flags.read().map_err(err)?.get(i).copied().unwrap_or(0);
     let analysis = s.analysis.read().map_err(err)?.clone();
+    // Who wrote the summary (user or ai) lives only in the record, not in the shared view.
+    let summary = Knowledge::open(&s.profile.instance.data_dir())
+        .and_then(|kb| kb.mod_record(&m.name))
+        .map_err(err)?
+        .summary;
 
     let conflicts = crate::mod_conflicts(handle, index)?;
     let peers = |v: &[crate::ConflictPeer]| {
@@ -653,6 +696,7 @@ pub fn mod_details(handle: u32, index: u32) -> napi::Result<Json> {
         "path": s.profile.instance.mod_path(&m.name).to_string_lossy(),
         "notes": annotation.map(|a| a.notes.as_str()).unwrap_or(""),
         "tags": annotation.map(|a| a.tags.clone()).unwrap_or_default(),
+        "summary": summary,
         "overwrites": peers(&conflicts.overwrites),
         "overwrittenBy": peers(&conflicts.overwritten_by),
         "findings": findings,
@@ -1143,6 +1187,8 @@ pub fn search_all(handle: u32, query: String, limit: u32) -> napi::Result<Json> 
             Some("tags")
         } else if a.is_some_and(|a| a.notes.to_lowercase().contains(&needle)) {
             Some("notes")
+        } else if a.is_some_and(|a| a.summary.to_lowercase().contains(&needle)) {
+            Some("summary")
         } else {
             None
         };
