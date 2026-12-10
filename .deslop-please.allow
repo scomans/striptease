@@ -1,0 +1,4 @@
+# Existing architectural debt suppressed by `deslop-please --allow`.
+# Fixing an entry here never fails CI; new issues not listed here fail.
+# NexusClient is one thin method per Nexus REST endpoint; a wide interface is inherent to an API client.
+shallow-module striptease_nexus::api
