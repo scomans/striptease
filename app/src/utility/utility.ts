@@ -3,6 +3,7 @@
 import type { MessagePortMain } from 'electron';
 
 import type {
+  GameRegistry,
   PluginPins,
   OverwriteRules,
   OverwriteRulesResult,
@@ -202,6 +203,8 @@ const api: BackendApi = {
   toolNexusDownload: (h, modId) => native.toolNexusDownload(h, modId),
   toolDotnet: (h, tool) => native.toolDotnet(h, tool) as ToolDotnet,
   installDotnet: (dir, framework, major) => tools.installDotnet(dir, framework, major),
+  gameRegistry: (h) => native.gameRegistry(h) as GameRegistry,
+  fixGameRegistry: (dir, h) => tools.fixGameRegistry(dir, h),
   toolFolderTrash: (h, folder) => native.toolFolderTrash(h, folder),
   toolIgnoredDirty: (h) => native.toolIgnoredDirty(h),
   toolIgnoreDirty: (h, plugin, ignore) => native.toolIgnoreDirty(h, plugin, ignore),

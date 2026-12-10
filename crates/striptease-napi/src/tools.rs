@@ -216,6 +216,104 @@ fn wine_prefix(p: &LoadedProfile) -> Option<PathBuf> {
         .and_then(|i| i.prefix().map(Path::to_path_buf))
 }
 
+// ----- game registry entries (PLAN Phase 9) -------------------------------------------------
+
+/// Expected registry entries and the prefix (None on Windows); errors when the game install
+/// or (on Linux) its Wine prefix is unknown.
+fn registry_setup(
+    p: &LoadedProfile,
+    need_prefix: bool,
+) -> napi::Result<(Vec<striptease_game::registry::RegEntry>, Option<PathBuf>)> {
+    use striptease_game::registry;
+    let install =
+        striptease_game::install_for(&p.instance.game_path, &striptease_game::Env::from_system())
+            .ok_or_else(|| err("the game install of this instance was not found"))?;
+    let prefix = install.prefix().map(Path::to_path_buf);
+    if need_prefix && !cfg!(windows) && prefix.is_none() {
+        return Err(err("the game's Wine prefix is unknown"));
+    }
+    let entries = registry::expected(install.variant, &p.instance.game_path, !cfg!(windows));
+    Ok((entries, prefix))
+}
+
+/// Whether the registry has the game's `Installed Path` entries that tools (xEdit,
+/// BodySlide, DynDOLOD) look for, pointing at this game folder. Reads the Wine prefix's
+/// `system.reg` on Linux. `{ ok, prefix, entries: [{ key, value, expected, current, ok }] }`.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn game_registry(handle: u32) -> napi::Result<Json> {
+    use striptease_game::registry;
+    let s = session(handle)?;
+    let p = &s.profile;
+    let (entries, prefix) = registry_setup(p, true)?;
+    let system_reg = prefix
+        .as_ref()
+        .and_then(|pfx| fs::read(pfx.join("system.reg")).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned());
+    let game = &p.instance.game_path;
+    let rows: Vec<Value> = entries
+        .iter()
+        .map(|e| {
+            let (current, ok) = match &prefix {
+                Some(pfx) => {
+                    let cur = system_reg
+                        .as_deref()
+                        .and_then(|t| registry::wine_reg_value(t, &e.key, &e.value));
+                    let ok = cur
+                        .as_deref()
+                        .and_then(|c| registry::resolve_wine_path(pfx, c))
+                        .is_some_and(|d| registry::same_dir(&d, game));
+                    (cur, ok)
+                }
+                None => native_registry_value(&e.key, &e.value, game),
+            };
+            json!({
+                "key": format!("HKLM\\{}", e.key),
+                "value": e.value,
+                "expected": e.data,
+                "current": current,
+                "ok": ok,
+            })
+        })
+        .collect();
+    let ok = rows.iter().all(|r| r["ok"] == true);
+    Ok(Json(json!({ "ok": ok, "prefix": prefix, "entries": rows })))
+}
+
+#[cfg(windows)]
+fn native_registry_value(key: &str, value: &str, game: &Path) -> (Option<String>, bool) {
+    let cur = striptease_game::registry::native_value(key, value);
+    let ok = cur.as_deref().is_some_and(|c| {
+        striptease_game::registry::same_dir(Path::new(c.trim_end_matches('\\')), game)
+    });
+    (cur, ok)
+}
+
+#[cfg(not(windows))]
+fn native_registry_value(_key: &str, _value: &str, _game: &Path) -> (Option<String>, bool) {
+    (None, false)
+}
+
+/// Writes `.striptease/registry/<game>.reg` with the game's entries and returns its path.
+/// Linux imports it with Wine's `reg import` in the prefix; Windows asks the user (needs
+/// administrator rights).
+#[napi(catch_unwind)]
+pub fn game_registry_file(handle: u32) -> napi::Result<String> {
+    let s = session(handle)?;
+    let p = &s.profile;
+    let (entries, _) = registry_setup(p, false)?;
+    let dir = p.instance.data_dir().join("registry");
+    fs::create_dir_all(&dir).map_err(err)?;
+    let name = entries
+        .first()
+        .and_then(|e| e.key.rsplit('\\').next())
+        .unwrap_or("game")
+        .replace(' ', "-");
+    let file = dir.join(format!("{name}.reg"));
+    striptease_core::fsutil::write_atomic(&file, &striptease_game::registry::reg_file(&entries))
+        .map_err(err)?;
+    Ok(file.to_string_lossy().into_owned())
+}
+
 /// The .NET runtimes a tool needs and whether the game's Wine prefix has them (Linux).
 #[napi(catch_unwind, ts_return_type = "unknown")]
 pub fn tool_dotnet(handle: u32, tool: String) -> napi::Result<Json> {

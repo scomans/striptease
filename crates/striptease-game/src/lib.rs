@@ -11,6 +11,7 @@
 //! Every candidate is verified by checking that the game executable exists.
 
 pub mod linux;
+pub mod registry;
 pub mod steam;
 pub mod variant;
 pub mod vdf;

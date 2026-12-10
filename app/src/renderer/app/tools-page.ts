@@ -9,6 +9,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked } from '@angular/core';
 
 import type {
+  GameRegistry,
   LootPlugin,
   ToolArchive,
   ToolCandidates,
@@ -115,6 +116,40 @@ interface ToolState {
         }
         @if (readOnly()) {
           <div class="st-banner warn">The instance is open in another program (e.g. MO2). Tools can only run when it is closed there.</div>
+        }
+        @if (registry(); as reg) {
+          @if (!reg.ok) {
+            <div class="st-banner warn">
+              <span>
+                The registry has no valid <code>Installed Path</code> entry for the game, so xEdit, BodySlide and other tools may not find
+                it{{ reg.prefix ? ' (Wine prefix)' : '' }}.
+                <details>
+                  <summary>Details</summary>
+                  @for (e of reg.entries; track e.key) {
+                    <div class="small mono">
+                      {{ e.ok ? '✓' : '✗' }} {{ e.key }} → {{ e.current ?? 'missing' }}
+                      @if (!e.ok) {
+                        <span class="muted">(should be {{ e.expected }})</span>
+                      }
+                    </div>
+                  }
+                </details>
+              </span>
+              <span class="st-spacer"></span>
+              <button
+                class="st-button"
+                [disabled]="busy()"
+                [title]="
+                  reg.prefix
+                    ? 'Imports the entries with reg.exe in the Wine prefix'
+                    : 'Opens regedit with administrator rights; it asks before importing'
+                "
+                (click)="fixRegistry()"
+              >
+                Add the entries
+              </button>
+            </div>
+          }
         }
 
         <div class="grid">
@@ -1069,6 +1104,7 @@ export class ToolsPage {
   readonly groups = signal('');
   readonly preset = signal('');
   readonly notice = signal('');
+  readonly registry = signal<GameRegistry | null>(null);
   /** Resource downloads in progress: mod id → status text. */
   readonly fetching = signal<Record<number, string>>({});
   readonly resources = computed(() => this.info()?.resources ?? []);
@@ -1183,6 +1219,11 @@ export class ToolsPage {
       ]);
       this.info.set(info);
       this.ignored.set(await b.toolIgnoredDirty(s.handle));
+      try {
+        this.registry.set(await b.gameRegistry(s.handle));
+      } catch {
+        this.registry.set(null); // game install or prefix unknown: nothing to check
+      }
       this.runs.set(runs);
       this.candidates.set(candidates);
       this.loot.set(loot.ok ? loot.report.plugins : []);
@@ -1518,6 +1559,23 @@ export class ToolsPage {
       this.notice.set(`.NET ${major} ${what} installed in the Wine prefix.`);
     } catch (e) {
       this.notice.set('');
+      this.error.set((e as Error).message);
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async fixRegistry() {
+    const s = this.ws.session();
+    if (!s) return;
+    this.error.set('');
+    this.busy.set(true);
+    try {
+      const reg = await (await this.backend.ready).fixGameRegistry(s.instanceDir, s.handle);
+      this.registry.set(reg);
+      if (reg.ok) this.notice.set('Registry entries added: tools find the game now.');
+      else this.error.set('The registry entries are still missing (the import was cancelled or failed).');
+    } catch (e) {
       this.error.set((e as Error).message);
     } finally {
       this.busy.set(false);

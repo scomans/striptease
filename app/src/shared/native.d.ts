@@ -468,6 +468,20 @@ export declare function fomodReview(handle: number): Promise<any>
 /** Hides review items of a mod until they change. */
 export declare function fomodReviewDismiss(handle: number, modName: string, keys: Array<string>): void
 
+/**
+ * Whether the registry has the game's `Installed Path` entries that tools (xEdit,
+ * BodySlide, DynDOLOD) look for, pointing at this game folder. Reads the Wine prefix's
+ * `system.reg` on Linux. `{ ok, prefix, entries: [{ key, value, expected, current, ok }] }`.
+ */
+export declare function gameRegistry(handle: number): unknown
+
+/**
+ * Writes `.striptease/registry/<game>.reg` with the game's entries and returns its path.
+ * Linux imports it with Wine's `reg import` in the prefix; Windows asks the user (needs
+ * administrator rights).
+ */
+export declare function gameRegistryFile(handle: number): string
+
 export interface GroupChoice {
   step: number
   group: number

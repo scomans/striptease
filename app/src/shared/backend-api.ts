@@ -219,6 +219,14 @@ export interface NexusIdCandidates {
   candidates: { index: number; mod: string; file: string; modId: number; version: string }[];
 }
 
+/** The game's registry entries tools look for (PLAN Phase 9). */
+export interface GameRegistry {
+  ok: boolean;
+  /** Wine prefix (Linux); null on Windows. */
+  prefix: string | null;
+  entries: { key: string; value: string; expected: string; current: string | null; ok: boolean }[];
+}
+
 /** Plugins held in place (PLAN Phase 9), per profile. */
 export interface PluginPins {
   /** Always at the end of their group (masters or the rest), in this order. */
@@ -1244,6 +1252,13 @@ export type BackendApi = {
   toolDotnet(handle: number, tool: string): ToolDotnet;
   /** Downloads Microsoft's .NET runtime installer and runs it in the game's Wine prefix (Linux). */
   installDotnet(dir: string, framework: string, major: number): Promise<void>;
+  /** Whether xEdit, BodySlide & Co. find the game through the registry. */
+  gameRegistry(handle: number): GameRegistry;
+  /**
+   * Writes the missing entries: Linux imports them into the Wine prefix; Windows opens
+   * regedit (administrator prompt). Returns the new state.
+   */
+  fixGameRegistry(dir: string, handle: number): Promise<GameRegistry>;
   /** Moves a tool folder below `<instance>/tools` to the trash. */
   toolFolderTrash(handle: number, folder: string): void;
   toolIgnoredDirty(handle: number): string[];

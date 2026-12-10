@@ -339,6 +339,19 @@ async function main() {
   const released = native.pluginPins(ui.handle) as PluginPins;
   check('pins released', !released.last.length && !released.locked.length, released);
 
+  // Game registry entries: the synthetic game has no Wine prefix, so the check reports
+  // that instead of guessing (the Tools page then shows no banner).
+  if (process.platform !== 'win32') {
+    let regError = '';
+    try {
+      native.gameRegistry(ui.handle);
+    } catch (e) {
+      regError = (e as Error).message;
+    }
+    check('registry check needs the Wine prefix', /Wine prefix is unknown/.test(regError), regError);
+    check('registry file written', /\.striptease[\\/]registry[\\/]Skyrim-Special-Edition\.reg$/.test(native.gameRegistryFile(ui.handle)));
+  }
+
   // Installing a tool from its downloaded archive (tools folder, Run page).
   const dyn = join(root, 'DynDOLOD 3.00-68518-3-00.zip');
   writeFileSync(dyn, zip({ 'DynDOLOD/DynDOLODx64.exe': 'dyn', 'DynDOLOD/TexGenx64.exe': 'tex', 'readme.txt': 'r' }));
