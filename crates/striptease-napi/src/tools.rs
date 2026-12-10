@@ -1501,6 +1501,47 @@ pub fn read_skse_log(
     ))
 }
 
+/// Freeze without a crash log (PLAN Phase 9): the SKSE plugin logs written last in the
+/// latest game session with their mods and last lines, a crash log of that session if any,
+/// and what the Papyrus log shows (stack dumps, overload, scripts named most, with the mod
+/// whose loose `scripts/<name>.pex` wins).
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn freeze_report(handle: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let p = &s.profile;
+    let env = striptease_game::Env::from_system();
+    let papyrus = crate::manage::game_install(&p.instance)
+        .and_then(|i| i.my_games_dir(&env))
+        .map(|m| striptease_core::fsutil::join_case_insensitive(&m, "Logs/Script/Papyrus.0.log"));
+    let report = striptease_tools::freeze::freeze_report(
+        &log_dirs(p),
+        papyrus.as_deref(),
+        &dll_owners(p, &s),
+    );
+    let mut v = serde_json::to_value(&report).map_err(err)?;
+    if let Some(list) = v
+        .pointer_mut("/papyrus/scripts")
+        .and_then(Value::as_array_mut)
+    {
+        for item in list.iter_mut() {
+            let name = item
+                .get(0)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let count = item.get(1).cloned().unwrap_or(Value::Null);
+            let owner = p
+                .tree
+                .lookup(&format!("scripts/{name}.pex"))
+                .and_then(|n| p.tree.winner(n))
+                .map(|o| p.tree.origins[o as usize].name.clone());
+            *item = json!({ "script": name, "count": count, "mod": owner });
+        }
+    }
+    v["papyrusLog"] = json!(papyrus);
+    Ok(Json(v))
+}
+
 /// Summary of a crash log (exception, modules in the call stack with their mods,
 /// plugins mentioned). Without a name: the newest crash log.
 #[napi(catch_unwind, ts_return_type = "unknown")]

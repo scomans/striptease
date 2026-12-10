@@ -67,8 +67,9 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   has no effect: leave those plugins where they are.
 - Record conflicts: \`record_conflicts\` (which plugins really change the same records)
   and \`record_diff\` (what differs in one record) before judging a plugin conflict.
-- Crashes and SKSE problems: \`skse_logs\`, \`read_log\`, \`crash_log_summary\`. A DLL at
-  the top of a crash's call stack is a lead, not proof; say so.
+- Crashes and SKSE problems: \`skse_logs\`, \`read_log\`, \`crash_log_summary\`; freezes
+  without a crash log: \`freeze_report\`. A DLL at the top of a crash's call stack is a
+  lead, not proof; say so.
 - Large instances have thousands of mods: use filters and paging (\`list_mods\`,
   \`list_plugins\`) instead of listing everything.
 - Answer in the user's language.
@@ -270,6 +271,19 @@ Rank the likely causes, say how sure you are, and suggest the next step (update,
 reorder) as a change set only after asking.
 `;
 
+const ANALYZE_FREEZE = `---
+description: The game hung without a crash log: find what it was doing last
+---
+Run \`freeze_report\`. If it names a crash log of the same session, it was a crash: continue
+as for crashes (\`crash_log_summary\`). Otherwise look at the SKSE logs written last (their
+last lines and errors; read more with \`read_log\`) and at Papyrus: many stack dumps or
+overload warnings point at the scripts named most and their mods. When Papyrus was not
+logging in that session, say how to turn it on (Skyrim.ini, [Papyrus] bEnableLogging=1,
+bEnableTrace=1, bLoadDebugInformation=1) and to reproduce the freeze. Rank the suspects, say
+how sure you are, and suggest the next step (update, disable, reorder) as a change set only
+after asking.
+`;
+
 function sha(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
@@ -331,6 +345,7 @@ export function writeProjectFiles(instanceDir: string, bridge: string | null): P
     [join('.claude', 'commands', 'pick-installer-options.md'), PICK_INSTALLER_OPTIONS],
     [join('.claude', 'commands', 'clean-plugins.md'), CLEAN_PLUGINS],
     [join('.claude', 'commands', 'analyze-crash.md'), ANALYZE_CRASH],
+    [join('.claude', 'commands', 'analyze-freeze.md'), ANALYZE_FREEZE],
   ];
   for (const [rel, content] of files) {
     const file = join(instanceDir, rel);

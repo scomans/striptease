@@ -21,6 +21,7 @@ pub mod command;
 pub mod detect;
 pub mod dotnet;
 pub mod esl;
+pub mod freeze;
 pub mod logs;
 pub mod records;
 pub mod run;

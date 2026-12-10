@@ -540,6 +540,29 @@ export interface CrashSummary {
   callStack: string[];
 }
 
+/** Freeze without a crash log (`freezeReport`, PLAN Phase 9). */
+export interface FreezeReport {
+  sessionStart: number | null;
+  /** `loader`: from the SKSE loader log; `window`: guessed from the newest log. */
+  sessionBasis: 'loader' | 'window' | null;
+  sessionEnd: number | null;
+  /** A crash log of the same session: it was a crash after all. */
+  crashLog: string | null;
+  /** SKSE plugin logs of the session, the last written first. */
+  lastLogs: { name: string; mod: string | null; modified: number; tail: string[]; errors: number }[];
+  papyrus: {
+    path: string;
+    modified: number;
+    inSession: boolean;
+    tail: string[];
+    stackDumps: number;
+    overstressed: number;
+    errors: number;
+    scripts: { script: string; count: number; mod: string | null }[];
+  } | null;
+  papyrusLog: string | null;
+}
+
 export interface LogFileInfo {
   name: string;
   path: string;
@@ -1451,6 +1474,7 @@ export type BackendApi = {
   /** Separator above each named mod (`null` if none). */
   modSeparators(handle: number, names: string[]): (string | null)[];
   crashSummary(handle: number, name: string | null): CrashSummary;
+  freezeReport(handle: number): FreezeReport;
 
   benchSlice(rows: number): Uint8Array;
   mcpInfo(): McpInfo;

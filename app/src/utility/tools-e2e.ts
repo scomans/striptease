@@ -463,7 +463,14 @@ async function main() {
       'skse_logs',
       'read_log',
       'crash_log_summary',
+      'freeze_report',
     ].every((n) => names.includes(n)),
+  );
+  const fr = await call('freeze_report', { instanceDir: dir });
+  check(
+    'freeze_report over MCP (no logs: empty report)',
+    !fr.isError && fr.json['sessionStart'] === null && Array.isArray(fr.json['lastLogs']) && fr.json['crashLog'] === null,
+    fr.text.slice(0, 300),
   );
   const lt = await call('list_tools', { instanceDir: dir });
   check('list_tools', !lt.isError && lt.text.includes('xedit'), lt.text.slice(0, 300));

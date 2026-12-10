@@ -1,10 +1,11 @@
 // Logs tab (PLAN Phase 8 / 4.10 "SKSE-Log-Tab", "Crash-Log-Viewer"): the SKSE plugin
 // logs and crash logs of the profile, matched to the mod that wrote them and grouped by
 // that mod's separator. A log opens in a viewer with a line filter; crash logs also get
-// a short analysis (exception, modules of the call stack, plugins mentioned).
+// a short analysis (exception, modules of the call stack, plugins mentioned). "Freeze
+// check" (PLAN Phase 9) collects what the logs show for a hang without a crash log.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
-import type { CrashSummary, LogFileInfo } from '../../shared/backend-api';
+import type { CrashSummary, FreezeReport, LogFileInfo } from '../../shared/backend-api';
 import { formatSize } from './mod-overlays';
 import { Backend, Trpc } from './services';
 import { Workspace } from './workspace';
@@ -41,6 +42,14 @@ interface Group {
       >
       <span class="st-spacer"></span>
       <span class="muted">{{ visible().length }} logs</span>
+      <button
+        class="st-button"
+        [class.active]="!!freeze()"
+        title="The game hung without a crash log: what the logs of the last session show"
+        (click)="toggleFreeze()"
+      >
+        Freeze check
+      </button>
       <button class="st-button" (click)="load()">Reload</button>
     </div>
     @if (error()) {
@@ -66,7 +75,88 @@ interface Group {
           <p class="muted empty">{{ loading() ? 'Looking for logs…' : 'No logs found.' }}</p>
         }
       </nav>
-      @if (selected(); as l) {
+      @if (freeze(); as f) {
+        <section class="viewer freeze">
+          <div class="viewer-head">
+            <h2>Freeze check</h2>
+            <span class="muted">
+              @if (f.sessionStart) {
+                Last session {{ date(f.sessionStart) }}{{ f.sessionEnd ? ' – ' + date(f.sessionEnd) : '' }}
+                {{ f.sessionBasis === 'window' ? '(guessed: no SKSE loader log)' : '' }}
+              } @else {
+                No SKSE logs found.
+              }
+            </span>
+            <span class="st-spacer"></span>
+            <button class="st-button ghost" (click)="freeze.set(null)">Close</button>
+          </div>
+          <div class="freeze-body">
+            @if (f.crashLog) {
+              <p class="st-banner warn">
+                This session wrote a crash log ({{ f.crashLog }}): it was a crash, not a freeze.
+                <span class="st-spacer"></span>
+                <button class="st-button" (click)="openByName(f.crashLog)">Open it</button>
+              </p>
+            }
+            <h3>Plugin logs written last</h3>
+            @for (l of f.lastLogs; track l.name; let first = $first) {
+              <div class="flog" [class.first]="first">
+                <div class="flog-head">
+                  <button class="link mono" (click)="openByName(l.name)">{{ l.name }}</button>
+                  <span class="muted">{{ l.mod ?? 'unknown mod' }} · {{ time(l.modified) }}</span>
+                  @if (l.errors) {
+                    <span class="bad small">{{ l.errors }} error line(s)</span>
+                  }
+                </div>
+                <pre class="tail">{{
+                  l.tail.join(
+                    '
+'
+                  )
+                }}</pre>
+              </div>
+            } @empty {
+              <p class="muted">No plugin log was written in this session.</p>
+            }
+            <h3>Papyrus</h3>
+            @if (f.papyrus; as p) {
+              @if (!p.inSession) {
+                <p class="muted">
+                  The Papyrus log is older than the session: logging is probably off. Turn it on in Skyrim.ini under [Papyrus]
+                  (bEnableLogging=1, bEnableTrace=1, bLoadDebugInformation=1) and reproduce the freeze.
+                </p>
+              } @else {
+                <p>
+                  {{ p.stackDumps }} stack dump(s), {{ p.overstressed }} overload warning(s), {{ p.errors }} error(s).
+                  @if (p.overstressed || p.stackDumps) {
+                    <span class="bad small">The script engine could not keep up: look at the scripts named most.</span>
+                  }
+                </p>
+                @if (p.scripts.length) {
+                  <p>
+                    @for (sc of p.scripts; track sc.script) {
+                      <span class="chip" [title]="sc.count + ' mentions'"
+                        >{{ sc.script }}{{ sc.mod ? ' (' + sc.mod + ')' : '' }} ×{{ sc.count }}</span
+                      >
+                    }
+                  </p>
+                }
+                <pre class="tail">{{
+                  p.tail.join(
+                    '
+'
+                  )
+                }}</pre>
+              }
+            } @else {
+              <p class="muted">
+                No Papyrus log{{ f.papyrusLog ? ' at ' + f.papyrusLog : '' }}. Turn logging on in Skyrim.ini under [Papyrus]
+                (bEnableLogging=1) and reproduce the freeze.
+              </p>
+            }
+          </div>
+        </section>
+      } @else if (selected(); as l) {
         <section class="viewer">
           <div class="viewer-head">
             <h2 class="mono">{{ l.name }}</h2>
@@ -245,6 +335,46 @@ interface Group {
     .note {
       margin: var(--st-space-2) var(--st-space-3) 0;
     }
+    .freeze-body {
+      flex: 1;
+      overflow: auto;
+      padding: var(--st-space-2) var(--st-space-3);
+    }
+    .freeze-body h3 {
+      margin: var(--st-space-3) 0 var(--st-space-1);
+      font-size: 1em;
+    }
+    .flog {
+      margin-bottom: var(--st-space-2);
+      padding-left: var(--st-space-2);
+      border-left: 3px solid var(--st-color-border);
+    }
+    .flog.first {
+      border-left-color: var(--st-color-warning);
+    }
+    .flog-head {
+      display: flex;
+      gap: var(--st-space-2);
+      align-items: baseline;
+    }
+    .tail {
+      margin: 2px 0 0;
+      font-family: var(--st-font-mono, monospace);
+      font-size: var(--st-font-size-small);
+      white-space: pre-wrap;
+      color: var(--st-color-fg-muted);
+    }
+    .link {
+      all: unset;
+      cursor: pointer;
+      text-decoration: underline;
+    }
+    .bad {
+      color: var(--st-color-danger);
+    }
+    .st-button.active {
+      background: var(--st-color-selection);
+    }
     .text {
       flex: 1;
       margin: 0;
@@ -270,6 +400,7 @@ export class LogsPage {
   readonly selected = signal<LogFileInfo | null>(null);
   readonly content = signal<{ text: string; truncated: boolean } | null>(null);
   readonly crash = signal<CrashSummary | null>(null);
+  readonly freeze = signal<FreezeReport | null>(null);
   readonly grep = signal('');
   readonly maxBytes = MAX_BYTES;
   readonly size = formatSize;
@@ -326,7 +457,32 @@ export class LogsPage {
     }
   }
 
+  async toggleFreeze() {
+    if (this.freeze()) {
+      this.freeze.set(null);
+      return;
+    }
+    const s = this.ws.session();
+    if (!s) return;
+    try {
+      this.freeze.set(await (await this.backend.ready).freezeReport(s.handle));
+    } catch (e) {
+      this.error.set((e as Error).message);
+    }
+  }
+
+  openByName(name: string) {
+    const l = this.logs().find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (l) this.open(l);
+    else this.error.set(`${name} is not in the list (reload).`);
+  }
+
+  time(ms: number): string {
+    return new Date(ms).toLocaleTimeString();
+  }
+
   open(l: LogFileInfo) {
+    this.freeze.set(null);
     this.selected.set(l);
     this.crash.set(null);
     void this.read();

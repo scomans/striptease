@@ -1172,6 +1172,24 @@ function buildServer(defaultInstance: string | undefined): McpServer {
   );
 
   server.registerTool(
+    'freeze_report',
+    {
+      title: 'Freeze report',
+      description:
+        'For a game that hung without a crash log: the latest game session (from the SKSE loader log), a crash ' +
+        'log of that session if there is one (then it was a crash: use crash_log_summary), the SKSE plugin logs ' +
+        'written last with their mod, last lines and error count, and the Papyrus log (stack dumps, overload ' +
+        'warnings, errors, the scripts named most with the mod that provides each). papyrus.inSession false means ' +
+        'Papyrus logging is probably off (bEnableLogging in [Papyrus] of Skyrim.ini).',
+      inputSchema: { instanceDir, profile },
+    },
+    tool(async ({ instanceDir, profile }) => {
+      const s = await open(instanceDir, profile);
+      return text(native.freezeReport(s.handle));
+    }),
+  );
+
+  server.registerTool(
     'crash_log_summary',
     {
       title: 'Crash log summary',

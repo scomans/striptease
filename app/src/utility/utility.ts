@@ -3,6 +3,7 @@
 import type { MessagePortMain } from 'electron';
 
 import type {
+  FreezeReport,
   GameRegistry,
   PluginPins,
   OverwriteRules,
@@ -349,6 +350,7 @@ const api: BackendApi = {
   setCategoryFilter: (h, id) => native.setCategoryFilter(h, id),
   modSeparators: (h, names) => native.modSeparators(h, names).map((s) => s ?? null),
   crashSummary: (h, name) => native.crashSummary(h, name) as CrashSummary,
+  freezeReport: (h) => native.freezeReport(h) as FreezeReport,
 
   benchSlice: (rows) => new Uint8Array(native.benchSlice(rows)),
   mcpInfo: () => {

@@ -469,6 +469,14 @@ export declare function fomodReview(handle: number): Promise<any>
 export declare function fomodReviewDismiss(handle: number, modName: string, keys: Array<string>): void
 
 /**
+ * Freeze without a crash log (PLAN Phase 9): the SKSE plugin logs written last in the
+ * latest game session with their mods and last lines, a crash log of that session if any,
+ * and what the Papyrus log shows (stack dumps, overload, scripts named most, with the mod
+ * whose loose `scripts/<name>.pex` wins).
+ */
+export declare function freezeReport(handle: number): unknown
+
+/**
  * Whether the registry has the game's `Installed Path` entries that tools (xEdit,
  * BodySlide, DynDOLOD) look for, pointing at this game folder. Reads the Wine prefix's
  * `system.reg` on Linux. `{ ok, prefix, entries: [{ key, value, expected, current, ok }] }`.
