@@ -219,6 +219,32 @@ export interface NexusIdCandidates {
   candidates: { index: number; mod: string; file: string; modId: number; version: string }[];
 }
 
+/** Overwrite rule (PLAN Phase 9): file pattern → move into a mod or discard. */
+export interface OverwriteRule {
+  /** Case-insensitive; `*`, `?`, `**`; without `/` it matches a name at any depth. */
+  pattern: string;
+  action: 'move' | 'discard';
+  /** Target mod for `move`. */
+  target: string;
+  enabled: boolean;
+}
+
+export interface OverwriteRules {
+  rules: OverwriteRule[];
+  /** Files of the overwrite folder the rules would take now (`rule` = index). */
+  matches: { path: string; rule: number }[];
+  /** Targets of enabled move rules that are not in the profile. */
+  missingTargets: string[];
+}
+
+export interface OverwriteRulesResult {
+  moved: number;
+  discarded: number;
+  /** Files of rules whose target mod is missing. */
+  skipped: number;
+  edit?: N.EditResult;
+}
+
 export interface PluginDetails {
   info: PluginInfo;
   overrides: { plugin: string; records: number }[];
@@ -518,6 +544,8 @@ export interface LaunchInfo {
   /** `null` while it runs. */
   exitCode: number | null;
   error?: string;
+  /** Files the overwrite rules sorted out after the program exited. */
+  overwriteRules?: { moved: number; discarded: number };
 }
 
 /** Data for the hover card of a mod. */
@@ -1242,6 +1270,9 @@ export type BackendApi = {
   overwriteToNewMod(handle: number, paths: string[], name: string): Promise<N.EditResult>;
   overwriteDiscard(handle: number, paths: string[]): Promise<N.EditResult>;
   modNames(handle: number): string[];
+  overwriteRules(handle: number): OverwriteRules;
+  setOverwriteRules(handle: number, rules: OverwriteRule[]): void;
+  overwriteRulesApply(handle: number): Promise<OverwriteRulesResult>;
 
   // Installing (PLAN Phase 5).
   downloadsList(handle: number): Promise<N.DownloadRow[]>;

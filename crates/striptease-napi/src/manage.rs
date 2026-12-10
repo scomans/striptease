@@ -1122,12 +1122,178 @@ pub fn mod_names(handle: u32) -> napi::Result<Vec<String>> {
         .collect())
 }
 
+// ----- overwrite rules ------------------------------------------------------------------------
+
+use striptease_core::overwrite_rules::{self as owr, OverwriteRule, RuleAction};
+
+fn rules_file(inst: &Instance) -> PathBuf {
+    inst.data_dir().join("overwrite-rules.json")
+}
+
+fn read_rules(inst: &Instance) -> Vec<OverwriteRule> {
+    fs::read(rules_file(inst))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Rules of the instance and which overwrite files each would take right now
+/// (`{rules, matches: [{path, rule}], missingTargets}`).
+#[napi(catch_unwind)]
+pub fn overwrite_rules(handle: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let inst = &s.profile.instance;
+    let rules = read_rules(inst);
+    let matches: Vec<Value> = owr::plan(&inst.overwrite_dir, &rules)
+        .into_iter()
+        .map(|m| json!({ "path": m.path, "rule": m.rule }))
+        .collect();
+    let missing: Vec<&str> = rules
+        .iter()
+        .filter(|r| r.enabled && r.action == RuleAction::Move && rule_target(&s, r).is_none())
+        .map(|r| r.target.as_str())
+        .collect();
+    Ok(Json(
+        json!({ "rules": rules, "matches": matches, "missingTargets": missing }),
+    ))
+}
+
+/// Saves the rules of the instance (in `.striptease/`, MO2 ignores it).
+#[napi(catch_unwind)]
+pub fn set_overwrite_rules(
+    handle: u32,
+    #[napi(ts_arg_type = "unknown")] rules: Value,
+) -> napi::Result<()> {
+    let s = session(handle)?;
+    let mut rules: Vec<OverwriteRule> =
+        serde_json::from_value(rules).map_err(|e| err(format!("invalid rules: {e}")))?;
+    for r in &mut rules {
+        r.pattern = r.pattern.trim().to_string();
+        r.target = r.target.trim().to_string();
+        if r.pattern.is_empty() {
+            return Err(err("a rule has no pattern"));
+        }
+        if r.pattern.split(['/', '\\']).any(|c| c == "..") {
+            return Err(err(format!("invalid pattern: {}", r.pattern)));
+        }
+        if r.action == RuleAction::Move && r.target.is_empty() {
+            return Err(err(format!("the rule '{}' has no target mod", r.pattern)));
+        }
+    }
+    let file = rules_file(&s.profile.instance);
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir).map_err(err)?;
+    }
+    let text = serde_json::to_vec_pretty(&rules).map_err(err)?;
+    striptease_core::fsutil::write_atomic(&file, &text).map_err(err)
+}
+
+/// The mod a move rule targets, if it exists in the profile.
+fn rule_target<'a>(s: &'a Session, r: &OverwriteRule) -> Option<&'a str> {
+    s.profile
+        .mods
+        .iter()
+        .find(|m| {
+            m.name.eq_ignore_ascii_case(&r.target)
+                && !m.is_separator
+                && m.state != EntryState::Unmanaged
+        })
+        .map(|m| m.name.as_str())
+}
+
+/// Applies the rules to the overwrite folder: matching files move into their mod or to
+/// `.striptease/trash/overwrite-<time>/`. Rules whose mod is missing are skipped.
+/// Returns `{moved, discarded, skipped, edit}` (`edit` only when something changed).
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn overwrite_rules_apply(handle: u32) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let first = session(handle)?;
+        let _guard = first.shared.edit_lock.lock().map_err(err)?;
+        let s = session(handle)?;
+        let inst = &s.profile.instance;
+        let rules = read_rules(inst);
+        let matches = owr::plan(&inst.overwrite_dir, &rules);
+        if matches.is_empty() {
+            return Ok(Json(json!({ "moved": 0, "discarded": 0, "skipped": 0 })));
+        }
+        check_writable(&s)?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let trash = inst
+            .data_dir()
+            .join("trash")
+            .join(format!("overwrite-{stamp}"));
+        let (mut moved, mut discarded, mut skipped) = (0u32, 0u32, 0u32);
+        let mut touched: Vec<String> = Vec::new();
+        for m in &matches {
+            let rule = &rules[m.rule];
+            let dst_base = match rule.action {
+                RuleAction::Discard => trash.clone(),
+                RuleAction::Move => match rule_target(&s, rule) {
+                    Some(name) => {
+                        if !touched.iter().any(|t| t == name) {
+                            touched.push(name.to_string());
+                        }
+                        inst.mod_path(name)
+                    }
+                    None => {
+                        skipped += 1;
+                        continue;
+                    }
+                },
+            };
+            let src = safe_join(&inst.overwrite_dir, &m.path)?;
+            move_merge(&src, &safe_join(&dst_base, &m.path)?).map_err(err)?;
+            match rule.action {
+                RuleAction::Discard => discarded += 1,
+                RuleAction::Move => moved += 1,
+            }
+        }
+        owr::prune_empty_dirs(&inst.overwrite_dir);
+        if moved + discarded == 0 {
+            return Ok(Json(
+                json!({ "moved": 0, "discarded": 0, "skipped": skipped }),
+            ));
+        }
+        let refs: Vec<&str> = touched.iter().map(String::as_str).collect();
+        let new = commit(handle, &s, s.profile.entries(), &refs)?;
+        let edit = crate::edit::result(&new)?;
+        Ok(Json(json!({
+            "moved": moved,
+            "discarded": discarded,
+            "skipped": skipped,
+            "edit": {
+                "count": edit.count,
+                "modCount": edit.mod_count,
+                "activeCount": edit.active_count,
+            },
+        })))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::moved_count;
 
     fn v(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn reads_overwrite_rules_with_defaults() {
+        use striptease_core::overwrite_rules::{OverwriteRule, RuleAction};
+        let r: Vec<OverwriteRule> = serde_json::from_str(
+            r#"[{"pattern":"*.refcache","action":"discard"},
+                {"pattern":"meshes","action":"move","target":"BodySlide Output","enabled":false}]"#,
+        )
+        .unwrap();
+        assert!(r[0].enabled && r[0].target.is_empty() && r[0].action == RuleAction::Discard);
+        assert!(!r[1].enabled && r[1].action == RuleAction::Move);
+        assert!(
+            serde_json::from_str::<OverwriteRule>(r#"{"pattern":"x","action":"copy"}"#).is_err()
+        );
     }
 
     #[test]

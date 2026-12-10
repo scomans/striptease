@@ -8,6 +8,7 @@ pub mod layout;
 pub mod lock;
 pub mod meta;
 pub mod modlist;
+pub mod overwrite_rules;
 pub mod paths;
 pub mod pluginlist;
 pub mod profile;

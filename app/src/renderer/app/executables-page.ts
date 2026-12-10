@@ -146,6 +146,11 @@ const EMPTY: Executable = {
             @if (l.error) {
               <span class="bad">{{ l.error }}</span>
             }
+            @if (l.overwriteRules; as o) {
+              <span class="muted" title="Overwrite rules applied after the program exited">
+                overwrite rules: {{ o.moved }} moved, {{ o.discarded }} discarded
+              </span>
+            }
             <span class="muted mono small">{{ l.log }}</span>
           </div>
         }

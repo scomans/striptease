@@ -898,6 +898,19 @@ export interface OverwriteEntry {
 }
 
 /**
+ * Rules of the instance and which overwrite files each would take right now
+ * (`{rules, matches: [{path, rule}], missingTargets}`).
+ */
+export declare function overwriteRules(handle: number): Json
+
+/**
+ * Applies the rules to the overwrite folder: matching files move into their mod or to
+ * `.striptease/trash/overwrite-<time>/`. Rules whose mod is missing are skipped.
+ * Returns `{moved, discarded, skipped, edit}` (`edit` only when something changed).
+ */
+export declare function overwriteRulesApply(handle: number): Promise<unknown>
+
+/**
  * Moves files or folders (relative paths; empty list = everything) from the overwrite
  * folder into an existing mod.
  */
@@ -1254,6 +1267,9 @@ export declare function setModSort(handle: number, key: string, desc?: boolean |
 
 /** Replaces the tags of a mod (trimmed, deduplicated, empty ones dropped). */
 export declare function setModTags(handle: number, index: number, tags: Array<string>): void
+
+/** Saves the rules of the instance (in `.striptease/`, MO2 ignores it). */
+export declare function setOverwriteRules(handle: number, rules: unknown): void
 
 /** Pins or unpins mods (by full-list index); returns the pinned rows. */
 export declare function setPinned(handle: number, indices: Array<number>, pinned: boolean): Array<ModRow>

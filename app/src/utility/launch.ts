@@ -8,9 +8,11 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Executable, LaunchInfo } from '../shared/backend-api';
+import type { Executable, LaunchInfo, OverwriteRulesResult } from '../shared/backend-api';
+import * as changes from './changes';
 import { native } from './native';
 import { bundledBin, installHelper, stateDir } from './paths';
+import { edited, mcpSession } from './sessions';
 
 const running = new Map<number, LaunchInfo>();
 
@@ -87,6 +89,8 @@ export function launch(dir: string, profile: string, title: string): LaunchInfo 
   child.on('exit', (code) => {
     info.exitCode = code ?? -1;
     setTimeout(() => running.delete(info.pid), 10 * 60_000).unref();
+    // New files went to the overwrite folder: sort them by the instance's rules.
+    if (!upper) void applyOverwriteRules(dir, profile, info);
   });
   child.on('error', (e) => {
     info.exitCode = -1;
@@ -94,6 +98,23 @@ export function launch(dir: string, profile: string, title: string): LaunchInfo 
   });
   child.unref();
   return info;
+}
+
+/**
+ * Applies the overwrite rules after a program exited. Fails quietly while MO2 has the
+ * instance open (the rules can be applied later from the Overwrite page).
+ */
+async function applyOverwriteRules(dir: string, profile: string, info: LaunchInfo): Promise<void> {
+  try {
+    const h = (await mcpSession(dir, profile)).handle;
+    const r = (await native.overwriteRulesApply(h)) as OverwriteRulesResult;
+    if (!r.edit) return;
+    edited(h, r);
+    info.overwriteRules = { moved: r.moved, discarded: r.discarded };
+    changes.markEdited(dir);
+  } catch {
+    // instance not writable or session gone
+  }
 }
 
 /** Programs started in this app session (exited ones stay listed for a while). */

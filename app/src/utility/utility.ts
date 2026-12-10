@@ -3,6 +3,8 @@
 import type { MessagePortMain } from 'electron';
 
 import type {
+  OverwriteRules,
+  OverwriteRulesResult,
   ArchiveInspection,
   CrashSummary,
   BackupInfo,
@@ -214,6 +216,12 @@ const api: BackendApi = {
   overwriteToNewMod: edit(native.overwriteToNewMod),
   overwriteDiscard: edit(native.overwriteDiscard),
   modNames: (h) => native.modNames(h),
+  overwriteRules: (h) => native.overwriteRules(h) as OverwriteRules,
+  setOverwriteRules: (h, rules) => native.setOverwriteRules(h, rules),
+  overwriteRulesApply: async (h) => {
+    const r = (await native.overwriteRulesApply(h)) as OverwriteRulesResult;
+    return r.edit ? edited(h, r) : r;
+  },
 
   downloadsList: (h) => native.downloadsList(h),
   detectDownloadKinds: (h, files) => native.detectDownloadKinds(h, files),

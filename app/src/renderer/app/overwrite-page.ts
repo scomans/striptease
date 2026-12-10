@@ -1,8 +1,9 @@
 // Overwrite folder (PLAN Phase 4): browse what tools wrote there, move it into a mod,
-// make a new mod from it, or discard it (into the instance's trash).
+// make a new mod from it, or discard it (into the instance's trash). Overwrite rules
+// (PLAN Phase 9) do that automatically for known files after a program exits.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
-import type { OverwriteEntry } from '../../shared/backend-api';
+import type { OverwriteEntry, OverwriteRule, OverwriteRules } from '../../shared/backend-api';
 import { Dialogs, validateModName } from './dialogs';
 import { formatSize } from './mod-overlays';
 import { Backend } from './services';
@@ -37,7 +38,69 @@ import { Workspace } from './workspace';
       <button class="st-button" [disabled]="readOnly() || !validTarget() || empty()" (click)="moveToMod()">Move into mod</button>
       <button class="st-button" [disabled]="readOnly() || empty()" (click)="newMod()">New mod from it…</button>
       <button class="st-button danger" [disabled]="readOnly() || empty()" (click)="discard()">Discard…</button>
+      <button class="st-button" [class.active]="rulesOpen()" (click)="rulesOpen.set(!rulesOpen())">Rules ({{ rules().length }})</button>
     </div>
+    @if (rulesOpen()) {
+      <section class="rules" aria-label="Overwrite rules">
+        <p class="muted small">
+          After a program started from here exits, files matching a rule move into its mod or to the trash. The first matching rule wins.
+          Patterns ignore case; <code>*</code> and <code>?</code> match within a name, <code>**</code> any folders; a pattern without
+          <code>/</code> matches a file or folder name anywhere.
+        </p>
+        @for (r of rules(); track $index; let i = $index) {
+          <div class="rule">
+            <input
+              type="checkbox"
+              title="Enabled"
+              [checked]="r.enabled"
+              (change)="patchRule(i, { enabled: $any($event.target).checked })"
+            />
+            <input
+              class="st-input mono pattern"
+              placeholder="Pattern, e.g. *.refcache"
+              [value]="r.pattern"
+              (input)="patchRule(i, { pattern: $any($event.target).value })"
+            />
+            <select class="st-input" [value]="r.action" (change)="patchRule(i, { action: $any($event.target).value })">
+              <option value="move">move into</option>
+              <option value="discard">discard</option>
+            </select>
+            @if (r.action === 'move') {
+              <input
+                class="st-input target"
+                list="st-overwrite-mods"
+                placeholder="Target mod"
+                [class.bad]="!!r.target && !modNames().includes(r.target)"
+                [value]="r.target"
+                (input)="patchRule(i, { target: $any($event.target).value })"
+              />
+            } @else {
+              <span class="target"></span>
+            }
+            <span class="muted small count">{{ dirty() ? '' : matchCount(i) + ' files now' }}</span>
+            <button class="st-button ghost" title="Up" [disabled]="i === 0" (click)="moveRule(i, -1)">↑</button>
+            <button class="st-button ghost" title="Remove" (click)="removeRule(i)">✕</button>
+          </div>
+        }
+        <div class="rule-actions">
+          <button class="st-button" (click)="addRule()">Add rule</button>
+          <select class="st-input" (change)="addPreset($any($event.target).value); $any($event.target).value = ''">
+            <option value="">Add a common rule…</option>
+            @for (p of presets; track p.label) {
+              <option [value]="p.label">{{ p.label }}</option>
+            }
+          </select>
+          <span class="st-spacer"></span>
+          @if (saved()?.missingTargets?.length) {
+            <span class="bad small">Missing target mod: {{ saved()!.missingTargets.join(', ') }}</span>
+          }
+          <button class="st-button" [disabled]="!dirty()" (click)="saveRules()">Save rules</button>
+          <button class="st-button" [disabled]="readOnly() || dirty() || !saved()?.matches?.length" (click)="applyRules()">
+            Apply now ({{ saved()?.matches?.length ?? 0 }})
+          </button>
+        </div>
+      </section>
+    }
     @if (error()) {
       <div class="st-banner msg">
         {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
@@ -168,6 +231,41 @@ import { Workspace } from './workspace';
     .empty {
       padding: var(--st-space-4);
     }
+    .rules {
+      margin: var(--st-space-2) var(--st-space-3) 0;
+      padding: var(--st-space-2) var(--st-space-3);
+      border: 1px solid var(--st-color-border);
+      border-radius: var(--st-radius);
+      display: flex;
+      flex-direction: column;
+      gap: var(--st-space-1);
+    }
+    .rules p {
+      margin: 0 0 var(--st-space-1);
+    }
+    .rule,
+    .rule-actions {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+    }
+    .rule .pattern {
+      flex: 1;
+      min-width: 160px;
+    }
+    .rule .count {
+      width: 80px;
+      text-align: right;
+    }
+    .bad {
+      color: var(--st-color-danger);
+    }
+    input.bad {
+      outline: 1px solid var(--st-color-danger);
+    }
+    .st-button.active {
+      background: var(--st-color-selection);
+    }
   `,
 })
 export class OverwritePage {
@@ -182,6 +280,16 @@ export class OverwritePage {
   readonly error = signal('');
   readonly info = signal('');
   readonly size = formatSize;
+  readonly rulesOpen = signal(false);
+  /** Rules as edited; `saved` is the last state read from the instance. */
+  readonly rules = signal<OverwriteRule[]>([]);
+  readonly saved = signal<OverwriteRules | null>(null);
+  readonly dirty = signal(false);
+  readonly presets: { label: string; rule: OverwriteRule }[] = [
+    { label: 'xEdit reference caches → discard', rule: rule('*.refcache', 'discard') },
+    { label: 'SKSE plugin logs → discard', rule: rule('SKSE/Plugins/**/*.log', 'discard') },
+    { label: 'BodySlide output (meshes) → mod', rule: rule('meshes', 'move', 'BodySlide Output') },
+  ];
   readonly readOnly = computed(() => this.ws.writeStatus()?.readOnly ?? false);
   readonly crumbs = computed(() => {
     const parts = this.path().split('/').filter(Boolean);
@@ -218,6 +326,9 @@ export class OverwritePage {
       }
       this.entries.set(entries);
       this.modNames.set(await b.modNames(s.handle));
+      const rules = await b.overwriteRules(s.handle);
+      this.saved.set(rules);
+      if (!this.dirty()) this.rules.set(rules.rules);
     } catch (e) {
       this.error.set((e as Error).message);
     }
@@ -255,6 +366,75 @@ export class OverwritePage {
     }
   }
 
+  matchCount(rule: number): number {
+    return this.saved()?.matches.filter((m) => m.rule === rule).length ?? 0;
+  }
+
+  patchRule(i: number, p: Partial<OverwriteRule>) {
+    this.rules.update((l) => l.map((r, k) => (k === i ? { ...r, ...p } : r)));
+    this.dirty.set(true);
+  }
+
+  addRule() {
+    this.rules.update((l) => [...l, rule('', 'move', this.target())]);
+    this.dirty.set(true);
+  }
+
+  addPreset(label: string) {
+    const p = this.presets.find((x) => x.label === label);
+    if (!p) return;
+    this.rules.update((l) => [...l, { ...p.rule }]);
+    this.dirty.set(true);
+  }
+
+  moveRule(i: number, by: number) {
+    this.rules.update((l) => {
+      const next = [...l];
+      const [r] = next.splice(i, 1);
+      if (r) next.splice(i + by, 0, r);
+      return next;
+    });
+    this.dirty.set(true);
+  }
+
+  removeRule(i: number) {
+    this.rules.update((l) => l.filter((_, k) => k !== i));
+    this.dirty.set(true);
+  }
+
+  async saveRules() {
+    const s = this.ws.session();
+    if (!s) return;
+    this.error.set('');
+    try {
+      const b = await this.backend.ready;
+      await b.setOverwriteRules(s.handle, this.rules());
+      this.dirty.set(false);
+      const rules = await b.overwriteRules(s.handle);
+      this.saved.set(rules);
+      this.rules.set(rules.rules);
+    } catch (e) {
+      this.error.set((e as Error).message);
+    }
+  }
+
+  async applyRules() {
+    const s = this.ws.session();
+    if (!s) return;
+    this.error.set('');
+    try {
+      const r = await (await this.backend.ready).overwriteRulesApply(s.handle);
+      this.ws.afterEdit(r.edit);
+      const skipped = r.skipped ? `, ${r.skipped} skipped (missing target mod)` : '';
+      this.info.set(`Rules applied: ${r.moved} moved, ${r.discarded} discarded${skipped}.`);
+      setTimeout(() => this.info.set(''), 5000);
+      if (!r.edit) void this.reload();
+    } catch (e) {
+      this.error.set((e as Error).message);
+      void this.ws.pollWriteStatus();
+    }
+  }
+
   async moveToMod() {
     const mod = this.target();
     const paths = this.scope();
@@ -279,4 +459,8 @@ export class OverwritePage {
     const paths = this.scope();
     await this.run(async (h) => (await this.backend.ready).overwriteDiscard(h, paths), 'Moved to the trash.');
   }
+}
+
+function rule(pattern: string, action: OverwriteRule['action'], target = ''): OverwriteRule {
+  return { pattern, action, target, enabled: true };
 }

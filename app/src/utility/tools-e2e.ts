@@ -17,6 +17,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type {
   Executable,
   NexusIdCandidates,
+  OverwriteRules,
+  OverwriteRulesResult,
   PluginDetails,
   PluginStatus,
   ToolArchive,
@@ -263,6 +265,46 @@ async function main() {
     baseMeta,
   );
   check('no candidates left', !(native.nexusIdCandidates(ui.handle) as NexusIdCandidates).candidates.some((c) => c.mod === 'Base'));
+
+  // Overwrite rules: pattern → mod or trash, first match wins, missing mods are skipped.
+  const ow = join(dir, 'overwrite');
+  write(join(ow, 'SSEEdit Cache', 'y.refcache'), 'cache');
+  write(join(ow, 'meshes', 'actors', 'body.nif'), 'NIF body');
+  write(join(ow, 'notes', 'todo.txt'), 'todo');
+  write(join(ow, 'SKSE', 'Plugins', 'keep.ini'), 'ini');
+  let badRules = false;
+  try {
+    native.setOverwriteRules(ui.handle, [{ pattern: 'x', action: 'move', target: '', enabled: true }]);
+  } catch {
+    badRules = true;
+  }
+  check('move rule without a target refused', badRules);
+  native.setOverwriteRules(ui.handle, [
+    { pattern: '*.refcache', action: 'discard', target: '', enabled: true },
+    { pattern: 'meshes', action: 'move', target: 'loose', enabled: true },
+    { pattern: 'notes/*.txt', action: 'move', target: 'Missing Mod', enabled: true },
+    { pattern: '*', action: 'discard', target: '', enabled: false },
+  ]);
+  const owr = native.overwriteRules(ui.handle) as OverwriteRules;
+  check(
+    'overwrite rules preview',
+    owr.matches.map((m) => `${m.path}:${m.rule}`).join() === 'SSEEdit Cache/y.refcache:0,meshes/actors/body.nif:1,notes/todo.txt:2' &&
+      owr.missingTargets.join() === 'Missing Mod',
+    owr,
+  );
+  const applied = (await native.overwriteRulesApply(ui.handle)) as OverwriteRulesResult;
+  check('overwrite rules applied', applied.moved === 1 && applied.discarded === 1 && applied.skipped === 1 && !!applied.edit, applied);
+  check(
+    'files sorted, empty folders gone',
+    read(join(mods, 'Loose', 'meshes', 'actors', 'body.nif'))?.toString() === 'NIF body' &&
+      !existsSync(join(ow, 'meshes')) &&
+      !existsSync(join(ow, 'SSEEdit Cache')) &&
+      existsSync(join(ow, 'notes', 'todo.txt')) &&
+      existsSync(join(ow, 'SKSE', 'Plugins', 'keep.ini')),
+  );
+  await native.dataOpen(ui.handle);
+  const providers = native.dataProviders(ui.handle, 'meshes/actors/body.nif');
+  check('moved file comes from its mod in the data tree', providers.map((p) => p.name).join() === 'Loose', providers);
 
   // Installing a tool from its downloaded archive (tools folder, Run page).
   const dyn = join(root, 'DynDOLOD 3.00-68518-3-00.zip');
