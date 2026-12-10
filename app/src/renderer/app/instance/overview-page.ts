@@ -26,6 +26,8 @@ interface Attention {
 /** Slots of the load order: 254 full plugins, 4096 light ones (not in VR). */
 const FULL_SLOTS = 254;
 const LIGHT_SLOTS = 4096;
+/** Game 1.6.1130 introduced header 1.71: light plugins may use object ids 0x000–0xFFF instead of 0x800–0xFFF. */
+const ESL_WIDE_RANGE_FROM = [1, 6, 1130];
 
 const TILES: StateTile[] = [
   { flag: ModFlag.SkseBroken, label: 'SKSE plugin broken', hint: 'Does not load on the installed game', tone: 'danger' },
@@ -164,6 +166,10 @@ const EXPLORE: { page: Page; label: string; hint: string }[] = [
               </div>
             }
             <dl>
+              @if (!a.skse.vr) {
+                <dt>Light plugin size</dt>
+                <dd [title]="eslRange().hint">{{ eslRange().text }}</dd>
+              }
               <dt>Problems</dt>
               <dd [class.bad]="a.plugins.withProblems > 0">{{ a.plugins.withProblems }}</dd>
               <dt>Record conflicts</dt>
@@ -791,6 +797,25 @@ export class OverviewPage {
 
   count(flag: number): number {
     return flagCount(this.ws.analysis()?.flagCounts ?? [], flag);
+  }
+
+  /** Records a light plugin may hold; depends on the installed game version. */
+  readonly eslRange = computed(() => {
+    const parts = (this.ws.analysis()?.skse.gameRuntime ?? '').split('.').map(Number);
+    const known = parts.length >= 3 && parts.every((n) => Number.isFinite(n));
+    const wide = known && this.atLeast(parts, ESL_WIDE_RANGE_FROM);
+    if (!known) return { text: 'depends on game version', hint: 'The game version is unknown' };
+    return wide
+      ? { text: '4,096 records (0x000–0xFFF)', hint: 'Game 1.6.1130 and newer, plugin header 1.71' }
+      : { text: '2,048 records (0x800–0xFFF)', hint: 'Games before 1.6.1130 only accept object ids from 0x800' };
+  });
+
+  private atLeast(version: number[], min: number[]): boolean {
+    for (const [i, m] of min.entries()) {
+      const v = version[i] ?? 0;
+      if (v !== m) return v > m;
+    }
+    return true;
   }
 
   pct(n: number, max: number): number {
