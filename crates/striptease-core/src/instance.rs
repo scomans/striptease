@@ -9,7 +9,7 @@ use crate::categories::{self, Category};
 use crate::fsutil::write_atomic;
 use crate::modlist::{self, ModEntry};
 use crate::paths::{from_mo2, to_mo2};
-use crate::qtini::{QtIni, QtIniWriter};
+use crate::qtini::{IniEdit, QtIni, QtIniWriter};
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstanceError {
@@ -29,7 +29,7 @@ pub enum InstanceError {
     },
 }
 
-fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> InstanceError + '_ {
+pub(crate) fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> InstanceError + '_ {
     move |source| InstanceError::Io {
         path: path.to_path_buf(),
         source,
@@ -198,6 +198,17 @@ impl Instance {
         })?;
         self.executables = exes.to_vec();
         Ok(())
+    }
+
+    /// Applies an edit to `ModOrganizer.ini`, keeping all other lines.
+    pub fn edit_ini(&self, f: impl FnOnce(&mut IniEdit)) -> Result<(), InstanceError> {
+        let path = self.root.join("ModOrganizer.ini");
+        let text = fs::read(&path)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .map_err(io_err(&path))?;
+        let mut edit = IniEdit::new(&text);
+        f(&mut edit);
+        write_atomic(&path, edit.finish().as_bytes()).map_err(io_err(&path))
     }
 
     pub fn mod_path(&self, name: &str) -> PathBuf {

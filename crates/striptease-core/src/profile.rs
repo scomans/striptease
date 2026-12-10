@@ -8,16 +8,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::fsutil::write_atomic;
-use crate::instance::{Instance, InstanceError};
+use crate::instance::{Instance, InstanceError, io_err};
 use crate::modlist::{self, EntryState, MO2_HEADER};
 use crate::qtini::{IniEdit, QtIni};
-
-fn io_err(path: &Path) -> impl FnOnce(io::Error) -> InstanceError + '_ {
-    move |source| InstanceError::Io {
-        path: path.to_path_buf(),
-        source,
-    }
-}
 
 /// Per-profile options from `settings.ini`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -179,17 +172,6 @@ impl Instance {
         })?;
         self.selected_profile = Some(name.to_string());
         Ok(())
-    }
-
-    /// Applies an edit to `ModOrganizer.ini`, keeping all other lines.
-    pub fn edit_ini(&self, f: impl FnOnce(&mut IniEdit)) -> Result<(), InstanceError> {
-        let path = self.root.join("ModOrganizer.ini");
-        let text = fs::read(&path)
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .map_err(io_err(&path))?;
-        let mut edit = IniEdit::new(&text);
-        f(&mut edit);
-        write_atomic(&path, edit.finish().as_bytes()).map_err(io_err(&path))
     }
 
     pub fn profile_settings(&self, name: &str) -> ProfileSettings {
