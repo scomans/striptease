@@ -115,6 +115,8 @@ pub struct ModNexusFields {
     pub version: Option<String>,
     /// `Some("")` clears the ignored version.
     pub ignored_version: Option<String>,
+    /// The mod's web page (`url`); `Some("")` clears it.
+    pub url: Option<String>,
 }
 
 /// Seconds since 1970 → `2026-12-06T12:00:00Z` (what Qt's `Qt::ISODate` writes).
@@ -157,6 +159,9 @@ pub fn write_mod_fields(mod_dir: &Path, f: &ModNexusFields) -> Result<()> {
     }
     if let Some(v) = &f.ignored_version {
         e.set("General", "ignoredVersion", v);
+    }
+    if let Some(v) = &f.url {
+        e.set("General", "url", v);
     }
     if let Some(v) = &f.last_query {
         e.set("General", "lastNexusQuery", v);

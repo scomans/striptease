@@ -5,7 +5,7 @@
 // hands the judgement to the AI CLI (/update-mods), which proposes a change set.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 
-import type { ModUpdate, NexusIdCandidates, UpdateCheckResult, UpdateRisk } from '../../../shared/backend-api';
+import type { GithubCheckResult, ModUpdate, NexusIdCandidates, UpdateCheckResult, UpdateRisk } from '../../../shared/backend-api';
 import { Installer } from '../downloads/install-ui';
 import { ModUpdates } from './mod-updates';
 import { SafeHtmlPipe } from '../shell/safe-html';
@@ -60,6 +60,14 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       >
         Check all
       </button>
+      <button
+        class="st-button ghost"
+        [disabled]="checking() || githubChecking()"
+        title="Mods whose web page is a GitHub repository: compare with the newest release (no login)"
+        (click)="checkGithub()"
+      >
+        {{ githubChecking() ? 'Checking GitHub…' : 'Check GitHub mods' }}
+      </button>
       <span class="muted small">{{ summary() }}</span>
       <span class="st-spacer"></span>
       <button class="st-button st-claude" [disabled]="!mods().length" (click)="ws.runInTerminal('/update-mods')">Plan with Claude</button>
@@ -67,6 +75,17 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
         Update {{ selected().size || '' }} selected
       </button>
     </div>
+    @if (github(); as g) {
+      <div class="github muted small">
+        GitHub: {{ g.checked }} of {{ g.repos }} repositories checked, {{ g.updates.length }} update(s).
+        @for (u of g.updates; track u.mod) {
+          <button class="st-button ghost" [title]="u.url" (click)="openRelease(u.url)">{{ u.mod }} {{ u.version }} → {{ u.newest }}</button>
+        }
+        @for (e of g.errors; track e.mod) {
+          <span class="bad" [title]="e.error">{{ e.mod }}: {{ e.error }}</span>
+        }
+      </div>
+    }
     @if (all().length) {
       <div class="filters">
         <span class="muted small">Show</span>
@@ -668,6 +687,8 @@ export class UpdatesPage {
   readonly checking = signal(false);
   readonly progress = signal('');
   readonly lastCheck = signal<UpdateCheckResult | null>(null);
+  readonly githubChecking = signal(false);
+  readonly github = signal<GithubCheckResult | null>(null);
   readonly error = signal('');
   readonly updater = inject(ModUpdates);
   readonly busy = this.updater.busy;
@@ -816,6 +837,25 @@ export class UpdatesPage {
       this.progress.set('');
       void this.nexus.refresh();
     }
+  }
+
+  async checkGithub() {
+    const h = this.handle();
+    if (h === undefined || this.githubChecking()) return;
+    this.githubChecking.set(true);
+    this.error.set('');
+    try {
+      this.github.set(await (await this.backend.ready).githubCheckUpdates(h));
+      await this.ws.refreshCounts();
+    } catch (e) {
+      this.error.set(e instanceof Error ? e.message : String(e));
+    } finally {
+      this.githubChecking.set(false);
+    }
+  }
+
+  openRelease(url: string) {
+    void this.trpc.openExternal.mutate(url).catch((e: Error) => this.error.set(e.message));
   }
 
   setFilter(patch: Partial<UpdateFilter>) {

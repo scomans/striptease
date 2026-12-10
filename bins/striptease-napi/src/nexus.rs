@@ -860,6 +860,103 @@ pub fn nexus_ids_fill(handle: u32, indices: Vec<u32>) -> AsyncTask<Job<u32>> {
     })
 }
 
+/// Sets the web page of a mod from outside Nexus (`url` in `meta.ini`); empty clears it.
+/// Only `http(s)` addresses are accepted.
+#[napi(ts_return_type = "Promise<void>")]
+pub fn set_mod_source_url(handle: u32, index: u32, url: String) -> AsyncTask<Job<()>> {
+    Job::new(move || {
+        let url = url.trim().to_string();
+        if !url.is_empty() && !(url.starts_with("https://") || url.starts_with("http://")) {
+            return Err(err("the address must start with https:// or http://"));
+        }
+        let first = session(handle)?;
+        let _guard = first.shared.serialize_edits()?;
+        let s = session(handle)?;
+        let names = indices_names(&s, &[index]);
+        let Some((_, name)) = names.into_iter().next() else {
+            return Err(err("not a mod"));
+        };
+        write_mod_fields(
+            &s.profile.instance.mod_path(&name),
+            &ModNexusFields {
+                url: Some(url),
+                ..Default::default()
+            },
+        )
+        .map_err(err)?;
+        reload_meta(handle, &s, &[name.as_str()])?;
+        Ok(())
+    })
+}
+
+/// Checks the mods whose web page (`url` in `meta.ini`) is a GitHub repository for a newer
+/// release (PLAN Phase 9, own source URL). No login; the newest release tag goes to
+/// `newestVersion`, so the mod shows up with the other updates. Returns
+/// `{ repos, checked, updates: [{ mod, version, newest, url }], errors }`.
+#[napi(ts_return_type = "Promise<any>")]
+pub fn github_check_updates(handle: u32) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let first = session(handle)?;
+        let _guard = first.shared.serialize_edits()?;
+        let s = session(handle)?;
+        let cfg = ClientConfig::default();
+        let mut repos = 0;
+        let mut touched = Vec::new();
+        let mut updates = Vec::new();
+        let mut errors = Vec::new();
+        // Mods of one repository share a single request.
+        let mut cache: HashMap<
+            (String, String),
+            Result<Option<striptease_nexus::github::Release>, String>,
+        > = HashMap::new();
+        for m in s.profile.mods.iter().filter(|m| !m.is_separator) {
+            let Some(repo) = striptease_nexus::github::parse_repo(&m.meta.url) else {
+                continue;
+            };
+            repos += 1;
+            let answer = cache.entry(repo.clone()).or_insert_with(|| {
+                striptease_nexus::github::latest_release(&cfg, &repo.0, &repo.1)
+            });
+            match answer {
+                Ok(Some(rel)) => {
+                    write_mod_fields(
+                        &s.profile.instance.mod_path(&m.name),
+                        &ModNexusFields {
+                            newest_version: Some(rel.version()),
+                            last_query: Some(striptease_nexus::meta::iso_time(now())),
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(err)?;
+                    touched.push(m.name.clone());
+                    if striptease_core::version::is_newer(&rel.version(), &m.meta.version) {
+                        updates.push(json!({
+                            "mod": m.name,
+                            "version": m.meta.version,
+                            "newest": rel.version(),
+                            "url": rel.html_url,
+                        }));
+                    }
+                }
+                Ok(None) => {
+                    errors.push(json!({ "mod": m.name, "error": "the repository has no release" }));
+                }
+                Err(e) => errors.push(json!({ "mod": m.name, "error": e })),
+            }
+        }
+        if !touched.is_empty() {
+            let refs: Vec<&str> = touched.iter().map(String::as_str).collect();
+            reload_meta(handle, &s, &refs)?;
+        }
+        Ok(Json(json!({
+            "repos": repos,
+            "checked": touched.len(),
+            "updates": updates,
+            "errors": errors,
+        })))
+    })
+}
+
 /// Ignores the current Nexus version of the mods (`ignore`), or resets that.
 #[napi(ts_return_type = "Promise<number>")]
 pub fn nexus_ignore_update(handle: u32, indices: Vec<u32>, ignore: bool) -> AsyncTask<Job<u32>> {

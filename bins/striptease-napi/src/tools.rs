@@ -1538,6 +1538,48 @@ pub fn freeze_report(handle: u32) -> napi::Result<Json> {
     Ok(Json(v))
 }
 
+/// Names (lower case) of the plugins `plugins.txt` of a profile enables.
+fn enabled_plugins(inst: &striptease_core::Instance, profile: &str) -> Vec<String> {
+    let (text, _) = inst.plugin_files(profile);
+    striptease_core::pluginlist::parse_plugins_txt(&text.unwrap_or_default())
+        .into_iter()
+        .filter(|(_, active)| *active)
+        .map(|(name, _)| name.to_lowercase())
+        .collect()
+}
+
+/// Plugins `plugins.txt` enables (lower case), read before a program starts.
+#[napi(catch_unwind)]
+pub fn active_plugins(dir: String, profile: String) -> napi::Result<Vec<String>> {
+    let inst = striptease_core::Instance::open(&dir).map_err(err)?;
+    Ok(enabled_plugins(&inst, &profile))
+}
+
+/// Plugins of `before` (from [`active_plugins`]) that `plugins.txt` no longer enables,
+/// with the mod providing each (PLAN Phase 9, Load Order Detective): something switched
+/// them off while the program ran.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn plugins_switched_off(handle: u32, before: Vec<String>) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let p = &s.profile;
+    let now: HashSet<String> = enabled_plugins(&p.instance, &p.profile)
+        .into_iter()
+        .collect();
+    let inputs = plugin_files(p);
+    let off: Vec<Value> = before
+        .iter()
+        .filter(|n| !now.contains(*n))
+        .map(|n| {
+            let origin = inputs
+                .iter()
+                .find(|i| i.name.eq_ignore_ascii_case(n))
+                .map(|i| i.origin.clone().unwrap_or_else(|| "game".into()));
+            json!({ "plugin": n, "mod": origin })
+        })
+        .collect();
+    Ok(Json(json!(off)))
+}
+
 /// The tree node a crash log's mesh or texture path points at (logs often leave out the
 /// `meshes/` or `textures/` folder).
 pub(crate) fn resolve_log_asset(

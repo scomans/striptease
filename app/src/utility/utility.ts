@@ -45,6 +45,7 @@ import type {
   NexusStatus,
   NxmHandlerStatus,
   QueueItem,
+  GithubCheckResult,
   UpdateCheckResult,
   ToolArchive,
   ToolCandidates,
@@ -265,6 +266,8 @@ const api: BackendApi = {
   nexusUpdates: async (h, all) => (await native.nexusUpdates(h, all)) as { game: string; mods: ModUpdate[] },
   nexusIgnoreUpdate: (h, indices, ignore) => native.nexusIgnoreUpdate(h, indices, ignore),
   nexusIdCandidates: (h) => native.nexusIdCandidates(h) as NexusIdCandidates,
+  githubCheckUpdates: async (h) => (await native.githubCheckUpdates(h)) as GithubCheckResult,
+  setModSourceUrl: (h, index, url) => edited(h, native.setModSourceUrl(h, index, url)),
   nexusIdsFill: (h, indices) => edited(h, native.nexusIdsFill(h, indices)),
   nexusFixVersions: async (h, indices) =>
     (await native.nexusFixVersions(h, indices)) as { changed: { mod: string; from: string; to: string }[]; unknown: string[] },

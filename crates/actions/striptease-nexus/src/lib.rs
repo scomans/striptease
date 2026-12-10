@@ -13,6 +13,7 @@
 //! - [`meta`]: MO2's `.meta` files for downloads and the Nexus fields of `meta.ini`.
 
 pub mod api;
+pub mod github;
 pub mod keystore;
 pub mod meta;
 pub mod nxm;

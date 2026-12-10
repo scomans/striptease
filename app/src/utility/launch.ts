@@ -75,12 +75,14 @@ export function launch(dir: string, profile: string, title: string): LaunchInfo 
   const child = spawn(bin, args, { detached: true, stdio: ['ignore', fd, fd], windowsHide: true });
   closeSync(fd);
   const info: LaunchInfo = { pid: child.pid ?? 0, title, profile, log, startedAt: Date.now(), exitCode: null };
+  const pluginsBefore = activePlugins(dir, profile);
   running.set(info.pid, info);
   child.on('exit', (code) => {
     info.exitCode = code ?? -1;
     setTimeout(() => running.delete(info.pid), 10 * 60_000).unref();
     // New files went to the overwrite folder: sort them by the instance's rules.
     if (!upper) void applyOverwriteRules(dir, profile, info);
+    void checkPlugins(dir, profile, pluginsBefore, info);
   });
   child.on('error', (e) => {
     info.exitCode = -1;
@@ -88,6 +90,29 @@ export function launch(dir: string, profile: string, title: string): LaunchInfo 
   });
   child.unref();
   return info;
+}
+
+function activePlugins(dir: string, profile: string): string[] {
+  try {
+    return native.activePlugins(dir, profile);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Load Order Detective: reports plugins that were enabled when the program started and
+ * are not any more (something, e.g. the game's own plugin list repair, switched them off).
+ */
+async function checkPlugins(dir: string, profile: string, before: string[], info: LaunchInfo): Promise<void> {
+  if (!before.length) return;
+  try {
+    const h = (await mcpSession(dir, profile)).handle;
+    const off = native.pluginsSwitchedOff(h, before) as { plugin: string; mod: string | null }[];
+    if (off.length) info.pluginsSwitchedOff = off;
+  } catch {
+    // session gone or profile unreadable
+  }
 }
 
 /**

@@ -821,6 +821,30 @@ export declare function nexusIdCandidates(handle: number): any
  */
 export declare function nexusIdsFill(handle: number, indices: Array<number>): Promise<number>
 
+/** Plugins `plugins.txt` enables (lower case), read before a program starts. */
+export declare function activePlugins(dir: string, profile: string): Array<string>
+
+/**
+ * Plugins of `before` (from [`active_plugins`]) that `plugins.txt` no longer enables,
+ * with the mod providing each (PLAN Phase 9, Load Order Detective): something switched
+ * them off while the program ran.
+ */
+export declare function pluginsSwitchedOff(handle: number, before: Array<string>): unknown
+
+/**
+ * Checks the mods whose web page (`url` in `meta.ini`) is a GitHub repository for a newer
+ * release (PLAN Phase 9, own source URL). No login; the newest release tag goes to
+ * `newestVersion`, so the mod shows up with the other updates. Returns
+ * `{ repos, checked, updates: [{ mod, version, newest, url }], errors }`.
+ */
+export declare function githubCheckUpdates(handle: number): Promise<any>
+
+/**
+ * Sets the web page of a mod from outside Nexus (`url` in `meta.ini`); empty clears it.
+ * Only `http(s)` addresses are accepted.
+ */
+export declare function setModSourceUrl(handle: number, index: number, url: string): Promise<void>
+
 /** Ignores the current Nexus version of the mods (`ignore`), or resets that. */
 export declare function nexusIgnoreUpdate(handle: number, indices: Array<number>, ignore: boolean): Promise<number>
 

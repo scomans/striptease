@@ -591,6 +591,13 @@ export interface LogFileInfo {
 }
 
 /** A program started by the app. */
+export interface GithubCheckResult {
+  repos: number;
+  checked: number;
+  updates: { mod: string; version: string; newest: string; url: string }[];
+  errors: { mod: string; error: string }[];
+}
+
 export interface LaunchInfo {
   pid: number;
   title: string;
@@ -602,6 +609,8 @@ export interface LaunchInfo {
   error?: string;
   /** Files the overwrite rules sorted out after the program exited. */
   overwriteRules?: { moved: number; discarded: number };
+  /** Plugins that were enabled at the start and are not in `plugins.txt` any more. */
+  pluginsSwitchedOff?: { plugin: string; mod: string | null }[];
 }
 
 /** Data for the hover card of a mod. */
@@ -1374,6 +1383,10 @@ export type BackendApi = {
   /** Mods without a Nexus ID and those whose archive name gives one. */
   nexusIdCandidates(handle: number): NexusIdCandidates;
   /** Writes the Nexus ID read from the archive name into the mods' meta.ini; returns how many. */
+  /** Newest GitHub release of the mods whose web page is a GitHub repository. */
+  githubCheckUpdates(handle: number): Promise<GithubCheckResult>;
+  /** Sets the web page of a mod from outside Nexus (`url` in `meta.ini`); empty clears it. */
+  setModSourceUrl(handle: number, index: number, url: string): Promise<void>;
   nexusIdsFill(handle: number, indices: number[]): Promise<number>;
   nexusFixVersions(handle: number, indices: number[]): Promise<{ changed: { mod: string; from: string; to: string }[]; unknown: string[] }>;
   nexusEndorse(handle: number, index: number, endorse: boolean): Promise<string>;

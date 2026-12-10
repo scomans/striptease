@@ -151,6 +151,9 @@ const EMPTY: Executable = {
                 overwrite rules: {{ o.moved }} moved, {{ o.discarded }} discarded
               </span>
             }
+            @if (l.pluginsSwitchedOff; as off) {
+              <span class="bad" [title]="switchedOffText(off)">{{ off.length }} plugins were switched off while it ran</span>
+            }
             <span class="muted mono small">{{ l.log }}</span>
           </div>
         }
@@ -313,6 +316,10 @@ export class ExecutablesPage {
 
   private async refreshLaunches() {
     this.launches.set(await (await this.backend.ready).launches());
+  }
+
+  switchedOffText(off: NonNullable<LaunchInfo['pluginsSwitchedOff']>): string {
+    return off.map((o) => (o.mod ? `${o.plugin} (${o.mod})` : o.plugin)).join('\n');
   }
 
   patch(p: Partial<Executable>) {

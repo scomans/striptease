@@ -102,7 +102,7 @@ fn tls() -> ureq::tls::TlsConfig {
 }
 
 /// Agent for API calls: no redirects, status codes handled by us.
-fn api_agent(cfg: &ClientConfig) -> Agent {
+pub(crate) fn api_agent(cfg: &ClientConfig) -> Agent {
     Agent::config_builder()
         .tls_config(tls())
         .user_agent(cfg.user_agent())

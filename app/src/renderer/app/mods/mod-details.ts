@@ -174,9 +174,21 @@ const THUMBS = 60;
           <dt>Web page</dt>
           <dd class="mono">{{ d.meta.url || nexusUrl(d) || '—' }}</dd>
         </dl>
+        <label class="source-url"
+          >Source page (for mods outside Nexus)
+          <input
+            class="st-input"
+            placeholder="https://…"
+            [disabled]="readOnly()"
+            [value]="d.meta.url.startsWith('https://www.nexusmods.com/') ? '' : d.meta.url"
+            (change)="saveSourceUrl(d, $any($event.target).value)"
+          />
+        </label>
         <p>
           @if (nexusUrl(d); as url) {
             <button class="st-button" (click)="openUrl(url)">Open the Nexus page</button>
+          } @else if (d.meta.url) {
+            <button class="st-button" (click)="openUrl(d.meta.url)">Open the source page</button>
           }
           @if (d.meta.nexusId) {
             <st-endorse [modId]="d.meta.nexusId" [name]="d.name" />
@@ -477,6 +489,12 @@ const THUMBS = 60;
     }
     .mo2-notes {
       white-space: pre-wrap;
+    }
+    .source-url {
+      display: flex;
+      flex-direction: column;
+      gap: var(--st-space-1);
+      margin-top: var(--st-space-2);
     }
     .nexus {
       display: grid;
@@ -954,6 +972,13 @@ export class ModDetailsPanel {
 
   isBroken(state: string): boolean {
     return state === 'Incompatible' || state === 'MissingAddressLibrary' || state === 'Error';
+  }
+
+  async saveSourceUrl(d: ModDetails, url: string) {
+    await this.ws.edit(async () => {
+      await (await this.backend.ready).setModSourceUrl(this.handle(), d.index, url);
+      return true;
+    });
   }
 
   async saveNotes(d: ModDetails, notes: string) {
