@@ -1222,8 +1222,9 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       title: 'Crash log summary',
       description:
         'Summary of a crash log (default: the newest): exception, modules in the probable call stack with the mod ' +
-        'that provides each DLL (game/system modules last), plugins mentioned near the crash with their mods, and ' +
-        'the first call stack lines.',
+        'that provides each DLL (game/system modules last), plugins mentioned near the crash with their mods, ' +
+        'meshes and textures it names (files: the mod that wins each and the mods it overrides; missingFiles: ' +
+        'named but not in the instance), and the first call stack lines.',
       inputSchema: { instanceDir, profile, name: z.string().optional() },
     },
     tool(async ({ instanceDir, profile, name }) => {

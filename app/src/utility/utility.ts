@@ -292,8 +292,8 @@ const api: BackendApi = {
   downloadsHide: (h, files, hidden) => native.downloadsHide(h, files, hidden),
   downloadsDelete: async (h, files, includeFomod) =>
     (await native.downloadsDelete(h, files, includeFomod)) as { deleted: string[]; skipped: { file: string; reason: string }[] },
-  downloadsCleanupPreview: async (h) =>
-    (await native.downloadsCleanupPreview(h)) as { files: string[]; kept: { file: string; reason: string }[]; bytes: number },
+  downloadsCleanupPreview: async (h, removedOnly) =>
+    (await native.downloadsCleanupPreview(h, removedOnly)) as { files: string[]; kept: { file: string; reason: string }[]; bytes: number },
 
   aiState: (dir) => changes.state(dir),
   aiWait: (since, timeoutMs) => events.waitEvents(since, timeoutMs),
@@ -346,6 +346,7 @@ const api: BackendApi = {
   writeModFile: (h, i, path, text) => native.writeModFile(h, i, path, text),
   setFilesHidden: edit(native.setFilesHidden),
   savesList: (h) => native.savesList(h),
+  savesDeleteOrphanedCoSaves: (h) => native.savesDeleteOrphanedCoSaves(h),
   saveDetails: (h, file) => native.saveDetails(h, file),
   categoriesList: (h) => native.categoriesList(h),
   modCategories: (h, i) => native.modCategories(h, i),

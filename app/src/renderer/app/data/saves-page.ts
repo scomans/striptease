@@ -56,6 +56,9 @@ interface SaveHeaderView {
           {{ visible().length }} saves · {{ l.local ? 'profile saves' : 'shared save folder' }}
           @if (l.orphanedCoSaves) {
             · <span title="SKSE co-saves (.skse) without their save">{{ l.orphanedCoSaves }} orphaned co-saves</span>
+            <button class="st-button ghost" [disabled]="readOnly()" title="Move the orphaned co-saves to the trash" (click)="deleteOrphans()">
+              Delete
+            </button>
           }
         </span>
         @if (l.dir) {
@@ -391,6 +394,17 @@ export class SavesPage {
       this.error.set((e as Error).message);
     } finally {
       this.loading.set(false);
+    }
+  }
+
+  async deleteOrphans() {
+    const s = this.ws.session();
+    if (!s) return;
+    try {
+      await (await this.backend.ready).savesDeleteOrphanedCoSaves(s.handle);
+      await this.load();
+    } catch (e) {
+      this.error.set((e as Error).message);
     }
   }
 

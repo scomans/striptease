@@ -1528,8 +1528,10 @@ pub fn downloads_delete(
 
 /// Downloads a cleanup would delete: installed ones (a mod of this profile came from
 /// it, or MO2 marked it installed) that are neither protected nor FOMOD archives.
+/// With `removed_only`, only those whose mod is gone: marked installed, but no mod of
+/// the profile lists them as its installation file any more.
 #[napi(ts_return_type = "Promise<any>")]
-pub fn downloads_cleanup_preview(handle: u32) -> AsyncTask<Job<Json>> {
+pub fn downloads_cleanup_preview(handle: u32, removed_only: bool) -> AsyncTask<Job<Json>> {
     Job::new(move || {
         let s = session(handle)?;
         let dir = s.profile.instance.downloads_dir.clone();
@@ -1561,7 +1563,13 @@ pub fn downloads_cleanup_preview(handle: u32) -> AsyncTask<Job<Json>> {
                 }
                 let name = e.file_name().to_string_lossy().into_owned();
                 let meta = DownloadMeta::read(&p).unwrap_or_default();
-                if !(installed.contains(&name.to_lowercase()) || meta.installed) {
+                let has_mod = installed.contains(&name.to_lowercase());
+                let wanted = if removed_only {
+                    meta.installed && !has_mod
+                } else {
+                    has_mod || meta.installed
+                };
+                if !wanted {
                     continue;
                 }
                 if store.is_protected(&name) {

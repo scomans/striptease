@@ -1413,7 +1413,7 @@ export type BackendApi = {
     files: string[],
     includeFomod: boolean,
   ): Promise<{ deleted: string[]; skipped: { file: string; reason: string }[] }>;
-  downloadsCleanupPreview(handle: number): Promise<{ files: string[]; kept: { file: string; reason: string }[]; bytes: number }>;
+  downloadsCleanupPreview(handle: number, removedOnly: boolean): Promise<{ files: string[]; kept: { file: string; reason: string }[]; bytes: number }>;
 
   // Change sets, AI questions, autonomy (PLAN 4.6.6, 4.6.7). By instance folder: change
   // sets belong to the instance and name their profile.
@@ -1477,6 +1477,8 @@ export type BackendApi = {
   writeModFile(handle: number, index: number, path: string, text: string): Promise<void>;
   setFilesHidden(handle: number, index: number, paths: string[], hidden: boolean): Promise<N.EditResult>;
   savesList(handle: number): Promise<N.SaveList>;
+  /** Moves the profile's orphaned SKSE co-saves to the trash; returns how many. */
+  savesDeleteOrphanedCoSaves(handle: number): Promise<number>;
   saveDetails(handle: number, file: string): Promise<N.SaveDetails>;
   categoriesList(handle: number): N.CategoryRow[];
   modCategories(handle: number, index: number): number[];

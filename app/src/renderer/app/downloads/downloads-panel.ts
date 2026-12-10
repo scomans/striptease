@@ -109,8 +109,16 @@ const KIND_BADGE: Record<string, { title: string }> = {
       }
       <span class="st-spacer"></span>
       <button class="st-button ghost" title="Download tags" (click)="manageTags()">🏷</button>
-      <button class="st-button ghost" title="Clean up installed downloads (to the trash)" [disabled]="readOnly()" (click)="cleanup()">
+      <button class="st-button ghost" title="Clean up installed downloads (to the trash)" [disabled]="readOnly()" (click)="cleanup(false)">
         🧹
+      </button>
+      <button
+        class="st-button ghost"
+        title="Clean up downloads whose mod no longer exists (to the trash)"
+        [disabled]="readOnly()"
+        (click)="cleanup(true)"
+      >
+        🗑
       </button>
       <button class="st-button ghost" title="Reload" (click)="reload()">↻</button>
       <button class="st-button ghost" title="Close" (click)="actions().closed()">✕</button>
@@ -781,13 +789,16 @@ export class DownloadsPanel {
     await this.reload();
   }
 
-  /** Deletes installed downloads (not protected, not FOMOD) after a preview. */
-  async cleanup() {
+  /**
+   * Deletes installed downloads (not protected, not FOMOD) after a preview; with
+   * `removedOnly` just those whose mod was deleted.
+   */
+  async cleanup(removedOnly: boolean) {
     const api = await this.backend.ready;
-    const p = await api.downloadsCleanupPreview(this.handle());
+    const p = await api.downloadsCleanupPreview(this.handle(), removedOnly);
     const { DeleteDownloadsDialog } = await import('./download-dialogs');
     const r = await this.dialogs.open<{ includeFomod: boolean }, DeleteData>(DeleteDownloadsDialog, {
-      title: 'Clean up installed downloads',
+      title: removedOnly ? 'Clean up downloads of removed mods' : 'Clean up installed downloads',
       files: p.files,
       bytes: p.bytes,
       kept: p.kept,

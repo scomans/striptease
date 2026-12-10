@@ -1538,8 +1538,24 @@ pub fn freeze_report(handle: u32) -> napi::Result<Json> {
     Ok(Json(v))
 }
 
+/// The tree node a crash log's mesh or texture path points at (logs often leave out the
+/// `meshes/` or `textures/` folder).
+pub(crate) fn resolve_log_asset(
+    tree: &striptease_tree::FileTree,
+    path: &str,
+) -> Option<striptease_tree::NodeId> {
+    let prefix = if path.to_ascii_lowercase().ends_with(".nif") {
+        "meshes"
+    } else {
+        "textures"
+    };
+    let root = tree.node(striptease_tree::ROOT);
+    root.lookup(path)
+        .or_else(|| root.lookup(&format!("{prefix}/{path}")))
+}
+
 /// Summary of a crash log (exception, modules in the call stack with their mods,
-/// plugins mentioned). Without a name: the newest crash log.
+/// plugins mentioned, meshes and textures named). Without a name: the newest crash log.
 #[napi(catch_unwind, ts_return_type = "unknown")]
 pub fn crash_summary(handle: u32, name: Option<String>) -> napi::Result<Json> {
     let s = session(handle)?;
@@ -1572,6 +1588,29 @@ pub fn crash_summary(handle: u32, name: Option<String>) -> napi::Result<Json> {
             *item = json!({ "plugin": name, "mentions": count, "mod": origin });
         }
     }
+    // Files → the mod that wins them, plus the mods it overrides.
+    let tree = &p.tree;
+    let (mut files, mut missing) = (Vec::new(), Vec::new());
+    for path in striptease_tools::logs::asset_paths(&text) {
+        match resolve_log_asset(tree, &path) {
+            Some(n) => {
+                let node = tree.node(n);
+                let mut names = node
+                    .providers()
+                    .iter()
+                    .rev()
+                    .map(|&o| tree.origins().name(o).to_string());
+                files.push(json!({
+                    "path": node.path(),
+                    "mod": names.next(),
+                    "overrides": names.collect::<Vec<_>>(),
+                }));
+            }
+            None => missing.push(path),
+        }
+    }
+    summary["files"] = json!(files);
+    summary["missingFiles"] = json!(missing);
     summary["name"] = json!(log.name);
     summary["path"] = json!(log.path);
     summary["modified"] = json!(log.modified);

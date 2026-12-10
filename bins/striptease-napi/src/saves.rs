@@ -257,6 +257,46 @@ pub fn saves_list(handle: u32) -> AsyncTask<Job<SaveList>> {
     })
 }
 
+/// `.skse` co-saves in `dir` whose `.ess` save is gone.
+fn orphaned_co_saves(dir: &Path) -> Vec<PathBuf> {
+    let ext_of = |p: &Path| {
+        p.extension()
+            .map(|x| x.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    let stem = |p: &Path| p.with_extension("").to_string_lossy().to_lowercase();
+    let saves: std::collections::HashSet<String> = files
+        .iter()
+        .filter(|p| ext_of(p) == "ess")
+        .map(|p| stem(p))
+        .collect();
+    files
+        .into_iter()
+        .filter(|p| ext_of(p) == "skse" && p.is_file() && !saves.contains(&stem(p)))
+        .collect()
+}
+
+/// Moves the profile's orphaned SKSE co-saves (`.skse` without a save) to the system
+/// trash. Returns how many it moved.
+#[napi(ts_return_type = "Promise<number>")]
+pub fn saves_delete_orphaned_co_saves(handle: u32) -> AsyncTask<Job<u32>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let (dir, _) = saves_dir(&s);
+        let dir = dir.ok_or_else(|| err("the save folder is unknown"))?;
+        let orphans = orphaned_co_saves(&dir);
+        if !orphans.is_empty() {
+            trash::delete_all(&orphans)
+                .map_err(|e| err(format!("moving to the trash failed: {e}")))?;
+        }
+        Ok(orphans.len() as u32)
+    })
+}
+
 #[napi(object)]
 pub struct SavePlugin {
     pub name: String,

@@ -354,8 +354,10 @@ export interface DownloadRow {
 /**
  * Downloads a cleanup would delete: installed ones (a mod of this profile came from
  * it, or MO2 marked it installed) that are neither protected nor FOMOD archives.
+ * With `removed_only`, only those whose mod is gone: marked installed, but no mod of
+ * the profile lists them as its installation file any more.
  */
-export declare function downloadsCleanupPreview(handle: number): Promise<any>
+export declare function downloadsCleanupPreview(handle: number, removedOnly: boolean): Promise<any>
 
 /**
  * Moves downloads (and their `.meta`) to the system trash. Protected downloads are
@@ -1217,6 +1219,12 @@ export interface SaveRow {
   coSave: boolean
   error?: string
 }
+
+/**
+ * Moves the profile's orphaned SKSE co-saves (`.skse` without a save) to the system
+ * trash. Returns how many it moved.
+ */
+export declare function savesDeleteOrphanedCoSaves(handle: number): Promise<number>
 
 /** The profile's saves, newest first. */
 export declare function savesList(handle: number): Promise<SaveList>

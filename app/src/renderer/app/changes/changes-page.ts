@@ -2,8 +2,9 @@
 // the history with undo, the autonomy setting, LOOT user rules and named backups.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
-import type { Autonomy, BackupInfo, ChangeSet, LootRules, RestoreParts } from '../../../shared/backend-api';
+import type { Autonomy, BackupInfo, ChangeSet, LootRules, RestoreParts, ToolRun } from '../../../shared/backend-api';
 import { type ChangeAction, ChangeSetCard, RestoreDialog, type RestoreDialogData, when, whenFull } from './change-views';
+import { buildTimeline } from './timeline';
 import { Dialogs } from '../shell/dialogs';
 import { Backend } from '../shell/services';
 import { Workspace } from '../shell/workspace';
@@ -14,7 +15,7 @@ import { Workspace } from '../shell/workspace';
  */
 const actedSets = signal<ReadonlySet<number>>(new Set());
 
-type PageTab = 'approval' | 'rules' | 'backups' | 'history';
+type PageTab = 'approval' | 'rules' | 'backups' | 'history' | 'timeline';
 const pageTab = signal<PageTab>('approval');
 
 const SOURCE: Record<BackupInfo['source'], string> = {
@@ -235,9 +236,32 @@ const KIND: Record<string, string> = {
           }
         </section>
       }
+
+      @if (tab() === 'timeline') {
+        <section>
+          <table class="st-card timeline">
+            @for (e of timeline(); track $index) {
+              <tr [class.bad]="e.bad">
+                <td class="muted" [title]="whenFull(e.at)">{{ when(e.at) }}</td>
+                <td>{{ e.kind === 'tool' ? 'Tool' : 'Change' }}</td>
+                <td>{{ e.title }}</td>
+                <td class="muted">{{ e.detail }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td class="muted">Nothing happened in this profile yet.</td>
+              </tr>
+            }
+          </table>
+        </section>
+      }
     </div>
   `,
   styles: `
+    .timeline .bad td:nth-child(3),
+    .timeline .bad td:nth-child(4) {
+      color: var(--st-color-danger, inherit);
+    }
     :host {
       display: block;
       height: 100%;
@@ -353,14 +377,17 @@ export class ChangesPage {
 
   readonly source = SOURCE;
   readonly kind = KIND;
-  readonly when = when;
-  readonly whenFull = whenFull;
   readonly sourceFilters = (Object.keys(SOURCE) as BackupInfo['source'][]).map((id) => ({ id, label: SOURCE[id] }));
 
   readonly autonomy = computed<Autonomy>(() => this.ws.ai()?.autonomy ?? { level: 'propose', maxSize: 5 });
   readonly open = computed(() => this.ws.ai()?.open ?? []);
   readonly requested = computed(() => new Set(this.ws.ai()?.requested ?? []));
   readonly history = signal<ChangeSet[]>([]);
+  private readonly allSets = signal<ChangeSet[]>([]);
+  private readonly runs = signal<ToolRun[]>([]);
+  readonly timeline = computed(() => buildTimeline(this.allSets(), this.runs(), this.ws.session()?.profile ?? ''));
+  readonly when = when;
+  readonly whenFull = whenFull;
   readonly rules = signal<LootRules | null>(null);
   readonly backups = signal<BackupInfo[]>([]);
   readonly importOffer = signal(0);
@@ -396,6 +423,8 @@ export class ChangesPage {
     try {
       const [all, rules] = await Promise.all([backend.changeSets(s.instanceDir, false, 50), backend.lootRules(s.instanceDir, s.profile)]);
       if (this.ws.session()?.handle !== s.handle) return;
+      this.allSets.set(all);
+      this.runs.set(backend.toolRuns(s.instanceDir, 200));
       this.history.set(all.filter((c) => c.status !== 'pending' && c.status !== 'queued'));
       this.rules.set(rules);
       this.backups.set(await backend.backups(s.handle));
@@ -450,6 +479,7 @@ export class ChangesPage {
     { id: 'rules', label: 'LOOT user rules' },
     { id: 'backups', label: 'Backups' },
     { id: 'history', label: 'History' },
+    { id: 'timeline', label: 'Timeline' },
   ];
   /** The open tab (kept when the page is left and opened again). */
   readonly tab = pageTab;
@@ -462,6 +492,7 @@ export class ChangesPage {
       case 'backups':
         return this.shownBackups().length;
       case 'history':
+      case 'timeline':
         return 0;
     }
   }

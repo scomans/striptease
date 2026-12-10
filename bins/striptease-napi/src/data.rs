@@ -1381,17 +1381,7 @@ pub fn asset_scan(
                 let text = String::from_utf8_lossy(&fs::read(&log.path).map_err(err)?).into_owned();
                 let mut out = Vec::new();
                 for path in striptease_tools::logs::asset_paths(&text) {
-                    let lower = path.to_ascii_lowercase();
-                    let prefixed = if lower.ends_with(".nif") {
-                        format!("meshes/{path}")
-                    } else {
-                        format!("textures/{path}")
-                    };
-                    match t
-                        .node(ROOT)
-                        .lookup(&path)
-                        .or_else(|| t.node(ROOT).lookup(&prefixed))
-                    {
+                    match crate::tools::resolve_log_asset(t, &path) {
                         Some(n) => {
                             if let Some(o) = t.node(n).winner() {
                                 out.push((n, o));
