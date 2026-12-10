@@ -1172,6 +1172,30 @@ function buildServer(defaultInstance: string | undefined): McpServer {
   );
 
   server.registerTool(
+    'asset_check',
+    {
+      title: 'Check meshes and textures',
+      description:
+        'Looks for damaged .nif and .dds files (header, game version of meshes, cut-off data, mip levels, ' +
+        'texture sizes not divisible by 4). scope "crash": the files a crash log names (target = log name, ' +
+        'default the newest), including files that are missing; "mod": the files a mod provides (target = mod); ' +
+        '"all": every loose file that wins (archives: also mod archives, slower). Reads only; repairing means ' +
+        'reinstalling the mod or converting the file (Cathedral Assets Optimizer for LE meshes).',
+      inputSchema: {
+        instanceDir,
+        profile,
+        scope: z.enum(['crash', 'mod', 'all']).default('crash'),
+        target: z.string().optional(),
+        archives: z.boolean().default(false),
+      },
+    },
+    tool(async ({ instanceDir, profile, scope, target, archives }) => {
+      const s = await open(instanceDir, profile);
+      return text(await native.assetScan(s.handle, scope, target ?? null, archives));
+    }),
+  );
+
+  server.registerTool(
     'freeze_report',
     {
       title: 'Freeze report',

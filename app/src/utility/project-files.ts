@@ -68,7 +68,8 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
 - Record conflicts: \`record_conflicts\` (which plugins really change the same records)
   and \`record_diff\` (what differs in one record) before judging a plugin conflict.
 - Crashes and SKSE problems: \`skse_logs\`, \`read_log\`, \`crash_log_summary\`; freezes
-  without a crash log: \`freeze_report\`. A DLL at the top of a crash's call stack is a
+  without a crash log: \`freeze_report\`; damaged meshes and textures, also the ones a
+  crash log names: \`asset_check\`. A DLL at the top of a crash's call stack is a
   lead, not proof; say so.
 - Large instances have thousands of mods: use filters and paging (\`list_mods\`,
   \`list_plugins\`) instead of listing everything.

@@ -6,6 +6,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
 import type { CrashSummary, FreezeReport, LogFileInfo } from '../../shared/backend-api';
+import { AssetCheck } from './asset-check';
 import { formatSize } from './mod-overlays';
 import { Backend, Trpc } from './services';
 import { Workspace } from './workspace';
@@ -20,6 +21,7 @@ interface Group {
 @Component({
   selector: 'st-logs-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [AssetCheck],
   template: `
     <div class="st-toolbar">
       <label class="filter">
@@ -187,6 +189,7 @@ interface Group {
                   }
                 </p>
               }
+              <st-asset-check class="assets" scope="crash" [target]="l.name" [linkable]="false" />
               @if (c.plugins.length) {
                 <p>
                   <strong>Plugins mentioned:</strong>
@@ -323,6 +326,9 @@ interface Group {
     }
     .crash p {
       margin: 2px 0;
+    }
+    .crash .assets {
+      margin: 4px 0;
     }
     .chip {
       display: inline-block;

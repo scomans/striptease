@@ -9,6 +9,8 @@
 //! - [`nif`]: NIF header, block types, texture paths and the geometry of `BSTriShape`
 //!   blocks (SSE), for a simple 3D preview.
 //!
+//! [`dds::check`] and [`nif::check`] look for damaged files (Asset Detective, PLAN Phase 9).
+//!
 //! Everything here only reads. Nothing touches the files it was given beyond reading.
 
 pub mod bsa;
@@ -36,6 +38,39 @@ impl Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// A problem found by an asset check (`dds::check`, `nif::check`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Issue {
+    pub severity: Severity,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    /// Broken: the game crashes or shows garbage.
+    Error,
+    /// Questionable: works in many setups, crashes in some.
+    Warning,
+}
+
+impl Issue {
+    pub(crate) fn error(msg: impl Into<String>) -> Self {
+        Self {
+            severity: Severity::Error,
+            message: msg.into(),
+        }
+    }
+
+    pub(crate) fn warning(msg: impl Into<String>) -> Self {
+        Self {
+            severity: Severity::Warning,
+            message: msg.into(),
+        }
+    }
+}
 
 /// Little-endian cursor over a byte slice with bounds-checked reads.
 #[derive(Clone)]

@@ -15,6 +15,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 import type {
+  AssetScan,
   Executable,
   NexusIdCandidates,
   OverwriteRules,
@@ -131,6 +132,26 @@ write(join(mods, 'Loose', 'meshes', 'loose', 'b.nif'), 'NIF b');
 write(join(mods, 'Orphan', 'Gone.esm'), plugin([], 1, []));
 write(join(mods, 'Orphan', 'Orphan.esp'), plugin(['Skyrim.esm', 'Gone.esm'], 0, []));
 write(join(mods, 'Orphan', 'Child.esp'), plugin(['Orphan.esp'], 0, []));
+// Damaged assets (PLAN Phase 9, Asset Detective): a cut-off BC1 texture, a file that is
+// no NIF, and a crash log naming the texture and a mesh nobody provides.
+{
+  const dds = Buffer.alloc(128 + (64 * 64) / 2 - 100);
+  dds.write('DDS ', 0, 'latin1');
+  dds.writeUInt32LE(124, 4);
+  dds.writeUInt32LE(0x1007 | 0x20000, 8); // caps, height, width, pixel format, mip count
+  dds.writeUInt32LE(64, 12);
+  dds.writeUInt32LE(64, 16);
+  dds.writeUInt32LE(1, 28);
+  dds.writeUInt32LE(32, 76);
+  dds.writeUInt32LE(0x4, 80); // FourCC
+  dds.write('DXT1', 84, 'latin1');
+  write(join(mods, 'Orphan', 'textures', 'broken', 'cut.dds'), dds);
+  write(join(mods, 'Orphan', 'meshes', 'broken', 'junk.nif'), 'this is not a mesh');
+  write(
+    join(dir, 'overwrite', 'NetScriptFramework', 'Crash', 'Crash_2026_12_10.txt'),
+    'Possible relevant objects:\n  Texture: "textures\\broken\\cut.dds"\n  File: "meshes\\broken\\gone.nif"\n',
+  );
+}
 // xEdit, installed as a mod: only its name matters to the fake launcher.
 write(join(mods, 'SSEEdit', 'SSEEdit.exe'), 'MZ');
 
@@ -351,6 +372,33 @@ async function main() {
     check('registry check needs the Wine prefix', /Wine prefix is unknown/.test(regError), regError);
     check('registry file written', /\.striptease[\\/]registry[\\/]Skyrim-Special-Edition\.reg$/.test(native.gameRegistryFile(ui.handle)));
   }
+
+  // Asset check: whole instance, one mod, the files of a crash log.
+  const scanAll = (await native.assetScan(ui.handle, 'all', null, false)) as AssetScan;
+  const broken = scanAll.files.map((f) => f.path);
+  check(
+    'asset check finds the cut-off texture and the junk mesh',
+    broken.includes('textures/broken/cut.dds') && broken.includes('meshes/broken/junk.nif'),
+    scanAll,
+  );
+  check(
+    'asset check explains the problems',
+    scanAll.files.some((f) => f.issues.some((i) => i.message.startsWith('cut off'))) &&
+      scanAll.files.some((f) => f.issues.some((i) => i.message.includes('not a NIF'))),
+    scanAll.files,
+  );
+  // The Loose mod's placeholder files ("DDS a", "NIF b", and body.nif moved there by the
+  // overwrite rules) are no real assets either.
+  const scanMod = (await native.assetScan(ui.handle, 'mod', 'Loose', false)) as AssetScan;
+  check('asset check of one mod', scanMod.checked === 3 && scanMod.errors === 3 && scanMod.files.every((f) => f.mod === 'Loose'), scanMod);
+  const scanCrash = (await native.assetScan(ui.handle, 'crash', null, false)) as AssetScan;
+  check(
+    'asset check of a crash log (broken and missing files)',
+    scanCrash.checked === 1 &&
+      scanCrash.files[0]?.path === 'textures/broken/cut.dds' &&
+      scanCrash.missing.join() === 'meshes/broken/gone.nif',
+    scanCrash,
+  );
 
   // Installing a tool from its downloaded archive (tools folder, Run page).
   const dyn = join(root, 'DynDOLOD 3.00-68518-3-00.zip');

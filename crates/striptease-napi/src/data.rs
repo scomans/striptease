@@ -410,12 +410,17 @@ fn summary(v: &DataView) -> napi::Result<DataSummary> {
 /// expanded folders are kept.
 #[napi(ts_return_type = "Promise<DataSummary>")]
 pub fn data_open(handle: u32) -> AsyncTask<Job<DataSummary>> {
-    Job::new(move || {
+    Job::new(move || summary(current_view(handle)?.as_ref()))
+}
+
+/// The session's Data view, built or rebuilt when the session changed.
+fn current_view(handle: u32) -> napi::Result<Arc<DataView>> {
+    {
         let s = session(handle)?;
         if let Some(v) = VIEWS.lock().map_err(err)?.get(&handle).cloned()
             && v.generation == s.generation
         {
-            return summary(&v);
+            return Ok(v);
         }
         let old = VIEWS.lock().map_err(err)?.get(&handle).cloned();
         let v = build(&s);
@@ -441,8 +446,8 @@ pub fn data_open(handle: u32) -> AsyncTask<Job<DataSummary>> {
         }
         let v = Arc::new(v);
         VIEWS.lock().map_err(err)?.insert(handle, v.clone());
-        summary(&v)
-    })
+        Ok(v)
+    }
 }
 
 /// Sets the filter of the Data view: `text` (file name, or path when it contains `/`),
@@ -1230,6 +1235,228 @@ pub fn set_files_hidden(
         }
         let p = striptease_index::rebuild(&s.profile, s.profile.entries(), &[name.as_str()]);
         install(handle, derive(s, Arc::new(p))?)
+    })
+}
+
+// ----- asset check (PLAN Phase 9, Asset Detective) -------------------------------------------
+
+/// What one file's check found.
+struct AssetHit {
+    path: String,
+    source: String,
+    r#mod: Option<String>,
+    issues: Vec<striptease_formats::Issue>,
+}
+
+/// Reads what the check of `rel` from view origin `o` needs: DDS only the header (plus the
+/// size on disk), NIF the whole file.
+fn asset_bytes(
+    s: &Session,
+    v: &DataView,
+    o: u32,
+    rel: &str,
+    dds: bool,
+) -> Result<(Vec<u8>, u64), String> {
+    use std::io::Read;
+    let path = match v.sources[o as usize] {
+        Src::Archive(a) => {
+            let a = &v.archives[a as usize];
+            let arch = a.archive.as_ref().ok_or("archive not readable")?;
+            let bytes = arch.read_path(rel).map_err(|e| e.to_string())?;
+            let len = bytes.len() as u64;
+            return Ok((bytes, len));
+        }
+        Src::Game => striptease_core::fsutil::join_case_insensitive(&v.game_data, rel),
+        Src::Loose(so) => s.profile.origin_file(so, rel),
+    };
+    let len = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    if dds {
+        let mut head = Vec::with_capacity(striptease_formats::dds::CHECK_HEADER_LEN);
+        fs::File::open(&path)
+            .map_err(|e| e.to_string())?
+            .take(striptease_formats::dds::CHECK_HEADER_LEN as u64)
+            .read_to_end(&mut head)
+            .map_err(|e| e.to_string())?;
+        Ok((head, len))
+    } else {
+        Ok((read_limited(&path)?, len))
+    }
+}
+
+fn source_of(v: &DataView, o: u32) -> (String, Option<String>) {
+    match v.sources[o as usize] {
+        Src::Archive(a) => {
+            let a = &v.archives[a as usize];
+            (a.name.clone(), a.mod_name.clone())
+        }
+        Src::Game => ("Data".into(), None),
+        Src::Loose(_) => {
+            let name = v.tree.origins[o as usize].name.clone();
+            (name.clone(), Some(name))
+        }
+    }
+}
+
+/// Looks for damaged meshes and textures (`.nif`, `.dds`). `scope`:
+/// - `all`: the loose files that win (with `archives`, also files from mod archives; the
+///   game's own archives are never read),
+/// - `mod`: the files the mod `target` provides (its own copy, also where overridden),
+/// - `crash`: the files the crash log `target` (default: the newest) names, wherever they
+///   come from; names not in the load order are listed as missing.
+///
+/// Returns `{ checked, errors, warnings, files: [{ path, source, mod, issues }], missing,
+/// truncated }` (at most 2000 files, errors first).
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn asset_scan(
+    handle: u32,
+    scope: String,
+    target: Option<String>,
+    archives: bool,
+) -> AsyncTask<Job<crate::Json>> {
+    Job::new(move || {
+        let v = current_view(handle)?;
+        let s = session(handle)?;
+        let t = &v.tree;
+        let is_asset = |p: &str| {
+            let l = p.to_ascii_lowercase();
+            l.ends_with(".nif") || l.ends_with(".dds")
+        };
+        let mut missing: Vec<String> = Vec::new();
+        // (node, origin to read from)
+        let work: Vec<(NodeId, u32)> = match scope.as_str() {
+            "all" => t
+                .files()
+                .filter(|&n| is_asset(t.name(n)))
+                .filter_map(|n| {
+                    let o = t.winner(n)?;
+                    let keep = match v.sources[o as usize] {
+                        Src::Loose(_) => true,
+                        Src::Archive(a) => archives && v.archives[a as usize].mod_name.is_some(),
+                        Src::Game => false,
+                    };
+                    keep.then_some((n, o))
+                })
+                .collect(),
+            "mod" => {
+                let name = target.clone().ok_or_else(|| err("which mod?"))?;
+                let origins: Vec<u32> = (0..t.origins.len() as u32)
+                    .filter(|&o| match v.sources[o as usize] {
+                        Src::Loose(_) => t.origins[o as usize].name.eq_ignore_ascii_case(&name),
+                        Src::Archive(a) => {
+                            archives
+                                && v.archives[a as usize]
+                                    .mod_name
+                                    .as_deref()
+                                    .is_some_and(|m| m.eq_ignore_ascii_case(&name))
+                        }
+                        Src::Game => false,
+                    })
+                    .collect();
+                if origins.is_empty() {
+                    return Err(err(format!("'{name}' provides no files")));
+                }
+                t.files()
+                    .filter(|&n| is_asset(t.name(n)))
+                    .filter_map(|n| {
+                        let p = t.providers(n);
+                        // The highest-priority copy among the mod's origins.
+                        p.iter()
+                            .rev()
+                            .find(|o| origins.contains(o))
+                            .map(|&o| (n, o))
+                    })
+                    .collect()
+            }
+            "crash" => {
+                let p = &s.profile;
+                let log = match target.as_deref() {
+                    Some(name) => crate::tools::find_log(p, name)?,
+                    None => striptease_tools::logs::list_logs(&crate::tools::log_dirs(p), &[])
+                        .into_iter()
+                        .find(|l| l.kind == striptease_tools::logs::LogKind::Crash)
+                        .ok_or_else(|| err("no crash logs found"))?,
+                };
+                let text = String::from_utf8_lossy(&fs::read(&log.path).map_err(err)?).into_owned();
+                let mut out = Vec::new();
+                for path in striptease_tools::logs::asset_paths(&text) {
+                    let lower = path.to_ascii_lowercase();
+                    let prefixed = if lower.ends_with(".nif") {
+                        format!("meshes/{path}")
+                    } else {
+                        format!("textures/{path}")
+                    };
+                    match t.lookup(&path).or_else(|| t.lookup(&prefixed)) {
+                        Some(n) => {
+                            if let Some(o) = t.winner(n) {
+                                out.push((n, o));
+                            }
+                        }
+                        None => missing.push(path),
+                    }
+                }
+                out
+            }
+            other => return Err(err(format!("unknown scope '{other}'"))),
+        };
+        let checked = work.len();
+        let mut hits: Vec<AssetHit> = work
+            .par_iter()
+            .filter_map(|&(n, o)| {
+                let rel = t.path(n);
+                let dds = rel.to_ascii_lowercase().ends_with(".dds");
+                let issues = match asset_bytes(&s, &v, o, &rel, dds) {
+                    Ok((bytes, len)) if dds => striptease_formats::dds::check(&bytes, len),
+                    Ok((bytes, _)) => striptease_formats::nif::check(&bytes),
+                    Err(e) => vec![striptease_formats::Issue {
+                        severity: striptease_formats::Severity::Error,
+                        message: format!("cannot be read: {e}"),
+                    }],
+                };
+                if issues.is_empty() {
+                    return None;
+                }
+                let (source, r#mod) = source_of(&v, o);
+                Some(AssetHit {
+                    path: rel,
+                    source,
+                    r#mod,
+                    issues,
+                })
+            })
+            .collect();
+        let is_error = |h: &AssetHit| {
+            h.issues
+                .iter()
+                .any(|i| i.severity == striptease_formats::Severity::Error)
+        };
+        let errors = hits.iter().filter(|h| is_error(h)).count();
+        let warnings = hits.len() - errors;
+        hits.sort_by(|a, b| {
+            is_error(b)
+                .cmp(&is_error(a))
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        let truncated = hits.len() > 2000;
+        hits.truncate(2000);
+        let files: Vec<serde_json::Value> = hits
+            .into_iter()
+            .map(|h| {
+                serde_json::json!({
+                    "path": h.path,
+                    "source": h.source,
+                    "mod": h.r#mod,
+                    "issues": h.issues,
+                })
+            })
+            .collect();
+        Ok(crate::Json(serde_json::json!({
+            "checked": checked,
+            "errors": errors,
+            "warnings": warnings,
+            "files": files,
+            "missing": missing,
+            "truncated": truncated,
+        })))
     })
 }
 

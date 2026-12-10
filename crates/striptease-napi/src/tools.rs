@@ -1455,7 +1455,7 @@ fn dll_owners(p: &LoadedProfile, s: &Session) -> Vec<logs::DllOwner> {
         .collect()
 }
 
-fn log_dirs(p: &LoadedProfile) -> Vec<(PathBuf, Option<logs::LogKind>)> {
+pub(crate) fn log_dirs(p: &LoadedProfile) -> Vec<(PathBuf, Option<logs::LogKind>)> {
     let env = striptease_game::Env::from_system();
     let my_games = crate::manage::game_install(&p.instance).and_then(|i| i.my_games_dir(&env));
     logs::log_dirs(my_games.as_deref(), &p.instance.overwrite_dir)
@@ -1472,7 +1472,7 @@ pub fn skse_logs(handle: u32) -> napi::Result<Json> {
     ))))
 }
 
-fn find_log(p: &LoadedProfile, name: &str) -> napi::Result<logs::LogFile> {
+pub(crate) fn find_log(p: &LoadedProfile, name: &str) -> napi::Result<logs::LogFile> {
     logs::list_logs(&log_dirs(p), &[])
         .into_iter()
         .find(|l| l.name.eq_ignore_ascii_case(name))

@@ -8,7 +8,7 @@
 
 use serde::Serialize;
 
-use crate::{Error, Reader, Result};
+use crate::{Error, Issue, Reader, Result};
 
 /// Upper bound for the preview geometry.
 const MAX_TRIANGLES: usize = 2_000_000;
@@ -204,6 +204,63 @@ fn header(b: &[u8]) -> Result<Header> {
         strings,
         data_start: r.pos,
     })
+}
+
+/// Checks a NIF's structure (Asset Detective, PLAN Phase 9): header, game version, block
+/// types, block sizes against the file and the footer with the root blocks. Block
+/// contents are not parsed, so valid but unusual meshes do not show up as broken.
+pub fn check(b: &[u8]) -> Vec<Issue> {
+    let h = match header(b) {
+        Ok(h) => h,
+        Err(e) => {
+            let msg = e.to_string();
+            return vec![Issue::error(
+                if msg.starts_with("NIF") || msg.starts_with("not a") {
+                    msg
+                } else {
+                    format!("damaged NIF header ({msg})")
+                },
+            )];
+        }
+    };
+    let mut out = Vec::new();
+    match h.bs_version {
+        100 => {}
+        83 => out.push(Issue::warning(
+            "Skyrim LE mesh: convert it for SE (Cathedral Assets Optimizer); skinned LE meshes crash SE",
+        )),
+        130.. => {
+            return vec![Issue::error(format!(
+                "Fallout 4/76 mesh (BS version {}): Skyrim cannot load it",
+                h.bs_version
+            ))];
+        }
+        v => out.push(Issue::warning(format!(
+            "unusual BS version {v} (Skyrim SE uses 100, LE 83)"
+        ))),
+    }
+    let total: u64 = h.sizes.iter().map(|&s| u64::from(s)).sum();
+    let end = h.data_start as u64 + total;
+    if end > b.len() as u64 {
+        out.push(Issue::error(format!(
+            "cut off: the blocks need {} bytes, the file has {}",
+            end,
+            b.len()
+        )));
+        return out;
+    }
+    let mut r = Reader::new(b);
+    r.pos = end as usize;
+    match refs(&mut r) {
+        Ok(roots) if roots.is_empty() => out.push(Issue::error("no root block")),
+        Ok(roots) => {
+            if roots.iter().any(|&x| x < -1 || x >= h.sizes.len() as i32) {
+                out.push(Issue::error("root block reference points outside the file"));
+            }
+        }
+        Err(_) => out.push(Issue::error("cut off: the footer is missing")),
+    }
+    out
 }
 
 /// A parsed `NiAVObject` part and what follows it.
@@ -591,6 +648,42 @@ mod tests {
         let mut b = testing::build();
         b.truncate(b.len() - 10);
         assert!(read(&b).is_err());
+    }
+
+    #[test]
+    fn checks_structure() {
+        let mut ok = testing::build();
+        // The test builder has no footer: one root, block 0.
+        ok.extend_from_slice(&1u32.to_le_bytes());
+        ok.extend_from_slice(&0i32.to_le_bytes());
+        assert_eq!(check(&ok), vec![]);
+        let cut = &ok[..ok.len() - 8];
+        assert!(check(cut)[0].message.contains("footer"));
+        let cut = &ok[..ok.len() - 30];
+        assert!(
+            check(cut)[0].message.starts_with("cut off"),
+            "{:?}",
+            check(cut)
+        );
+        assert!(check(b"hello")[0].message.contains("not a NIF"));
+        // BS version 83 (LE) is a warning, 130 (FO4) an error.
+        let at = ok
+            .windows(4)
+            .position(|w| w == 100u32.to_le_bytes())
+            .unwrap();
+        let mut le = ok.clone();
+        le[at..at + 4].copy_from_slice(&83u32.to_le_bytes());
+        assert_eq!(check(&le)[0].severity, crate::Severity::Warning);
+        let mut fo4 = ok.clone();
+        fo4[at..at + 4].copy_from_slice(&130u32.to_le_bytes());
+        // From BS version 103 on the header also has a "max file path" string.
+        let after_export = fo4.windows(7).position(|w| w == b"export\0").unwrap() + 7;
+        fo4.splice(after_export..after_export, [1u8, 0]);
+        assert!(check(&fo4)[0].message.contains("Fallout 4"));
+        let mut bad_root = ok.clone();
+        let n = bad_root.len();
+        bad_root[n - 4..].copy_from_slice(&7i32.to_le_bytes());
+        assert!(check(&bad_root)[0].message.contains("root block"));
     }
 
     #[test]

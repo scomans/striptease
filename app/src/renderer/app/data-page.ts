@@ -5,6 +5,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 
 import type { DataProvider, DataRow, DataSummary, FilePreview } from '../../shared/backend-api';
+import { AssetCheck } from './asset-check';
 import { FilePreviewView } from './file-preview';
 import { RowCache } from './row-cache';
 import { Backend, Themes } from './services';
@@ -16,7 +17,7 @@ const KIND_LABEL: Record<string, string> = { mod: 'mod', archive: 'archive', gam
 @Component({
   selector: 'st-data-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VirtualList, FilePreviewView],
+  imports: [VirtualList, FilePreviewView, AssetCheck],
   template: `
     <div class="st-toolbar">
       <label class="filter">
@@ -50,6 +51,14 @@ const KIND_LABEL: Record<string, string> = { mod: 'mod', archive: 'archive', gam
         }
       </datalist>
       <button class="st-button" [disabled]="filtered()" title="Collapse every folder" (click)="collapseAll()">Collapse all</button>
+      <button
+        class="st-button"
+        [class.active]="checking()"
+        title="Look for damaged meshes and textures (.nif, .dds)"
+        (click)="checking.set(!checking())"
+      >
+        Check assets
+      </button>
       <span class="st-spacer"></span>
       @if (summary(); as s) {
         <span
@@ -74,6 +83,9 @@ const KIND_LABEL: Record<string, string> = { mod: 'mod', archive: 'archive', gam
       <div class="st-banner error msg">
         {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
       </div>
+    }
+    @if (checking()) {
+      <st-asset-check class="assets" [mod]="checkMod()" [closable]="true" (openPath)="jump($event)" (closed)="checking.set(false)" />
     }
     <div class="body">
       <div class="tree">
@@ -184,6 +196,13 @@ const KIND_LABEL: Record<string, string> = { mod: 'mod', archive: 'archive', gam
     }
     .msg {
       margin: var(--st-space-2) var(--st-space-3) 0;
+    }
+    .assets {
+      padding: var(--st-space-2) var(--st-space-3);
+      border-bottom: 1px solid var(--st-color-border);
+    }
+    .st-button.active {
+      background: var(--st-color-selection);
     }
     .body {
       flex: 1;
@@ -333,6 +352,12 @@ export class DataPage {
   readonly conflictsOnly = signal(false);
   readonly source = signal('');
   readonly origin = signal('');
+  readonly checking = signal(false);
+  /** The "provided by" filter, when it names a mod: offered as the check's scope. */
+  readonly checkMod = computed(() => {
+    const o = this.origin().trim();
+    return o && this.modNames().includes(o) ? o : null;
+  });
   readonly modNames = signal<string[]>([]);
   readonly selected = signal('');
   readonly providers = signal<DataProvider[]>([]);

@@ -3,6 +3,7 @@
 import type { MessagePortMain } from 'electron';
 
 import type {
+  AssetScan,
   FreezeReport,
   GameRegistry,
   PluginPins,
@@ -328,6 +329,7 @@ const api: BackendApi = {
   importMo2ImprovedSnapshots: (h, accept) => native.importMo2ImprovedSnapshots(h, accept),
 
   dataOpen: (h) => native.dataOpen(h),
+  assetScan: async (h, scope, target, archives) => (await native.assetScan(h, scope, target, archives)) as AssetScan,
   dataSetView: (h, text, conflicts, source, origin) => native.dataSetView(h, text, conflicts, source, origin),
   dataToggle: (h, path, expanded) => native.dataToggle(h, path, expanded),
   dataCollapseAll: (h) => native.dataCollapseAll(h),

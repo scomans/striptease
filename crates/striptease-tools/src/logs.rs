@@ -291,6 +291,52 @@ fn plugin_names(line: &str) -> Vec<String> {
     out
 }
 
+/// Mesh and texture paths named in a crash log (`.nif`, `.dds`), `/`-separated, without a
+/// leading `Data/`, in order of first mention, without duplicates.
+pub fn asset_paths(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        for ext in [".nif", ".dds"] {
+            let mut from = 0;
+            while let Some(i) = lower[from..].find(ext) {
+                let end = from + i + 4;
+                from = end;
+                if lower
+                    .as_bytes()
+                    .get(end)
+                    .is_some_and(|c| c.is_ascii_alphanumeric())
+                {
+                    continue;
+                }
+                let before = &line[..end - 4];
+                // Quoted paths may contain spaces; otherwise stop at a space or bracket.
+                let quote = before.rfind(['"', '\'']);
+                let start = match quote {
+                    Some(q) if !line[q + 1..end].contains(['"', '\'']) => q + 1,
+                    _ => before
+                        .rfind(|c: char| c.is_whitespace() || "([{:=,".contains(c))
+                        .map_or(0, |p| p + 1),
+                };
+                let mut path = line[start..end].trim().replace('\\', "/");
+                while path.starts_with('/') {
+                    path.remove(0);
+                }
+                if path.len() > 4 && path.to_ascii_lowercase().starts_with("data/") {
+                    path.drain(..5);
+                }
+                if path.len() > 4
+                    && path.len() < 260
+                    && !out.iter().any(|p| p.eq_ignore_ascii_case(&path))
+                {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Summary of a crash log (Crash Logger SSE, Trainwreck, .NET Script Framework).
 pub fn summarize_crash(text: &str, dlls: &[DllOwner]) -> CrashSummary {
     let mut header = Vec::new();
@@ -408,6 +454,26 @@ mod tests {
                 author: Some("Ryan McKenzie".into()),
             },
         ]
+    }
+
+    #[test]
+    fn finds_asset_paths() {
+        let log = r#"POSSIBLE RELEVANT OBJECTS (2):
+	[  12] NiNode(Name: `HelmetRoot`)
+		File: "meshes\armor\my helmet\helmet.nif"
+	[  30] BSShaderTextureSet
+		Texture: textures\armor\helmet_d.dds, Data\Textures\Armor\Helmet_N.DDS
+	RSP+40 (char*) "MESHES\ARMOR\MY HELMET\HELMET.NIF"
+	not a path: something.nifty
+"#;
+        assert_eq!(
+            asset_paths(log),
+            [
+                "meshes/armor/my helmet/helmet.nif",
+                "textures/armor/helmet_d.dds",
+                "Textures/Armor/Helmet_N.DDS",
+            ]
+        );
     }
 
     #[test]

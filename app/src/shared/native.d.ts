@@ -49,6 +49,19 @@ export interface ArchiveRow {
 }
 
 /**
+ * Looks for damaged meshes and textures (`.nif`, `.dds`). `scope`:
+ * - `all`: the loose files that win (with `archives`, also files from mod archives; the
+ *   game's own archives are never read),
+ * - `mod`: the files the mod `target` provides (its own copy, also where overridden),
+ * - `crash`: the files the crash log `target` (default: the newest) names, wherever they
+ *   come from; names not in the load order are listed as missing.
+ *
+ * Returns `{ checked, errors, warnings, files: [{ path, source, mod, issues }], missing,
+ * truncated }` (at most 2000 files, errors first).
+ */
+export declare function assetScan(handle: number, scope: string, target: string | undefined | null, archives: boolean): Promise<unknown>
+
+/**
  * Saves a named backup of the profile (mod and plugin order, profile INIs, separator
  * layout, LOOT rules). Works while MO2 has the instance open: it only reads its files.
  */

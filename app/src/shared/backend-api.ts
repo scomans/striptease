@@ -540,6 +540,23 @@ export interface CrashSummary {
   callStack: string[];
 }
 
+/** Damaged meshes and textures (`assetScan`, PLAN Phase 9). */
+export interface AssetScan {
+  checked: number;
+  errors: number;
+  warnings: number;
+  files: {
+    path: string;
+    /** Mod, archive name or `Data`. */
+    source: string;
+    mod: string | null;
+    issues: { severity: 'error' | 'warning'; message: string }[];
+  }[];
+  /** Paths a crash log names that no source provides. */
+  missing: string[];
+  truncated: boolean;
+}
+
 /** Freeze without a crash log (`freezeReport`, PLAN Phase 9). */
 export interface FreezeReport {
   sessionStart: number | null;
@@ -1444,6 +1461,8 @@ export type BackendApi = {
   dataArchives(handle: number): N.ArchiveRow[];
   archiveFiles(handle: number, name: string, filter: string, limit: number): string[];
   dataPreview(handle: number, path: string, origin: number | null, maxDim: number): Promise<N.FilePreview>;
+  /** `all` (loose; with `archives` also mod archives), `mod` (target = mod), `crash` (target = log, null = newest). */
+  assetScan(handle: number, scope: 'all' | 'mod' | 'crash', target: string | null, archives: boolean): Promise<AssetScan>;
   modFiles(
     handle: number,
     index: number,
