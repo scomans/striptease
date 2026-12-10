@@ -112,6 +112,93 @@ pub fn parse_ccc(text: &str) -> Vec<String> {
     parse_loadorder_txt(text)
 }
 
+// ----- pins (PLAN Phase 9) ---------------------------------------------------------------
+
+/// Plugins held in place, per profile: generated patches that must load last
+/// (Synthesis, DynDOLOD, PGPatcher) and positions locked against moves and LOOT.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginPins {
+    /// Always at the end of their group (masters or the rest), in this order.
+    #[serde(default)]
+    pub last: Vec<String>,
+    /// Plugins kept at a load-order index.
+    #[serde(default)]
+    pub locked: Vec<LockedPlugin>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LockedPlugin {
+    pub name: String,
+    pub index: u32,
+}
+
+impl PluginPins {
+    pub fn is_empty(&self) -> bool {
+        self.last.is_empty() && self.locked.is_empty()
+    }
+
+    fn last_rank(&self, name: &str) -> Option<usize> {
+        self.last.iter().position(|n| n.eq_ignore_ascii_case(name))
+    }
+
+    fn lock_of(&self, name: &str) -> Option<u32> {
+        self.locked
+            .iter()
+            .find(|l| l.name.eq_ignore_ascii_case(name))
+            .map(|l| l.index)
+    }
+}
+
+/// A plugin as the pins see it.
+#[derive(Debug, Clone)]
+pub struct PinItem {
+    pub name: String,
+    pub master: bool,
+    pub implicit: bool,
+}
+
+/// Applies the pins to an order that already follows the game's grouping (implicit
+/// plugins, masters, the rest). Returns the new order as indices into `items`.
+///
+/// Within each group: unpinned plugins keep their relative order, locked plugins go back
+/// to their index (clamped to the group), and "last" plugins follow at the end of the
+/// group, in the order of the list. "Last" wins over a lock. Implicit plugins never move.
+pub fn apply_pins(items: &[PinItem], pins: &PluginPins) -> Vec<usize> {
+    if pins.is_empty() {
+        return (0..items.len()).collect();
+    }
+    let mut out: Vec<usize> = Vec::with_capacity(items.len());
+    out.extend((0..items.len()).filter(|&i| items[i].implicit));
+    for master in [true, false] {
+        let group: Vec<usize> = (0..items.len())
+            .filter(|&i| !items[i].implicit && items[i].master == master)
+            .collect();
+        let offset = out.len();
+        let mut last: Vec<(usize, usize)> = Vec::new();
+        let mut locked: Vec<(u32, usize)> = Vec::new();
+        let mut middle: Vec<usize> = Vec::new();
+        for &i in &group {
+            if let Some(rank) = pins.last_rank(&items[i].name) {
+                last.push((rank, i));
+            } else if let Some(at) = pins.lock_of(&items[i].name) {
+                locked.push((at, i));
+            } else {
+                middle.push(i);
+            }
+        }
+        locked.sort();
+        for (at, i) in locked {
+            let at = (at as usize).saturating_sub(offset).min(middle.len());
+            middle.insert(at, i);
+        }
+        last.sort();
+        out.extend(middle);
+        out.extend(last.into_iter().map(|(_, i)| i));
+    }
+    out
+}
+
 /// A plugin as the missing-master check sees it.
 #[derive(Debug, Clone)]
 pub struct MasterCheck {
@@ -200,6 +287,84 @@ mod tests {
             present,
             masters: masters.iter().map(|m| m.to_string()).collect(),
         }
+    }
+
+    #[test]
+    fn pins_hold_plugins_in_place() {
+        let item = |n: &str, master: bool, implicit: bool| PinItem {
+            name: n.into(),
+            master,
+            implicit,
+        };
+        let items = vec![
+            item("Skyrim.esm", true, true),
+            item("A.esm", true, false),
+            item("Synthesis.esp", false, false),
+            item("B.esp", false, false),
+            item("Locked.esp", false, false),
+            item("C.esp", false, false),
+            item("Occlusion.esp", false, false),
+            item("D.esp", false, false),
+        ];
+        let names = |idx: Vec<usize>| -> Vec<&str> {
+            idx.into_iter().map(|i| items[i].name.as_str()).collect()
+        };
+        assert_eq!(
+            apply_pins(&items, &PluginPins::default()),
+            (0..8).collect::<Vec<_>>()
+        );
+        let pins = PluginPins {
+            last: vec![
+                "occlusion.esp".into(),
+                "Synthesis.esp".into(),
+                "Gone.esp".into(),
+            ],
+            locked: vec![LockedPlugin {
+                name: "locked.esp".into(),
+                index: 2,
+            }],
+        };
+        assert_eq!(
+            names(apply_pins(&items, &pins)),
+            [
+                "Skyrim.esm",
+                "A.esm",
+                "Locked.esp",
+                "B.esp",
+                "C.esp",
+                "D.esp",
+                "Occlusion.esp",
+                "Synthesis.esp"
+            ]
+        );
+        // A lock past the end of its group stays before the "last" block; a lock inside the
+        // masters is clamped to the start of the rest.
+        let pins = PluginPins {
+            last: vec!["Synthesis.esp".into()],
+            locked: vec![
+                LockedPlugin {
+                    name: "B.esp".into(),
+                    index: 99,
+                },
+                LockedPlugin {
+                    name: "D.esp".into(),
+                    index: 0,
+                },
+            ],
+        };
+        assert_eq!(
+            names(apply_pins(&items, &pins)),
+            [
+                "Skyrim.esm",
+                "A.esm",
+                "D.esp",
+                "Locked.esp",
+                "C.esp",
+                "Occlusion.esp",
+                "B.esp",
+                "Synthesis.esp"
+            ]
+        );
     }
 
     #[test]

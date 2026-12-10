@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 use striptease_analysis::AnalysisOptions;
 use striptease_core::lock::{InstanceLock, mo2_running};
 use striptease_core::pluginlist::{
-    MasterCheck, PluginEntry, plugins_with_missing_masters, restorable_plugins,
-    serialize_loadorder_txt, serialize_plugins_txt,
+    LockedPlugin, MasterCheck, PinItem, PluginEntry, PluginPins, apply_pins,
+    plugins_with_missing_masters, restorable_plugins, serialize_loadorder_txt,
+    serialize_plugins_txt,
 };
 use striptease_core::profile::ProfileSettings;
 use striptease_core::qtini::QtIni;
@@ -72,7 +73,69 @@ pub(crate) fn normalize(order: Vec<OrderItem>) -> Vec<OrderItem> {
     implicit.into_iter().chain(masters).chain(others).collect()
 }
 
+// ----- pins (PLAN Phase 9) ----------------------------------------------------------------------
+
+fn pins_file(s: &Session) -> PathBuf {
+    s.profile
+        .instance
+        .data_dir()
+        .join("plugin-pins")
+        .join(format!("{}.json", s.profile.profile))
+}
+
+pub(crate) fn read_pins(s: &Session) -> PluginPins {
+    fs::read(pins_file(s))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn write_pins(s: &Session, pins: &PluginPins) -> napi::Result<()> {
+    let path = pins_file(s);
+    if pins.is_empty() {
+        let _ = fs::remove_file(&path);
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(err)?;
+    }
+    let json = serde_json::to_vec_pretty(pins).map_err(err)?;
+    striptease_core::fsutil::write_atomic(&path, &json).map_err(err)
+}
+
+/// The order with the profile's pins applied (expects a normalized order).
+pub(crate) fn pinned(s: &Session, order: Vec<OrderItem>) -> Vec<OrderItem> {
+    let pins = read_pins(s);
+    if pins.is_empty() {
+        return order;
+    }
+    let items: Vec<PinItem> = order
+        .iter()
+        .map(|o| PinItem {
+            name: o.entry.name.clone(),
+            master: o.master,
+            implicit: o.entry.implicit,
+        })
+        .collect();
+    let idx = apply_pins(&items, &pins);
+    let mut slots: Vec<Option<OrderItem>> = order.into_iter().map(Some).collect();
+    idx.into_iter().filter_map(|i| slots[i].take()).collect()
+}
+
+/// Writes `plugins.txt` and `loadorder.txt`. The profile's pins are applied first, so no
+/// edit (moves, LOOT, change sets) can shift a pinned plugin.
 pub(crate) fn write_plugins(s: &Session, order: &[OrderItem]) -> napi::Result<()> {
+    let order = pinned(
+        s,
+        order
+            .iter()
+            .map(|o| OrderItem {
+                entry: o.entry.clone(),
+                master: o.master,
+            })
+            .collect(),
+    );
+    let order = order.as_slice();
     check_writable(s)?;
     crate::edit::backup(s, "plugins.txt");
     crate::edit::backup(s, "loadorder.txt");
@@ -286,7 +349,74 @@ pub fn move_plugins(handle: u32, names: Vec<String>, target: u32) -> napi::Resul
         .partition(|p| wanted.contains(&p.entry.name.to_lowercase()) && !p.entry.implicit);
     let at = (target - before).min(rest.len());
     rest.splice(at..at, moved);
-    write_plugins(&s, &normalize(rest))
+    let new = normalize(rest);
+    // A locked plugin moved by hand keeps its lock at the new place.
+    let mut pins = read_pins(&s);
+    let mut relocked = false;
+    for l in &mut pins.locked {
+        if wanted.contains(&l.name.to_lowercase())
+            && let Some(i) = new
+                .iter()
+                .position(|p| p.entry.name.eq_ignore_ascii_case(&l.name))
+        {
+            l.index = i as u32;
+            relocked = true;
+        }
+    }
+    if relocked {
+        write_pins(&s, &pins)?;
+    }
+    write_plugins(&s, &new)
+}
+
+/// The profile's pins (`{last: [names], locked: [{name, index}]}`).
+#[napi(catch_unwind)]
+pub fn plugin_pins(handle: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    Ok(Json(serde_json::to_value(read_pins(&s)).map_err(err)?))
+}
+
+/// Pins plugins (by name): `last` keeps them at the end (in the order pinned), `lock`
+/// keeps them at their current index, `none` releases them. Re-applies the order and
+/// returns how many plugins moved. Re-run the analysis afterwards.
+#[napi(catch_unwind)]
+pub fn pin_plugins(handle: u32, names: Vec<String>, mode: String) -> napi::Result<u32> {
+    let s = session(handle)?;
+    let _guard = s.shared.edit_lock.lock().map_err(err)?;
+    check_writable(&s)?;
+    let order = plugin_order(&s)?;
+    let mut pins = read_pins(&s);
+    let wanted: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    pins.last.retain(|n| !wanted.contains(&n.to_lowercase()));
+    pins.locked
+        .retain(|l| !wanted.contains(&l.name.to_lowercase()));
+    // In load order, implicit plugins excluded (they never move).
+    let targets: Vec<(usize, String)> = order
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !p.entry.implicit && wanted.contains(&p.entry.name.to_lowercase()))
+        .map(|(i, p)| (i, p.entry.name.clone()))
+        .collect();
+    match mode.as_str() {
+        "last" => pins.last.extend(targets.into_iter().map(|(_, n)| n)),
+        "lock" => pins
+            .locked
+            .extend(targets.into_iter().map(|(i, name)| LockedPlugin {
+                name,
+                index: i as u32,
+            })),
+        "none" => {}
+        other => return Err(err(format!("unknown pin mode '{other}'"))),
+    }
+    write_pins(&s, &pins)?;
+    let current: Vec<String> = order.iter().map(|p| p.entry.name.clone()).collect();
+    let new = pinned(&s, normalize(order));
+    let names: Vec<String> = new.iter().map(|p| p.entry.name.clone()).collect();
+    let moved = moved_count(&current, &names);
+    if moved > 0 {
+        write_plugins(&s, &new)?;
+    }
+    Ok(moved as u32)
 }
 
 /// Sorts the active plugins with LOOT. Inactive plugins stay behind their predecessor.
@@ -341,7 +471,8 @@ pub fn loot_sort_plugins(
             .iter()
             .filter_map(|n| by_name.remove(&n.to_lowercase()))
             .collect();
-        let new = normalize(new);
+        // Pinned plugins stay where the pins hold them, whatever LOOT says.
+        let new = pinned(&s, normalize(new));
         let names: Vec<String> = new.iter().map(|p| p.entry.name.clone()).collect();
         let moved = moved_count(&current, &names);
         if apply && moved > 0 {

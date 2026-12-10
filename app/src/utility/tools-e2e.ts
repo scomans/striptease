@@ -20,6 +20,7 @@ import type {
   OverwriteRules,
   OverwriteRulesResult,
   PluginDetails,
+  PluginPins,
   PluginStatus,
   ToolArchive,
   ToolDotnet,
@@ -305,6 +306,38 @@ async function main() {
   await native.dataOpen(ui.handle);
   const providers = native.dataProviders(ui.handle, 'meshes/actors/body.nif');
   check('moved file comes from its mod in the data tree', providers.map((p) => p.name).join() === 'Loose', providers);
+
+  // Pinned plugins: "last" stays at the end, a lock keeps its index; moving a locked
+  // plugin by hand moves the lock.
+  const lo = () =>
+    readFileSync(join(dir, 'profiles', 'Default', 'loadorder.txt'), 'utf8')
+      .split(/\r?\n/)
+      .filter((l) => l && !l.startsWith('#'));
+  await analyze(ui.handle, true);
+  check('pin last moves Base.esp to the end', native.pinPlugins(ui.handle, ['Base.esp'], 'last') > 0 && lo().at(-1) === 'Base.esp', lo());
+  await analyze(ui.handle, true);
+  const lockedAt = lo().indexOf('Loose.esp');
+  check('lock moves nothing', native.pinPlugins(ui.handle, ['Loose.esp'], 'lock') === 0);
+  await analyze(ui.handle, true);
+  native.movePlugins(ui.handle, ['Child.esp'], 1);
+  native.movePlugins(ui.handle, ['Base.esp'], 1);
+  await analyze(ui.handle, true);
+  check(
+    'locked and last plugins hold their place',
+    lo().indexOf('Loose.esp') === lockedAt && lo().at(-1) === 'Base.esp' && lo().indexOf('Child.esp') < lockedAt,
+    { lockedAt, order: lo() },
+  );
+  native.movePlugins(ui.handle, ['Loose.esp'], lo().length - 1);
+  await analyze(ui.handle, true);
+  const pinsNow = native.pluginPins(ui.handle) as PluginPins;
+  check(
+    'a lock moved by hand follows the plugin',
+    lo().at(-2) === 'Loose.esp' && pinsNow.locked[0]?.index === lo().length - 2 && pinsNow.last.join() === 'Base.esp',
+    { pinsNow, order: lo() },
+  );
+  native.pinPlugins(ui.handle, ['Base.esp', 'Loose.esp'], 'none');
+  const released = native.pluginPins(ui.handle) as PluginPins;
+  check('pins released', !released.last.length && !released.locked.length, released);
 
   // Installing a tool from its downloaded archive (tools folder, Run page).
   const dyn = join(root, 'DynDOLOD 3.00-68518-3-00.zip');

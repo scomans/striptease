@@ -61,6 +61,10 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   (\`eslOutOfRange\`: ESL flag but records outside 0x800–0xFFF; \`staleMasterRefs\`: the patch
   overrides records its master no longer has, usually because the master was compacted
   after the patch was made: the patch needs an update or a rebuild).
+- Pinned plugins: the user can keep plugins last (generated patches) or lock their index
+  (\`.striptease/plugin-pins/<profile>.json\`). Every load-order write, LOOT sorting and
+  change sets included, applies the pins afterwards, so a proposed move of a pinned plugin
+  has no effect: leave those plugins where they are.
 - Record conflicts: \`record_conflicts\` (which plugins really change the same records)
   and \`record_diff\` (what differs in one record) before judging a plugin conflict.
 - Crashes and SKSE problems: \`skse_logs\`, \`read_log\`, \`crash_log_summary\`. A DLL at

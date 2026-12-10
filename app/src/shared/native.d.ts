@@ -925,6 +925,13 @@ export declare function overwriteToNewMod(handle: number, paths: Array<string>, 
 /** Rows of the pinned mods (in pin order; missing mods are skipped). */
 export declare function pinnedRows(handle: number): Array<ModRow>
 
+/**
+ * Pins plugins (by name): `last` keeps them at the end (in the order pinned), `lock`
+ * keeps them at their current index, `none` releases them. Re-applies the order and
+ * returns how many plugins moved. Re-run the analysis afterwards.
+ */
+export declare function pinPlugins(handle: number, names: Array<string>, mode: string): number
+
 /** One plugin with its record conflicts and LOOT entry (JSON, see `PluginDetails`). */
 export declare function pluginDetails(handle: number, index: number): unknown
 
@@ -935,6 +942,9 @@ export interface PluginPage {
   total: number
   rows: Array<PluginRow>
 }
+
+/** The profile's pins (`{last: [names], locked: [{name, index}]}`). */
+export declare function pluginPins(handle: number): Json
 
 export interface PluginRow {
   /** Position in the load order (index into the full list). */

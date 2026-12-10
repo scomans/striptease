@@ -3,6 +3,7 @@
 import type { MessagePortMain } from 'electron';
 
 import type {
+  PluginPins,
   OverwriteRules,
   OverwriteRulesResult,
   ArchiveInspection,
@@ -175,6 +176,8 @@ const api: BackendApi = {
   lootSortPlugins: async (h, apply) => edited(h, (await lootSort(h, apply)) as LootSortResult),
   pluginStatus: (h) => native.pluginStatus(h) as PluginStatus,
   disableMissingMasterPlugins: (h) => edited(h, native.disableMissingMasterPlugins(h)),
+  pluginPins: (h) => native.pluginPins(h) as PluginPins,
+  pinPlugins: (h, names, mode) => edited(h, native.pinPlugins(h, names, mode)),
   restoreMissingMasterPlugins: (h) => edited(h, native.restoreMissingMasterPlugins(h)),
 
   listProfiles: (dir) => native.listProfiles(dir),

@@ -2,7 +2,15 @@
 // LOOT results. Filtering happens in the backend; the list fetches visible slices.
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 
-import type { LootSortResult, PluginDetails, PluginFilterMode, PluginRow, PluginSortKey, PluginStatus } from '../../shared/backend-api';
+import type {
+  LootSortResult,
+  PluginDetails,
+  PluginFilterMode,
+  PluginPins,
+  PluginRow,
+  PluginSortKey,
+  PluginStatus,
+} from '../../shared/backend-api';
 import { RowCache } from './row-cache';
 import { Backend, Themes } from './services';
 import { VirtualList } from './virtual-list';
@@ -205,7 +213,14 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
                 />
               </span>
               <span class="c-idx muted">{{ p.index }}</span>
-              <span class="c-name" [title]="p.name">{{ p.name }}</span>
+              <span class="c-name" [title]="p.name"
+                >{{ p.name }}
+                @if (pinOf(p.name); as pin) {
+                  <span class="pin" [title]="pin === 'last' ? 'Always loaded last (pinned)' : 'Position locked'">{{
+                    pin === 'last' ? '⤓' : '🔒'
+                  }}</span>
+                }
+              </span>
               <span class="c-flags muted">{{ p.master ? 'master' : '' }}{{ p.light ? (p.master ? ' · ' : '') + 'light' : '' }}</span>
               <span class="c-rec muted">{{ p.records }}</span>
               <span class="c-conf" [title]="p.conflicts ? 'wins ' + p.wins + ', loses ' + p.loses : ''">
@@ -269,6 +284,33 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
             <button class="st-button" [disabled]="readOnly()" (click)="flagEsl(d.info.name)">Flag as ESL</button>
           }
           <button class="st-button ghost" [disabled]="realBusy()" (click)="showReal(d.info.name)">Real conflicts</button>
+          @if (pinOf(d.info.name); as held) {
+            <button
+              class="st-button"
+              [disabled]="readOnly()"
+              [title]="held === 'last' ? 'Always loaded last' : 'Locked at its position'"
+              (click)="pin(d.info.name, 'none')"
+            >
+              Release {{ held === 'last' ? 'pin' : 'lock' }}
+            </button>
+          } @else if (!d.info.implicit) {
+            <button
+              class="st-button"
+              [disabled]="readOnly()"
+              title="Keeps it at the end of the load order, also after LOOT and new installs (generated patches: Synthesis, DynDOLOD, PGPatcher)"
+              (click)="pin(d.info.name, 'last')"
+            >
+              Keep last
+            </button>
+            <button
+              class="st-button"
+              [disabled]="readOnly()"
+              title="Keeps it at this load-order index, also against LOOT; moving it by hand moves the lock"
+              (click)="pin(d.info.name, 'lock')"
+            >
+              Lock position
+            </button>
+          }
         </div>
         @if (real(); as r) {
           @if (r.plugin === d.info.name) {
@@ -518,6 +560,11 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
       background: var(--st-color-selection);
     }
     /* Masters and dependents of the selected plugin (PLAN Phase 9). */
+    .pin {
+      margin-left: 4px;
+      font-size: var(--st-font-size-small);
+      color: var(--st-color-fg-muted);
+    }
     .row.is-master {
       box-shadow: inset 3px 0 0 var(--st-color-info);
       background: color-mix(in srgb, var(--st-color-info) 12%, transparent);
@@ -628,6 +675,7 @@ export class PluginsPage {
   private readonly backend = inject(Backend);
   private readonly destroyRef = inject(DestroyRef);
   readonly status = signal<PluginStatus | null>(null);
+  readonly pins = signal<PluginPins>({ last: [], locked: [] });
   readonly preview = signal<LootSortResult | null>(null);
   readonly sorting = signal(false);
   readonly error = signal('');
@@ -708,7 +756,9 @@ export class PluginsPage {
     const s = this.ws.session();
     if (!s) return;
     try {
-      this.status.set(await (await this.backend.ready).pluginStatus(s.handle));
+      const api = await this.backend.ready;
+      this.status.set(await api.pluginStatus(s.handle));
+      this.pins.set(await api.pluginPins(s.handle));
     } catch {
       this.status.set(null);
     }
@@ -782,6 +832,19 @@ export class PluginsPage {
     // Optimistic: show the new state until the analysis has the real one.
     this.cache.rows.update((rows) => rows.map((r) => (r && names.includes(r.name) && !r.implicit ? { ...r, active } : r)));
     return this.run(async (h) => (await this.backend.ready).setPluginsActive(h, names, active));
+  }
+
+  pinOf(name: string): 'last' | 'lock' | null {
+    const k = name.toLowerCase();
+    const p = this.pins();
+    if (p.last.some((n) => n.toLowerCase() === k)) return 'last';
+    return p.locked.some((l) => l.name.toLowerCase() === k) ? 'lock' : null;
+  }
+
+  /** Pins the picked plugins (or `name` alone when it is not among them). */
+  pin(name: string, mode: 'last' | 'lock' | 'none') {
+    const names = this.picked().has(name) && this.picked().size > 1 ? [...this.picked()] : [name];
+    return this.run(async (h) => (await this.backend.ready).pinPlugins(h, names, mode));
   }
 
   disableMissingMasters() {

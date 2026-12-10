@@ -219,6 +219,14 @@ export interface NexusIdCandidates {
   candidates: { index: number; mod: string; file: string; modId: number; version: string }[];
 }
 
+/** Plugins held in place (PLAN Phase 9), per profile. */
+export interface PluginPins {
+  /** Always at the end of their group (masters or the rest), in this order. */
+  last: string[];
+  /** Plugins kept at a load-order index (also against LOOT). */
+  locked: { name: string; index: number }[];
+}
+
 /** Overwrite rule (PLAN Phase 9): file pattern → move into a mod or discard. */
 export interface OverwriteRule {
   /** Case-insensitive; `*`, `?`, `**`; without `/` it matches a name at any depth. */
@@ -1202,6 +1210,9 @@ export type BackendApi = {
   pluginStatus(handle: number): PluginStatus;
   /** Switches off the plugins with missing masters; returns how many. */
   disableMissingMasterPlugins(handle: number): number;
+  pluginPins(handle: number): PluginPins;
+  /** `last`, `lock` or `none`; returns how many plugins moved. */
+  pinPlugins(handle: number, names: string[], mode: 'last' | 'lock' | 'none'): number;
   /** Switches the remembered plugins back on whose masters are loaded again. */
   restoreMissingMasterPlugins(handle: number): number;
 
