@@ -547,16 +547,6 @@ impl NexusClient {
         })
     }
 
-    pub fn md5_search(&self, game: &str, md5: &str) -> Result<Vec<Md5Hit>> {
-        if md5.len() != 32 || !md5.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Err(NexusError::Invalid(format!("not an MD5 digest: {md5}")));
-        }
-        match self.get(&format!("games/{game}/mods/md5_search/{md5}.json"), true) {
-            Err(NexusError::NotFound) => Ok(Vec::new()),
-            r => r,
-        }
-    }
-
     /// The user's endorsements (all games).
     pub fn endorsements(&self) -> Result<Vec<UserEndorsement>> {
         self.get("user/endorsements.json", true)

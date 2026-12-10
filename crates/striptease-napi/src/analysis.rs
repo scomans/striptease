@@ -38,23 +38,10 @@ pub mod flag {
     pub const COUNT: usize = 13;
 }
 
-/// Notes and tags from the knowledge base, keyed by mod name.
-pub type Annotations = HashMap<String, Annotation>;
-
-pub(crate) fn load_annotations(s: &LoadedProfileRef) -> Annotations {
-    Knowledge::open(&s.instance.data_dir())
-        .and_then(|kb| kb.annotations())
-        .map(|v| v.into_iter().map(|a| (a.name.clone(), a)).collect())
-        .unwrap_or_default()
-}
-
-type LoadedProfileRef = striptease_index::LoadedProfile;
-
 /// Recomputes the flags of every mod (cheap: one pass over the mods).
 pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
     let analysis = s.analysis.read().map_err(err)?.clone();
-    let notes = s.shared.annotations.read().map_err(err)?;
-    let fomod = s.shared.fomod.read().map_err(err)?;
+    let notes = s.shared.view()?;
     let flags = s
         .profile
         .mods
@@ -74,13 +61,20 @@ pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
             if m.origin.is_some() && (m.files == 0 || m.losing == m.files) {
                 f |= flag::UNUSED;
             }
-            if m.meta.has_notes || notes.get(&m.name).is_some_and(|a| !a.notes.is_empty()) {
+            if m.meta.has_notes
+                || notes
+                    .annotation(&m.name)
+                    .is_some_and(|a| !a.notes.is_empty())
+            {
                 f |= flag::HAS_NOTES;
             }
-            if notes.get(&m.name).is_some_and(|a| !a.tags.is_empty()) {
+            if notes
+                .annotation(&m.name)
+                .is_some_and(|a| !a.tags.is_empty())
+            {
                 f |= flag::HAS_TAGS;
             }
-            if m.meta.fomod_plus.is_some() || fomod.contains(&m.name) {
+            if m.meta.fomod_plus.is_some() || notes.has_fomod(&m.name) {
                 f |= flag::FOMOD;
             }
             if let Some(a) = &analysis
@@ -238,7 +232,7 @@ pub(crate) fn analyze_now(
     opts: &AnalysisOptions,
     force: bool,
 ) -> napi::Result<Arc<striptease_analysis::ProfileAnalysis>> {
-    let _running = s.shared.analyze_lock.lock().map_err(err)?;
+    let _running = s.shared.serialize_analysis()?;
     let existing = s.analysis.read().map_err(err)?.clone();
     Ok(match existing {
         Some(a) if !force => a,
@@ -295,21 +289,21 @@ pub(crate) fn apply_mod_filter(s: &Session, text: &str, flags: u32) -> napi::Res
 /// Like [`filter_mods`], plus what only the UI list does: without a filter, collapsed
 /// separators hide their blocks; in focus mode only the focus set remains.
 fn filter_mods_ui(s: &Session, text: &str, flags: u32) -> napi::Result<Vec<u32>> {
-    let focus = s.shared.focus.read().map_err(err)?.clone();
-    let category = *s.shared.category_filter.read().map_err(err)?;
+    let focus = s.shared.focus()?;
+    let category = s.shared.category_filter()?;
     let sorted = {
         let key = &s.mod_sort.read().map_err(err)?.0;
         !key.is_empty() && key != "priority"
     };
     if text.trim().is_empty() && flags == 0 && focus.is_none() && !sorted && category.is_none() {
-        let collapsed = s.shared.collapsed.read().map_err(err)?;
+        let view = s.shared.view()?;
         let n = s.profile.mods.len();
         let mut out = Vec::with_capacity(n);
         let mut i = 0;
         while i < n {
             out.push(i as u32);
             let m = &s.profile.mods[i];
-            if m.is_separator && collapsed.contains(&m.name) {
+            if m.is_separator && view.is_collapsed(&m.name) {
                 i = s.outline.block_end[i] as usize;
             } else {
                 i += 1;
@@ -339,7 +333,7 @@ fn filter_mods_ui(s: &Session, text: &str, flags: u32) -> napi::Result<Vec<u32>>
 pub(crate) fn filter_mods(s: &Session, text: &str, flags: u32) -> napi::Result<Vec<u32>> {
     let needle = text.trim().to_lowercase();
     let mod_flags = s.flags.read().map_err(err)?;
-    let notes = s.shared.annotations.read().map_err(err)?;
+    let notes = s.shared.view()?;
     let analysis = s.analysis.read().map_err(err)?.clone();
     let matches_text = |i: usize| -> bool {
         if needle.is_empty() {
@@ -349,7 +343,7 @@ pub(crate) fn filter_mods(s: &Session, text: &str, flags: u32) -> napi::Result<V
         if m.name.to_lowercase().contains(&needle) {
             return true;
         }
-        if let Some(a) = notes.get(&m.name)
+        if let Some(a) = notes.annotation(&m.name)
             && (a.notes.to_lowercase().contains(&needle)
                 || a.tags.iter().any(|t| t.to_lowercase().contains(&needle)))
         {
@@ -402,7 +396,7 @@ fn sort_mods(s: &Session, visible: &mut Vec<u32>, key: &str, desc: bool) -> napi
     }
     visible.retain(|&i| !mods[i as usize].is_separator);
     let flags = s.flags.read().map_err(err)?;
-    let notes = s.shared.annotations.read().map_err(err)?;
+    let notes = s.shared.view()?;
     let lower = |t: &str| t.to_lowercase();
     // Precomputed keys: string keys sort with empty values last.
     enum K {
@@ -421,7 +415,7 @@ fn sort_mods(s: &Session, visible: &mut Vec<u32>, key: &str, desc: bool) -> napi
                 ))),
                 "category" => {
                     let tags = notes
-                        .get(&m.name)
+                        .annotation(&m.name)
                         .map(|a| a.tags.join(" "))
                         .unwrap_or_default();
                     let cat = m
@@ -471,19 +465,13 @@ fn update_annotation(
     change(&mut kb, &name).map_err(err)?;
     let record = kb.mod_record(&name).map_err(err)?;
     {
-        let mut notes = s.shared.annotations.write().map_err(err)?;
-        if record.notes.is_empty() && record.tags.is_empty() {
-            notes.remove(&name);
-        } else {
-            notes.insert(
-                name.clone(),
-                Annotation {
-                    name,
-                    notes: record.notes,
-                    tags: record.tags,
-                },
-            );
-        }
+        let annotation =
+            (!record.notes.is_empty() || !record.tags.is_empty()).then(|| Annotation {
+                name: name.clone(),
+                notes: record.notes,
+                tags: record.tags,
+            });
+        s.shared.set_annotation(&name, annotation)?;
     }
     compute_flags(s)?;
     let (text, flags) = s.filter.read().map_err(err)?.clone();
@@ -522,9 +510,9 @@ pub struct TagCount {
 #[napi(catch_unwind)]
 pub fn all_tags(handle: u32) -> napi::Result<Vec<TagCount>> {
     let s = session(handle)?;
-    let notes = s.shared.annotations.read().map_err(err)?;
+    let notes = s.shared.view()?;
     let mut counts: HashMap<&str, u32> = HashMap::new();
-    for a in notes.values() {
+    for a in notes.annotations() {
         for t in &a.tags {
             *counts.entry(t).or_default() += 1;
         }
@@ -552,8 +540,8 @@ pub fn mod_details(handle: u32, index: u32) -> napi::Result<Json> {
         .mods
         .get(i)
         .ok_or_else(|| err("index out of range"))?;
-    let notes = s.shared.annotations.read().map_err(err)?;
-    let annotation = notes.get(&m.name);
+    let notes = s.shared.view()?;
+    let annotation = notes.annotation(&m.name);
     let flags = s.flags.read().map_err(err)?.get(i).copied().unwrap_or(0);
     let analysis = s.analysis.read().map_err(err)?.clone();
 
@@ -1089,7 +1077,7 @@ pub fn search_all(handle: u32, query: String, limit: u32) -> napi::Result<Json> 
     if needle.is_empty() {
         return Ok(Json(json!({ "mods": [], "plugins": [], "files": [] })));
     }
-    let notes = s.shared.annotations.read().map_err(err)?;
+    let notes = s.shared.view()?;
     let mut mods = Vec::new();
     for (i, m) in s.profile.mods.iter().enumerate() {
         if mods.len() >= limit {
@@ -1098,7 +1086,7 @@ pub fn search_all(handle: u32, query: String, limit: u32) -> napi::Result<Json> 
         if m.is_separator {
             continue;
         }
-        let a = notes.get(&m.name);
+        let a = notes.annotation(&m.name);
         let field = if m.name.to_lowercase().contains(&needle) {
             Some("name")
         } else if a.is_some_and(|a| a.tags.iter().any(|t| t.to_lowercase().contains(&needle))) {
@@ -1128,8 +1116,8 @@ pub fn search_all(handle: u32, query: String, limit: u32) -> napi::Result<Json> 
         .into_iter()
         .map(|n| {
             json!({
-                "path": tree.path(n),
-                "origin": tree.winner(n).map(|o| tree.origins[o as usize].name.clone()),
+                "path": tree.node(n).path(),
+                "origin": tree.node(n).winner().map(|o| tree.origins().name(o).to_string()),
             })
         })
         .collect();

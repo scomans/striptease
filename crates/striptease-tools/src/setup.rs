@@ -92,10 +92,8 @@ fn parent(path: &str) -> &str {
 /// Looks for known programs in an archive.
 pub fn inspect(archive: &Archive, tools_dir: &Path) -> Result<ToolArchive, Error> {
     let mut programs: Vec<FoundProgram> = archive
-        .entries
-        .iter()
-        .filter(|e| !e.is_dir)
-        .filter_map(|e| {
+        .files()
+        .filter_map(|(_, e)| {
             let def = tool_for_exe(e.path.rsplit('/').next()?)?;
             Some(FoundProgram {
                 id: def.id,
@@ -164,10 +162,7 @@ pub fn install(
         fs::remove_dir_all(&staging).map_err(|e| Error::io(staging.display(), e))?;
     }
     let targets: Vec<(usize, Vec<PathBuf>)> = archive
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| !e.is_dir)
+        .files()
         .filter_map(|(i, e)| {
             let rel = e.path.strip_prefix(&prefix)?;
             Some((i, vec![staging.join(rel)]))

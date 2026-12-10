@@ -27,10 +27,7 @@ fn below<'a>(path: &'a str, root: &str) -> Option<&'a str> {
 /// Everything below `root` (files only), as (destination, entry).
 pub fn simple(archive: &Archive, root: &str) -> Vec<(String, usize)> {
     archive
-        .entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| !e.is_dir)
+        .files()
         .filter_map(|(i, e)| below(&e.path, root).map(|rest| (rest.to_string(), i)))
         .collect()
 }
@@ -92,10 +89,7 @@ impl FomodPackage {
         let info = raw_info.as_deref().and_then(|b| Info::parse(b).ok());
         let mut sources = Vec::new();
         let mut entry_of = Vec::new();
-        for (i, e) in archive.entries.iter().enumerate() {
-            if e.is_dir {
-                continue;
-            }
+        for (i, e) in archive.files() {
             if let Some(rest) = below(&e.path, root) {
                 sources.push(SourceEntry {
                     path: rest.to_string(),

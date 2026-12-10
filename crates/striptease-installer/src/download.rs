@@ -109,7 +109,7 @@ pub fn tidy_name(s: &str) -> String {
 
 /// `Some Mod-12345-1-2-1690000000` → `Some Mod` (Nexus download names: mod id, version
 /// parts and a timestamp after the title).
-pub fn strip_nexus_suffix(stem: &str) -> String {
+pub(crate) fn strip_nexus_suffix(stem: &str) -> String {
     let parts: Vec<&str> = stem.split('-').collect();
     let digits = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit());
     // Version parts: numbers or short tags such as `a`.

@@ -52,7 +52,7 @@ pub struct DirCase {
 
 impl DirCase {
     /// Learns the folder structure of an existing mod folder.
-    pub fn learn_dir(&mut self, root: &Path) {
+    pub(crate) fn learn_dir(&mut self, root: &Path) {
         let mut stack = vec![(root.to_path_buf(), String::new())];
         while let Some((dir, rel)) = stack.pop() {
             let Ok(rd) = fs::read_dir(&dir) else { continue };

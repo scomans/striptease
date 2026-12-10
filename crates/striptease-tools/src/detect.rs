@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use striptease_tree::FileTree;
+use striptease_tree::{FileTree, ROOT};
 
 use crate::catalog::{Automation, TOOLS, ToolDef, tool_for_exe};
 
@@ -90,14 +90,14 @@ pub fn detect(exes: &[ExeInput], tree: Option<&FileTree>, data_dir: &Path) -> Ve
     }
     if let Some(tree) = tree {
         for node in tree.files() {
-            let name = tree.name(node);
+            let name = tree.node(node).name();
             if !name.to_ascii_lowercase().ends_with(".exe") {
                 continue;
             }
             let Some(def) = tool_for_exe(name) else {
                 continue;
             };
-            let rel = tree.path(node);
+            let rel = tree.node(node).path();
             let binary = striptease_core::fsutil::join_case_insensitive(data_dir, &rel);
             let same = |b: &Path| {
                 b.to_string_lossy()
@@ -108,8 +108,9 @@ pub fn detect(exes: &[ExeInput], tree: Option<&FileTree>, data_dir: &Path) -> Ve
                 continue;
             }
             let r#mod = tree
-                .winner(node)
-                .map(|o| tree.origins[o as usize].name.clone())
+                .node(node)
+                .winner()
+                .map(|o| tree.origins().name(o).to_string())
                 .unwrap_or_default();
             out.push(DetectedTool {
                 id: def.id,
@@ -157,7 +158,8 @@ fn in_data(tree: Option<&FileTree>, data_dir: &Path, binary: &Path) -> bool {
     let (Some(tree), Ok(rel)) = (tree, binary.strip_prefix(data_dir)) else {
         return false;
     };
-    tree.lookup(&rel.to_string_lossy().replace('\\', "/"))
+    tree.node(ROOT)
+        .lookup(&rel.to_string_lossy().replace('\\', "/"))
         .is_some()
 }
 
@@ -202,16 +204,19 @@ mod tests {
             "CalienteTools/BodySlide/Config.xml",
         ]);
         let b = boxed(&["Pandora Behaviour Engine+.exe"]);
-        let tree = FileTree::from_files(&[
-            OriginFiles {
-                name: "BodySlide and Outfit Studio",
-                files: &a,
-            },
-            OriginFiles {
-                name: "Pandora",
-                files: &b,
-            },
-        ]);
+        let tree = FileTree::from_files(
+            &[
+                OriginFiles {
+                    name: "BodySlide and Outfit Studio",
+                    files: &a,
+                },
+                OriginFiles {
+                    name: "Pandora",
+                    files: &b,
+                },
+            ],
+            &[],
+        );
         let exes = vec![
             ExeInput {
                 title: "SSEEdit".into(),

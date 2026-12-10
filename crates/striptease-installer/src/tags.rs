@@ -23,9 +23,9 @@ use serde::{Deserialize, Serialize};
 use striptease_core::fsutil::write_atomic;
 use striptease_core::qtini::{IniEdit, QtIni};
 
-pub const FILE: &str = "download-tags.json";
+const FILE: &str = "download-tags.json";
 /// Key of the separator id in a separator's `meta.ini` (`[Plugins]`).
-pub const LINK_KEY: &str = "MO2%20Improved\\link_uid";
+const LINK_KEY: &str = "MO2%20Improved\\link_uid";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tag {
@@ -65,7 +65,7 @@ fn yes() -> bool {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Assign {
+struct Assign {
     #[serde(default)]
     pub on: Vec<String>,
     #[serde(default)]
@@ -74,14 +74,17 @@ pub struct Assign {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagStore {
+    /// The instance data folder the store is read from and written to.
+    #[serde(skip)]
+    dir: PathBuf,
     #[serde(default)]
-    pub tags: Vec<Tag>,
+    tags: Vec<Tag>,
     #[serde(default)]
-    pub items: BTreeMap<String, Assign>,
+    items: BTreeMap<String, Assign>,
 }
 
 /// File key: lowercase name without folders and without `.unfinished`.
-pub fn file_key(file: &str) -> String {
+fn file_key(file: &str) -> String {
     let name = file
         .rsplit(['/', '\\'])
         .next()
@@ -103,7 +106,7 @@ fn new_id() -> String {
 }
 
 impl Tag {
-    pub fn new(name: &str) -> Self {
+    fn new(name: &str) -> Self {
         Tag {
             id: new_id(),
             name: name.trim().to_string(),
@@ -121,6 +124,21 @@ impl Tag {
         }
     }
 
+    /// Index of the separator this tag is linked to, among `separators` (index, folder):
+    /// the link survives renames because it is matched by the id in `meta.ini`.
+    pub fn separator_in(
+        &self,
+        separators: impl IntoIterator<Item = (usize, PathBuf)>,
+    ) -> Option<usize> {
+        if self.link_uid.is_empty() {
+            return None;
+        }
+        separators
+            .into_iter()
+            .find(|(_, dir)| separator_uid(dir).as_deref() == Some(self.link_uid.as_str()))
+            .map(|(i, _)| i)
+    }
+
     fn matches(&self, key: &str) -> bool {
         self.keywords
             .iter()
@@ -130,7 +148,7 @@ impl Tag {
 
 impl TagStore {
     /// Starter tags for a fresh store.
-    pub fn defaults() -> Self {
+    fn defaults() -> Self {
         let mut patches = Tag::new("Patches");
         patches.id = "patches".into();
         patches.keywords = vec!["patch".into(), "hotfix".into()];
@@ -145,33 +163,115 @@ impl TagStore {
         protected.color = "#c25b3a".into();
         TagStore {
             tags: vec![patches, later, protected],
-            items: BTreeMap::new(),
+            ..Self::default()
         }
     }
 
-    pub fn path(data_dir: &Path) -> PathBuf {
+    fn path(data_dir: &Path) -> PathBuf {
         data_dir.join(FILE)
     }
 
-    /// The instance's tags; the starter set when there is no file yet.
-    pub fn load(data_dir: &Path) -> Self {
-        fs::read(Self::path(data_dir))
+    /// The instance's tags; the starter set when there is no file yet. Every change
+    /// made through the methods below is written back to `data_dir`.
+    pub fn open(data_dir: &Path) -> Self {
+        let mut store: Self = fs::read(Self::path(data_dir))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_else(Self::defaults)
+            .unwrap_or_else(Self::defaults);
+        store.dir = data_dir.to_path_buf();
+        store
     }
 
-    pub fn exists(data_dir: &Path) -> bool {
-        Self::path(data_dir).is_file()
+    /// All tags, in display order.
+    pub fn iter(&self) -> impl Iterator<Item = &Tag> {
+        self.tags.iter()
     }
 
-    pub fn save(&self, data_dir: &Path) -> std::io::Result<()> {
-        fs::create_dir_all(data_dir)?;
+    fn persist(&self) -> std::io::Result<()> {
+        fs::create_dir_all(&self.dir)?;
         let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        write_atomic(&Self::path(data_dir), &json)
+        write_atomic(&Self::path(&self.dir), &json)
     }
 
-    pub fn by_id(&self, id: &str) -> Option<&Tag> {
+    /// Adds or replaces a tag (matched by id; empty id: a new one). Returns its id.
+    pub fn save_tag(&mut self, tag: Tag) -> std::io::Result<String> {
+        let id = self.upsert(tag);
+        self.persist()?;
+        Ok(id)
+    }
+
+    /// Deletes a tag and every assignment of it.
+    pub fn delete_tag(&mut self, id: &str) -> std::io::Result<()> {
+        self.remove(id);
+        self.persist()
+    }
+
+    /// Sets or removes a tag on files.
+    pub fn assign(&mut self, files: &[String], tag_id: &str, on: bool) -> std::io::Result<()> {
+        self.set(files, tag_id, on);
+        self.persist()
+    }
+
+    /// Links a tag to a separator (`(folder, display name)`; the folder gets a stable id
+    /// in its `meta.ini`) or removes the link (`None`). `position`: `top` or `bottom`.
+    pub fn link(
+        &mut self,
+        tag_id: &str,
+        separator: Option<(&Path, &str)>,
+        position: &str,
+    ) -> std::io::Result<()> {
+        let mut tag = self
+            .by_id(tag_id)
+            .cloned()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "unknown tag"))?;
+        match separator {
+            Some((dir, name)) => {
+                tag.link_uid = ensure_separator_uid(dir)?;
+                tag.link = name.to_string();
+            }
+            None => {
+                tag.link_uid.clear();
+                tag.link.clear();
+            }
+        }
+        tag.position = position.to_string();
+        self.save_tag(tag).map(drop)
+    }
+
+    /// After a file was installed: its `clear` tags ("Install later") come off. Does
+    /// nothing while the instance has no tag file of its own.
+    pub fn finish_install(data_dir: &Path, file: &str) {
+        if !Self::path(data_dir).is_file() {
+            return;
+        }
+        let mut store = Self::open(data_dir);
+        if store.installed(file) {
+            let _ = store.persist();
+        }
+    }
+
+    /// Whether MO2 Improved's tags can be offered for import (we have none of our own).
+    pub fn import_offer(data_dir: &Path, instance_root: &Path) -> bool {
+        !Self::path(data_dir).is_file()
+            && read_mo2_improved(instance_root).is_some_and(|t| !t.tags.is_empty())
+    }
+
+    /// Takes over MO2 Improved's tags (`accept`), or declines the offer for good by
+    /// writing our own file. Their file is only read. Returns the number of tags taken.
+    pub fn import_mo2_improved(
+        data_dir: &Path,
+        instance_root: &Path,
+        accept: bool,
+    ) -> std::io::Result<usize> {
+        let theirs = read_mo2_improved(instance_root).filter(|_| accept);
+        let taken = theirs.as_ref().map_or(0, |t| t.tags.len());
+        let mut store = theirs.unwrap_or_else(|| Self::open(data_dir));
+        store.dir = data_dir.to_path_buf();
+        store.persist()?;
+        Ok(taken)
+    }
+
+    fn by_id(&self, id: &str) -> Option<&Tag> {
         self.tags.iter().find(|t| t.id == id)
     }
 
@@ -194,7 +294,7 @@ impl TagStore {
 
     /// Sets or removes a tag on files. Keyword matches are kept as exceptions (`off`)
     /// rather than entries, so the stored list stays small.
-    pub fn set(&mut self, files: &[String], tag_id: &str, on: bool) {
+    fn set(&mut self, files: &[String], tag_id: &str, on: bool) {
         let Some(tag) = self.by_id(tag_id).cloned() else {
             return;
         };
@@ -216,7 +316,7 @@ impl TagStore {
     }
 
     /// After installing `file`: removes its `clear` tags. Returns whether anything changed.
-    pub fn installed(&mut self, file: &str) -> bool {
+    fn installed(&mut self, file: &str) -> bool {
         let clear: Vec<String> = self
             .of(file)
             .iter()
@@ -230,7 +330,7 @@ impl TagStore {
     }
 
     /// Adds or replaces a tag (matched by id). Returns its id.
-    pub fn upsert(&mut self, mut tag: Tag) -> String {
+    fn upsert(&mut self, mut tag: Tag) -> String {
         tag.name = tag.name.trim().to_string();
         if tag.id.is_empty() {
             tag.id = new_id();
@@ -247,7 +347,7 @@ impl TagStore {
         id
     }
 
-    pub fn remove(&mut self, id: &str) {
+    fn remove(&mut self, id: &str) {
         self.tags.retain(|t| t.id != id);
         for a in self.items.values_mut() {
             a.on.retain(|x| x != id);
@@ -256,17 +356,10 @@ impl TagStore {
         self.items
             .retain(|_, a| !a.on.is_empty() || !a.off.is_empty());
     }
-
-    /// Forgets assignments of files that no longer exist.
-    pub fn prune(&mut self, existing: &[String]) {
-        let keys: std::collections::HashSet<String> =
-            existing.iter().map(|f| file_key(f)).collect();
-        self.items.retain(|k, _| keys.contains(k));
-    }
 }
 
 /// MO2 Improved's tag file, if the instance has one.
-pub fn mo2_improved_file(instance_root: &Path) -> PathBuf {
+fn mo2_improved_file(instance_root: &Path) -> PathBuf {
     instance_root
         .join("plugins")
         .join("data")
@@ -274,13 +367,13 @@ pub fn mo2_improved_file(instance_root: &Path) -> PathBuf {
 }
 
 /// Reads MO2 Improved's tags (read only).
-pub fn read_mo2_improved(instance_root: &Path) -> Option<TagStore> {
+fn read_mo2_improved(instance_root: &Path) -> Option<TagStore> {
     let b = fs::read(mo2_improved_file(instance_root)).ok()?;
     serde_json::from_slice(&b).ok()
 }
 
 /// The link id of a separator folder (`None` if it has none).
-pub fn separator_uid(sep_dir: &Path) -> Option<String> {
+fn separator_uid(sep_dir: &Path) -> Option<String> {
     let text = fs::read(sep_dir.join("meta.ini")).ok()?;
     let ini = QtIni::parse_filtered(&String::from_utf8_lossy(&text), |s, k| {
         s == "Plugins" && k == LINK_KEY
@@ -292,7 +385,7 @@ pub fn separator_uid(sep_dir: &Path) -> Option<String> {
 }
 
 /// The separator's link id, created (and written to its `meta.ini`) when missing.
-pub fn ensure_separator_uid(sep_dir: &Path) -> std::io::Result<String> {
+fn ensure_separator_uid(sep_dir: &Path) -> std::io::Result<String> {
     if let Some(u) = separator_uid(sep_dir) {
         return Ok(u);
     }

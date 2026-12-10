@@ -18,6 +18,7 @@ pub mod manage;
 pub mod nexus;
 pub mod pty;
 pub mod saves;
+pub mod shared;
 pub mod tools;
 
 use std::collections::HashMap;
@@ -107,7 +108,7 @@ struct Session {
     /// Increases with every edit; a new snapshot replaces the session under its handle.
     generation: u64,
     /// State that survives edits (layout, collapsed separators, pins, notes, locks).
-    shared: Arc<edit::Shared>,
+    shared: Arc<shared::Shared>,
     /// Nested separators and groups of `profile.mods`.
     outline: striptease_core::layout::Outline,
     /// Per-separator aggregates for collapsed rows, indexed like `profile.mods`.
@@ -141,7 +142,7 @@ static NEXT_HANDLE: AtomicU32 = AtomicU32::new(1);
 impl Session {
     /// A fresh session (or snapshot) for a loaded profile. The analysis is attached by
     /// the caller.
-    fn new(profile: Arc<LoadedProfile>, shared: Arc<edit::Shared>, generation: u64) -> Self {
+    fn new(profile: Arc<LoadedProfile>, shared: Arc<shared::Shared>, generation: u64) -> Self {
         let categories = profile
             .categories
             .iter()
@@ -301,7 +302,7 @@ pub fn open_session(
                 ignored_conflicts: s.ignored_conflicts,
             },
         };
-        let shared = Arc::new(edit::Shared::load(&profile));
+        let shared = Arc::new(shared::Shared::load(&profile));
         let session = Session::new(Arc::new(profile), shared, 0);
         analysis::compute_flags(&session)?;
         analysis::apply_mod_filter(&session, "", 0)?;
@@ -333,10 +334,7 @@ pub fn mod_rows(handle: u32, start: u32, count: u32) -> napi::Result<Vec<ModRow>
 /// Builds rows for mods by full-list index.
 fn make_mod_rows(s: &Session, indices: &[u32]) -> napi::Result<Vec<ModRow>> {
     let flags = s.flags.read().map_err(err)?;
-    let notes = s.shared.annotations.read().map_err(err)?;
-    let collapsed = s.shared.collapsed.read().map_err(err)?;
-    let pins = s.shared.pins.read().map_err(err)?;
-    let focus = s.shared.focus.read().map_err(err)?;
+    let view = s.shared.view()?;
     Ok(indices
         .iter()
         .map(|&i| {
@@ -360,24 +358,26 @@ fn make_mod_rows(s: &Session, indices: &[u32]) -> napi::Result<Vec<ModRow>> {
                     .primary_category
                     .and_then(|c| s.categories.get(&c).cloned()),
                 has_notes: m.meta.has_notes
-                    || notes.get(&m.name).is_some_and(|a| !a.notes.is_empty()),
+                    || view
+                        .annotation(&m.name)
+                        .is_some_and(|a| !a.notes.is_empty()),
                 flags: flags.get(i as usize).copied().unwrap_or(0),
-                tags: notes
-                    .get(&m.name)
+                tags: view
+                    .annotation(&m.name)
                     .map(|a| a.tags.clone())
                     .unwrap_or_default(),
                 files: m.files,
                 winning: m.winning,
                 losing: m.losing,
                 level: s.outline.level[i as usize],
-                collapsed: m.is_separator && collapsed.contains(&m.name),
+                collapsed: m.is_separator && view.is_collapsed(&m.name),
                 group: s.outline.is_group[i as usize],
                 block_mods: s.blocks[i as usize].mods,
                 block_enabled: s.blocks[i as usize].enabled,
                 block_updates: s.blocks[i as usize].updates,
                 block_conflict: s.blocks[i as usize].conflict,
-                pinned: pins.iter().any(|p| p == &m.name),
-                focused: focus.as_ref().is_some_and(|f| f.selected.contains(&m.name)),
+                pinned: view.is_pinned(&m.name),
+                focused: view.focus().is_some_and(|f| f.selected.contains(&m.name)),
             }
         })
         .collect())
@@ -477,12 +477,12 @@ pub fn mod_conflicts(handle: u32, index: u32) -> napi::Result<ModConflicts> {
     let peers = |v: Vec<(u32, u32)>| {
         v.into_iter()
             .map(|(o, files)| ConflictPeer {
-                name: tree.origins[o as usize].name.clone(),
+                name: tree.origins().name(o).to_string(),
                 files,
             })
             .collect()
     };
-    let c = tree.origin_conflicts(origin);
+    let c = tree.conflicts().of_origin(origin);
     Ok(ModConflicts {
         overwrites: peers(c.overwrites),
         overwritten_by: peers(c.overwritten_by),
@@ -503,13 +503,14 @@ pub struct TreeEntry {
 fn tree_entry(s: &Session, node: u32) -> TreeEntry {
     let tree = &s.profile.tree;
     TreeEntry {
-        name: tree.name(node).to_string(),
-        path: tree.path(node),
-        is_dir: tree.is_dir(node),
+        name: tree.node(node).name().to_string(),
+        path: tree.node(node).path(),
+        is_dir: tree.node(node).is_dir(),
         origin: tree
-            .winner(node)
-            .map(|o| tree.origins[o as usize].name.clone()),
-        providers: tree.providers(node).len() as u32,
+            .node(node)
+            .winner()
+            .map(|o| tree.origins().name(o).to_string()),
+        providers: tree.node(node).providers().len() as u32,
     }
 }
 
@@ -519,10 +520,12 @@ pub fn tree_children(handle: u32, path: String) -> napi::Result<Vec<TreeEntry>> 
     let s = session(handle)?;
     let tree = &s.profile.tree;
     let node = tree
+        .node(striptease_tree::ROOT)
         .lookup(&path)
         .ok_or_else(|| err(format!("not found: {path}")))?;
     Ok(tree
-        .children(node)
+        .node(node)
+        .children()
         .iter()
         .map(|&n| tree_entry(&s, n))
         .collect())

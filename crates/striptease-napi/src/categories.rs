@@ -200,7 +200,7 @@ pub fn save_categories(handle: u32, categories: Vec<CategoryInput>) -> AsyncTask
 #[napi(catch_unwind)]
 pub fn set_category_filter(handle: u32, id: Option<u32>) -> napi::Result<u32> {
     let s = session(handle)?;
-    *s.shared.category_filter.write().map_err(err)? = id;
+    s.shared.set_category_filter(id)?;
     let (text, flags) = s.filter.read().map_err(err)?.clone();
     analysis::apply_mod_filter(&s, &text, flags)
 }

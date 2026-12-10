@@ -37,19 +37,18 @@ fn lists_and_extracts_zip_and_7z() {
     let a = Archive::open(&zip).unwrap();
     assert_eq!(a.format, Format::Zip);
     // The escaping entry is dropped.
-    assert!(a.entries.iter().all(|e| !e.path.contains("evil")));
+    assert!(a.files().map(|(_, e)| e).all(|e| !e.path.contains("evil")));
     assert_eq!(
-        detect(&a.entries),
+        a.layout(),
         Layout::Simple {
             root: "Wrapper/Data".into()
         }
     );
-    let foo = a
-        .entries
-        .iter()
-        .position(|e| e.path.ends_with("Foo.esp"))
+    let (foo, _) = a
+        .files()
+        .find(|(_, e)| e.path.ends_with("Foo.esp"))
         .unwrap();
-    assert_eq!(a.entries[foo].crc, Some(crc32fast::hash(b"plugin")));
+    assert_eq!(a.entry(foo).unwrap().crc, Some(crc32fast::hash(b"plugin")));
     let data = a.read(&[foo]).unwrap();
     assert_eq!(data[&foo], b"plugin");
 
@@ -188,13 +187,13 @@ fn fomod_install_and_reconstruction() {
         ],
     );
     let a = Archive::open(&zip).unwrap();
-    let layout = detect(&a.entries);
+    let layout = a.layout();
     let pkg = FomodPackage::load(&a, &layout).unwrap();
     assert_eq!(pkg.config.name, "Zip Fomod");
     assert_eq!(pkg.version(), "2.0");
     assert_eq!(
         pkg.entry("fomod/RED.png")
-            .map(|i| a.entries[i].path.as_str()),
+            .map(|i| a.entry(i).unwrap().path.as_str()),
         Some("Pkg/fomod/red.png")
     );
     let mut ch = Choices::new();

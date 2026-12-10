@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 pub use archive::{Archive, Entry, Format};
 pub use download::{DownloadMeta, KindCache};
 pub use install::{Mode, Outcome};
-pub use layout::{Layout, detect};
+pub use layout::Layout;
 pub use plan::FomodPackage;
 
 #[derive(Debug, thiserror::Error)]

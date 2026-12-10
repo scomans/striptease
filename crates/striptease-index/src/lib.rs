@@ -22,7 +22,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 use striptease_core::{Category, EntryState, Instance, InstanceError, ModEntry, ModMeta};
 use striptease_tree::{
-    FileTree, IgnorePatterns, OriginFiles, OriginId, OriginSummary, ScanResult, dir_mtime, scan_dir,
+    FileTree, OriginFiles, OriginId, OriginSummary, ScanResult, dir_mtime, scan_dir,
 };
 
 pub use cache::IndexCache;
@@ -114,8 +114,7 @@ impl LoadedProfile {
         if origin == self.overwrite_origin {
             self.instance.overwrite_dir.clone()
         } else {
-            self.instance
-                .mod_path(&self.tree.origins[origin as usize].name)
+            self.instance.mod_path(self.tree.origins().name(origin))
         }
     }
 }
@@ -269,7 +268,7 @@ fn settings_path(instance: &Instance) -> PathBuf {
     instance.data_dir().join("settings.json")
 }
 
-/// Glob patterns of files whose conflicts do not count (see [`IgnorePatterns`]).
+/// Glob patterns of files whose conflicts do not count (see [`FileTree::ignore_conflicts`]).
 pub fn ignored_conflicts(instance: &Instance) -> Vec<String> {
     std::fs::read(settings_path(instance))
         .ok()
@@ -327,13 +326,12 @@ fn assemble(
             files: &s.files,
         })
         .collect();
-    let mut tree = FileTree::from_files(&files);
-    let patterns = ignored_conflicts(&instance);
-    stats.ignored_conflicts = tree.ignore_conflicts(&IgnorePatterns::new(&patterns)) as u32;
+    let tree = FileTree::from_files(&files, &ignored_conflicts(&instance));
+    stats.ignored_conflicts = tree.conflicts().ignored_count() as u32;
     let fingerprints: Vec<u64> = scans.iter().map(|s| s.fingerprint()).collect();
-    let summary = tree.conflict_summary();
+    let summary = tree.conflicts().summary();
     stats.tree_ms = ms(t3.elapsed());
-    stats.files = tree.file_count() as u32;
+    stats.files = tree.files().count() as u32;
     stats.conflicted_files = summary.iter().map(|s| s.winning).sum();
 
     let mut next_origin = 0;
@@ -428,11 +426,11 @@ pub fn rebuild_with(
 
     let old_scans: HashMap<&str, &Arc<ScanResult>> = prev
         .tree
-        .origins
-        .iter()
+        .origins()
+        .ids()
+        .map(|o| prev.tree.origins().name(o))
         .zip(&prev.scans)
-        .filter(|(o, _)| o.name != "Overwrite")
-        .map(|(o, s)| (o.name.as_str(), s))
+        .filter(|(name, _)| *name != "Overwrite")
         .collect();
     let mut cache_rows: Option<HashMap<String, ScanResult>> = None;
     let t2 = Instant::now();
@@ -537,7 +535,12 @@ mod tests {
         assert_eq!(p.mods[2].origin, None);
         assert_eq!(p.overwrite.files, 1);
         assert_eq!(p.stats.scanned_origins, 3);
-        assert!(p.tree.contains("skse/log.txt"));
+        assert!(
+            p.tree
+                .node(striptease_tree::ROOT)
+                .lookup("skse/log.txt")
+                .is_some()
+        );
 
         // Second open: everything from the cache.
         let p = open_profile(&root, None, OpenOptions::default()).unwrap();
@@ -549,7 +552,12 @@ mod tests {
         write(&root.join("mods/High/Textures/new.dds"), "");
         let p = open_profile(&root, None, OpenOptions::default()).unwrap();
         assert_eq!((p.stats.cached_origins, p.stats.scanned_origins), (2, 1));
-        assert!(p.tree.contains("textures/new.dds"));
+        assert!(
+            p.tree
+                .node(striptease_tree::ROOT)
+                .lookup("textures/new.dds")
+                .is_some()
+        );
         assert_eq!(
             p.origin_dir(p.mods[3].origin.unwrap()),
             root.join("mods/High")

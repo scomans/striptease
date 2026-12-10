@@ -28,10 +28,11 @@ use striptease_installer::download::{
     self, DownloadMeta, KindCache, is_archive, mark_installed, meta_path, name_candidates,
 };
 use striptease_installer::tags::TagStore;
-use striptease_installer::{Archive, FomodPackage, Layout, Mode, detect, install, layout, plan};
+use striptease_installer::{Archive, FomodPackage, Layout, Mode, install, plan};
 use striptease_knowledge::{ArchiveInfo, FomodChoice, Knowledge, json_file_name};
 
 use crate::edit::{EditResult, check_writable, commit, result};
+use crate::shared::config_dir;
 use crate::{Job, Json, Session, analysis, err, session};
 
 // ----- shared helpers ------------------------------------------------------------------
@@ -40,13 +41,6 @@ fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
-}
-
-/// `.striptease/fomod/<mod>/`: the installer configuration a record refers to.
-pub(crate) fn config_dir(data_dir: &Path, mod_name: &str) -> PathBuf {
-    let file = json_file_name(mod_name);
-    let stem = file.strip_suffix(".json").unwrap_or(&file);
-    data_dir.join("fomod").join(stem)
 }
 
 /// Parsed configurations by path, valid while size and modification time match.
@@ -82,15 +76,6 @@ fn save_config(data_dir: &Path, mod_name: &str, raw: &[u8], info: Option<&[u8]>)
         None => {
             let _ = fs::remove_file(dir.join("info.xml"));
         }
-    }
-}
-
-/// Moves the stored configuration with a renamed mod.
-pub(crate) fn rename_config(data_dir: &Path, old: &str, new: &str) {
-    let (a, b) = (config_dir(data_dir, old), config_dir(data_dir, new));
-    if a != b && a.is_dir() {
-        let _ = fs::remove_dir_all(&b);
-        let _ = fs::rename(&a, &b);
     }
 }
 
@@ -150,22 +135,8 @@ fn refresh_flags(handle: u32) -> napi::Result<u32> {
     analysis::apply_mod_filter(&s, &text, flags)
 }
 
-/// Names of mods with a FOMOD record (for the FOMOD flag).
-pub(crate) fn load_fomod_names(data_dir: &Path) -> HashSet<String> {
-    Knowledge::open(data_dir)
-        .and_then(|kb| kb.fomod_all())
-        .map(|v| v.into_iter().map(|(n, _)| n).collect())
-        .unwrap_or_default()
-}
-
 fn set_fomod_name(s: &Session, name: &str, on: bool) -> napi::Result<()> {
-    let mut set = s.shared.fomod.write().map_err(err)?;
-    if on {
-        set.insert(name.to_string());
-    } else {
-        set.remove(name);
-    }
-    Ok(())
+    s.shared.mark_fomod(name, on)
 }
 
 // ----- FOMOD condition context ---------------------------------------------------------------
@@ -220,9 +191,15 @@ impl Context for TreeContext {
     fn file_state(&self, path: &str) -> FileState {
         let tree = &self.profile.tree;
         let present = tree
+            .node(striptease_tree::ROOT)
             .lookup(path)
-            .filter(|&n| !tree.is_dir(n))
-            .is_some_and(|n| tree.providers(n).iter().any(|&o| Some(o) != self.exclude));
+            .filter(|&n| !tree.node(n).is_dir())
+            .is_some_and(|n| {
+                tree.node(n)
+                    .providers()
+                    .iter()
+                    .any(|&o| Some(o) != self.exclude)
+            });
         if !present {
             return FileState::Missing;
         }
@@ -314,7 +291,7 @@ pub fn downloads_list(handle: u32) -> AsyncTask<Job<Vec<DownloadRow>>> {
         let mut cache = KindCache::load(&inst.data_dir());
         cache.seed_mo2_improved(&inst.root, dir);
         cache.save();
-        let tags = TagStore::load(&inst.data_dir());
+        let tags = TagStore::open(&inst.data_dir());
         let by_file: HashMap<String, &str> = s
             .profile
             .mods
@@ -373,7 +350,7 @@ pub fn detect_download_kinds(handle: u32, files: Vec<String>) -> AsyncTask<Job<V
             .map(|f| {
                 let p = inst.downloads_dir.join(f);
                 let kind = match Archive::open(&p) {
-                    Ok(a) => detect(&a.entries).kind().to_string(),
+                    Ok(a) => a.layout().kind().to_string(),
                     Err(_) => "broken".to_string(),
                 };
                 (p, kind)
@@ -437,12 +414,7 @@ pub(crate) fn mark_tool_download(s: &Session, path: &Path) {
     let Some(file_name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
         return;
     };
-    if TagStore::exists(&data_dir) {
-        let mut tags = TagStore::load(&data_dir);
-        if tags.installed(&file_name) {
-            let _ = tags.save(&data_dir);
-        }
-    }
+    TagStore::finish_install(&data_dir, &file_name);
 }
 
 /// Everything the install dialog needs: kind, name suggestions, an existing mod with
@@ -453,7 +425,7 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
         let s = session(handle)?;
         let path = archive_path(&s, &file);
         let a = Archive::open(&path).map_err(err)?;
-        let layout = detect(&a.entries);
+        let layout = a.layout();
         let mut cache = KindCache::load(&s.profile.instance.data_dir());
         cache.set(&path, layout.kind());
         cache.save();
@@ -492,21 +464,7 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
             })
             .map(|(i, m)| json!({ "index": i, "name": m.name }))
             .collect();
-        let mut folders: Vec<&str> = a
-            .entries
-            .iter()
-            .filter(|e| e.is_dir)
-            .map(|e| e.path.as_str())
-            .collect();
-        // Folders implied by file paths.
-        let implied: HashSet<&str> = a
-            .entries
-            .iter()
-            .filter_map(|e| e.path.rsplit_once('/').map(|(d, _)| d))
-            .collect();
-        folders.extend(implied);
-        folders.sort_unstable_by_key(|f| f.to_lowercase());
-        folders.dedup_by(|x, y| x.eq_ignore_ascii_case(y));
+        let mut folders = a.folders();
         folders.truncate(2000);
         let root = match &layout {
             Layout::Simple { root } | Layout::Unknown { root } => Some(root.clone()),
@@ -517,7 +475,7 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
             Layout::Bain { packages } => packages.clone(),
             _ => Vec::new(),
         };
-        let total: u64 = a.entries.iter().map(|e| e.size).sum();
+        let total = a.total_size();
         Ok(Json(json!({
             "file": file_name,
             "path": path.to_string_lossy(),
@@ -526,7 +484,7 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
             "kind": layout.kind(),
             "root": root,
             "folders": folders,
-            "topFolders": layout::folders_below(&a.entries, ""),
+            "topFolders": a.folders_below(""),
             "packages": packages,
             "fomodName": fomod_name,
             "fomodVersion": fomod.as_ref().map(|p| p.version()),
@@ -535,7 +493,7 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
             "sameName": by_name(&suggested).map(|i| json!({ "index": i, "name": mods[i].name })),
             "fromFile": from_file.map(|i| json!({ "index": i, "name": mods[i].name })),
             "existing": existing,
-            "files": a.entries.iter().filter(|e| !e.is_dir).count(),
+            "files": a.file_count(),
             "size": total,
             "meta": meta,
         })))
@@ -612,7 +570,7 @@ pub fn fomod_open(handle: u32, file: String, mod_name: Option<String>) -> AsyncT
         let s = session(handle)?;
         let path = archive_path(&s, &file);
         let archive = Archive::open(&path).map_err(err)?;
-        let layout = detect(&archive.entries);
+        let layout = archive.layout();
         let pkg = FomodPackage::load(&archive, &layout).map_err(err)?;
         let ctx = TreeContext::new(&s, mod_name.as_deref());
         let previous = mod_name.as_deref().and_then(|n| stored_record(&s, n));
@@ -944,7 +902,7 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
             } else {
                 let root = match o.data_root.clone() {
                     Some(r) => r,
-                    None => match detect(&archive.entries) {
+                    None => match archive.layout() {
                         Layout::Simple { root } | Layout::Unknown { root } => root,
                         Layout::Fomod { root, .. } => root,
                         _ => String::new(),
@@ -1031,12 +989,7 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
             let _ = mark_installed(&path);
         }
         // "Install later" and other clearing tags come off once installed.
-        if TagStore::exists(&data_dir) {
-            let mut tags = TagStore::load(&data_dir);
-            if tags.installed(&file_name) {
-                let _ = tags.save(&data_dir);
-            }
-        }
+        TagStore::finish_install(&data_dir, &file_name);
     } else {
         // Like MO2: an archive dropped from outside is kept in the downloads folder, so
         // reinstalling and reconstructing find it (records name the file only).
@@ -1094,14 +1047,16 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
                 .map(|i| i as usize)
                 .filter(|&i| i < entries.len() && s.outline.is_sep[i])
             {
-                let mut layouts = s.shared.layouts.write().map_err(err)?;
-                if let Some(l) = layouts
-                    .get_mut(&entries[sep].name)
-                    .filter(|l| l.last.is_some())
-                {
-                    l.last = Some(name.clone());
-                    l.write(&inst.mod_path(&entries[sep].name)).map_err(err)?;
-                }
+                s.shared.edit_layouts(|layouts| {
+                    if let Some(l) = layouts
+                        .get_mut(&entries[sep].name)
+                        .filter(|l| l.last.is_some())
+                    {
+                        l.last = Some(name.clone());
+                        l.write(&inst.mod_path(&entries[sep].name)).map_err(err)?;
+                    }
+                    Ok(())
+                })?;
             }
             entries.insert(
                 pos,
@@ -1154,7 +1109,7 @@ pub fn install_archive(handle: u32, options: InstallOptions) -> AsyncTask<Job<In
     Job::new(move || {
         let first = session(handle)?;
         let shared = first.shared.clone();
-        let _guard = shared.edit_lock.lock().map_err(err)?;
+        let _guard = shared.serialize_edits()?;
         let s = session(handle)?;
         do_install(handle, &s, options)
     })
@@ -1278,7 +1233,7 @@ pub fn fomod_reconstruct(handle: u32, indices: Vec<u32>, force: bool) -> AsyncTa
                     Ok(a) => a,
                     Err(e) => return (i, out("error", json!({ "error": e.to_string() })), None),
                 };
-                let layout = detect(&a.entries);
+                let layout = a.layout();
                 let pkg = match FomodPackage::load(&a, &layout) {
                     Ok(p) => p,
                     Err(_) => return (i, out("notFomod", json!({})), None),
@@ -1410,7 +1365,7 @@ pub fn fomod_review_dismiss(handle: u32, mod_name: String, keys: Vec<String>) ->
 /// Installation Choices, for mods of this profile without a record of their own.
 fn importable(s: &Session) -> Vec<(String, Record)> {
     let inst = &s.profile.instance;
-    let have: HashSet<String> = s.shared.fomod.read().map(|f| f.clone()).unwrap_or_default();
+    let have: HashSet<String> = s.shared.fomod_names().unwrap_or_default();
     let names: HashMap<String, &str> = s
         .profile
         .mods
@@ -1581,7 +1536,7 @@ fn backup_config(data_dir: &Path, mod_name: &str) -> Option<PathBuf> {
 pub(crate) fn install_update(handle: u32, mod_name: &str, file: &str) -> napi::Result<Value> {
     let first = session(handle)?;
     let shared = first.shared.clone();
-    let _guard = shared.edit_lock.lock().map_err(err)?;
+    let _guard = shared.serialize_edits()?;
     let s = session(handle)?;
     check_writable(&s)?;
     let data_dir = s.profile.instance.data_dir();
@@ -1594,7 +1549,7 @@ pub(crate) fn install_update(handle: u32, mod_name: &str, file: &str) -> napi::R
     let enabled = m.origin.is_some();
     let path = archive_path(&s, file);
     let archive = Archive::open(&path).map_err(err)?;
-    let layout = detect(&archive.entries);
+    let layout = archive.layout();
     let kb = Knowledge::open(&data_dir).map_err(err)?;
     let previous_fomod = kb.mod_record(mod_name).map_err(err)?.fomod;
     drop(kb);
@@ -1706,7 +1661,7 @@ pub(crate) fn install_update(handle: u32, mod_name: &str, file: &str) -> napi::R
 pub(crate) fn revert_updates(handle: u32, updates: &[Value]) -> napi::Result<Vec<String>> {
     let first = session(handle)?;
     let shared = first.shared.clone();
-    let _guard = shared.edit_lock.lock().map_err(err)?;
+    let _guard = shared.serialize_edits()?;
     let s = session(handle)?;
     check_writable(&s)?;
     let inst = &s.profile.instance;

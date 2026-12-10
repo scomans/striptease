@@ -101,12 +101,15 @@ pub fn plugin_inputs(p: &LoadedProfile, variant: GameVariant) -> Vec<PluginInput
     let tree = &p.tree;
     // Plugins provided by mods (root-level files of the virtual Data folder).
     let mut from_mods: HashMap<String, (String, u32)> = HashMap::new();
-    for &n in tree.children(striptease_tree::ROOT) {
-        if tree.is_dir(n) || !is_plugin_file(tree.name(n)) {
+    for &n in tree.node(striptease_tree::ROOT).children() {
+        if tree.node(n).is_dir() || !is_plugin_file(tree.node(n).name()) {
             continue;
         }
-        if let Some(w) = tree.winner(n) {
-            from_mods.insert(tree.name(n).to_lowercase(), (tree.name(n).to_string(), w));
+        if let Some(w) = tree.node(n).winner() {
+            from_mods.insert(
+                tree.node(n).name().to_lowercase(),
+                (tree.node(n).name().to_string(), w),
+            );
         }
     }
     let mut implicit: Vec<String> = variant
@@ -155,7 +158,7 @@ pub fn plugin_inputs(p: &LoadedProfile, variant: GameVariant) -> Vec<PluginInput
             let (path, origin) = match from_mods.get(&key) {
                 Some((name, w)) => (
                     Some(p.origin_file(*w, name)),
-                    Some(tree.origins[*w as usize].name.clone()),
+                    Some(tree.origins().name(*w).to_string()),
                 ),
                 None => (data_files.get(&key).map(|n| data.join(n)), None),
             };
@@ -176,18 +179,18 @@ pub fn skse_inputs(p: &LoadedProfile, variant: GameVariant) -> (Vec<DllInput>, G
     let game = &p.instance.game_path;
     let mut dlls = Vec::new();
     let mut files = BTreeSet::new();
-    if let Some(dir) = tree.lookup("skse/plugins") {
-        for &n in tree.children(dir) {
-            if tree.is_dir(n) {
+    if let Some(dir) = tree.node(striptease_tree::ROOT).lookup("skse/plugins") {
+        for &n in tree.node(dir).children() {
+            if tree.node(n).is_dir() {
                 continue;
             }
-            let name = tree.name(n).to_lowercase();
+            let name = tree.node(n).name().to_lowercase();
             if name.ends_with(".dll")
-                && let Some(w) = tree.winner(n)
+                && let Some(w) = tree.node(n).winner()
             {
-                let rel = tree.path(n);
+                let rel = tree.node(n).path();
                 dlls.push(DllInput {
-                    mod_name: tree.origins[w as usize].name.clone(),
+                    mod_name: tree.origins().name(w).to_string(),
                     path: p.origin_file(w, &rel),
                     rel_path: rel,
                 });
@@ -353,7 +356,10 @@ pub fn loot_sort_with(
         .filter(|(_, active)| *active)
         .filter_map(|(name, _)| Some((name.clone(), paths.get(&name.to_lowercase())?.clone())))
         .collect();
-    let data_paths: Vec<PathBuf> = (0..p.tree.origins.len() as u32)
+    let data_paths: Vec<PathBuf> = p
+        .tree
+        .origins()
+        .ids()
         .rev()
         .map(|o| p.origin_dir(o))
         .collect();
@@ -390,7 +396,10 @@ fn loot_report(
         .masterlist
         .as_deref()
         .ok_or("no masterlist configured")?;
-    let data_paths: Vec<PathBuf> = (0..p.tree.origins.len() as u32)
+    let data_paths: Vec<PathBuf> = p
+        .tree
+        .origins()
+        .ids()
         .rev()
         .map(|o| p.origin_dir(o))
         .collect();

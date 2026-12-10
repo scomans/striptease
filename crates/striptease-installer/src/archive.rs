@@ -41,9 +41,54 @@ pub struct Entry {
 pub struct Archive {
     pub path: PathBuf,
     pub format: Format,
-    pub entries: Vec<Entry>,
+    entries: Vec<Entry>,
     /// Entry index → index in the format's own listing.
     raw: Vec<usize>,
+}
+
+impl Archive {
+    /// All members (files and folders), in listing order. Crate-internal: other crates
+    /// ask the questions below instead.
+    pub(crate) fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub fn entry(&self, index: usize) -> Option<&Entry> {
+        self.entries.get(index)
+    }
+
+    /// The files (no folders) with their entry index, the handle `extract` and `read` take.
+    pub fn files(&self) -> impl Iterator<Item = (usize, &Entry)> {
+        self.entries.iter().enumerate().filter(|(_, e)| !e.is_dir)
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.files().count()
+    }
+
+    pub fn total_size(&self) -> u64 {
+        self.entries.iter().map(|e| e.size).sum()
+    }
+
+    /// Every folder: listed ones and those implied by file paths; sorted, case-insensitive
+    /// duplicates removed.
+    pub fn folders(&self) -> Vec<&str> {
+        let mut folders: Vec<&str> = self
+            .entries
+            .iter()
+            .filter(|e| e.is_dir)
+            .map(|e| e.path.as_str())
+            .collect();
+        let implied: std::collections::HashSet<&str> = self
+            .entries
+            .iter()
+            .filter_map(|e| e.path.rsplit_once('/').map(|(d, _)| d))
+            .collect();
+        folders.extend(implied);
+        folders.sort_unstable_by_key(|f| f.to_lowercase());
+        folders.dedup_by(|x, y| x.eq_ignore_ascii_case(y));
+        folders
+    }
 }
 
 /// Normalizes an archive member name; `None` for names that escape the destination.
@@ -457,7 +502,7 @@ pub(crate) mod test_util {
     use std::path::Path;
 
     /// Writes a zip with the given (name, content) pairs.
-    pub fn write_zip(path: &Path, files: &[(&str, &[u8])]) {
+    pub(crate) fn write_zip(path: &Path, files: &[(&str, &[u8])]) {
         let f = std::fs::File::create(path).unwrap();
         let mut z = zip::ZipWriter::new(f);
         let opts = zip::write::SimpleFileOptions::default()

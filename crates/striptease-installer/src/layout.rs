@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::archive::Entry;
+use crate::archive::{Archive, Entry};
 
 /// Folders that belong directly into `Data` (lowercase).
 const DATA_DIRS: &[&str] = &[
@@ -174,6 +174,18 @@ fn data_root(t: &Tree, start_key: &str, start: &str) -> Option<String> {
 }
 
 /// Detects the layout from a listing.
+impl Archive {
+    /// How the archive is organized (and where its payload starts).
+    pub fn layout(&self) -> Layout {
+        detect(self.entries())
+    }
+
+    /// Subfolders directly below `root`.
+    pub fn folders_below(&self, root: &str) -> Vec<String> {
+        folders_below(self.entries(), root)
+    }
+}
+
 pub fn detect(entries: &[Entry]) -> Layout {
     if entries.iter().all(|e| e.is_dir) {
         return Layout::Empty;

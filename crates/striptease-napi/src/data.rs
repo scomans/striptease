@@ -65,7 +65,7 @@ enum Src {
     /// Index into [`DataView::archives`].
     Archive(u32),
     Game,
-    /// Origin in the session's conflict tree.
+    /// Origin id in the session's conflict tree.
     Loose(u32),
 }
 
@@ -151,18 +151,17 @@ fn collect_archives(s: &Session) -> Vec<ArchiveSlot> {
             }
         }
     }
-    for &n in tree.children(ROOT) {
-        let name = tree.name(n);
-        if tree.is_dir(n) || !name.to_lowercase().ends_with(".bsa") {
+    for &n in tree.node(ROOT).children() {
+        let name = tree.node(n).name();
+        if tree.node(n).is_dir() || !name.to_lowercase().ends_with(".bsa") {
             continue;
         }
-        for &o in tree.providers(n) {
-            let origin = &tree.origins[o as usize];
+        for &o in tree.node(n).providers() {
             copies.push((
                 name.to_lowercase(),
                 name.to_string(),
                 p.origin_file(o, name),
-                Some(origin.name.clone()),
+                Some(tree.origins().name(o).to_string()),
             ));
         }
     }
@@ -265,14 +264,14 @@ fn build(s: &Session) -> DataView {
         name: "Data",
         files: &game_scan.files,
     });
-    for (o, scan) in p.tree.origins.iter().zip(&p.scans) {
-        sources.push(Src::Loose(o.priority));
+    for (o, scan) in p.tree.origins().ids().zip(&p.scans) {
+        sources.push(Src::Loose(o));
         origins.push(OriginFiles {
-            name: &o.name,
+            name: p.tree.origins().name(o),
             files: &scan.files,
         });
     }
-    let tree = FileTree::from_files(&origins);
+    let tree = FileTree::from_files(&origins, &[]);
     DataView {
         generation: s.generation,
         tree,
@@ -293,7 +292,7 @@ impl DataView {
             }
             Src::Game => ("Game Data folder".into(), "game", None),
             Src::Loose(_) => {
-                let name = self.tree.origins[o as usize].name.clone();
+                let name = self.tree.origins().name(o).to_string();
                 let kind = if name == "Overwrite" {
                     "overwrite"
                 } else {
@@ -306,7 +305,7 @@ impl DataView {
 
     fn matches(&self, st: &ViewState, n: NodeId, needle: &str) -> bool {
         let t = &self.tree;
-        let providers = t.providers(n);
+        let providers = t.node(n).providers();
         if st.conflicts_only && providers.len() < 2 {
             return false;
         }
@@ -315,7 +314,7 @@ impl DataView {
         {
             return false;
         }
-        let winner = t.winner(n);
+        let winner = t.node(n).winner();
         match st.source.as_str() {
             "loose"
                 if winner.is_some_and(|w| matches!(self.sources[w as usize], Src::Archive(_))) =>
@@ -333,9 +332,9 @@ impl DataView {
             return true;
         }
         if needle.contains('/') {
-            t.path(n).to_lowercase().contains(needle)
+            t.node(n).path().to_lowercase().contains(needle)
         } else {
-            t.name(n).to_lowercase().contains(needle)
+            t.node(n).name().to_lowercase().contains(needle)
         }
     }
 
@@ -349,13 +348,14 @@ impl DataView {
         let mut rows = Vec::new();
         // Depth-first over sorted children: (node, depth, lowercase path).
         let mut stack: Vec<(NodeId, u32, String)> = t
-            .children(ROOT)
+            .node(ROOT)
+            .children()
             .iter()
             .rev()
-            .map(|&c| (c, 0, t.name(c).to_lowercase()))
+            .map(|&c| (c, 0, t.node(c).name().to_lowercase()))
             .collect();
         while let Some((n, depth, path)) = stack.pop() {
-            let is_dir = t.is_dir(n);
+            let is_dir = t.node(n).is_dir();
             if filtered {
                 if !is_dir {
                     if self.matches(st, n, &needle) {
@@ -369,8 +369,12 @@ impl DataView {
                     continue;
                 }
             }
-            for &c in t.children(n).iter().rev() {
-                stack.push((c, depth + 1, format!("{path}/{}", t.name(c).to_lowercase())));
+            for &c in t.node(n).children().iter().rev() {
+                stack.push((
+                    c,
+                    depth + 1,
+                    format!("{path}/{}", t.node(c).name().to_lowercase()),
+                ));
             }
         }
         st.rows = rows;
@@ -391,7 +395,7 @@ pub struct DataSummary {
 fn summary(v: &DataView) -> napi::Result<DataSummary> {
     let count = v.state.lock().map_err(err)?.rows.len() as u32;
     Ok(DataSummary {
-        files: v.tree.file_count() as u32,
+        files: v.tree.files().count() as u32,
         archives: v.archives.len() as u32,
         loaded_archives: v.archives.iter().filter(|a| a.loaded).count() as u32,
         archive_files: v
@@ -433,14 +437,9 @@ fn current_view(handle: u32) -> napi::Result<Arc<DataView>> {
                 st.conflicts_only = o.conflicts_only;
                 st.source = o.source.clone();
                 // Origins are renumbered by a rebuild: keep the filter by name.
-                st.origin = o.origin.and_then(|oi| {
-                    let name = &old.tree.origins.get(oi as usize)?.name;
-                    v.tree
-                        .origins
-                        .iter()
-                        .position(|x| &x.name == name)
-                        .map(|i| i as u32)
-                });
+                st.origin = o
+                    .origin
+                    .and_then(|oi| v.tree.origins().by_name(old.tree.origins().name(oi)));
             }
             v.refresh(&mut st);
         }
@@ -466,13 +465,7 @@ pub fn data_set_view(
     st.text = text;
     st.conflicts_only = conflicts_only;
     st.source = source;
-    st.origin = origin.and_then(|name| {
-        v.tree
-            .origins
-            .iter()
-            .position(|o| o.name.eq_ignore_ascii_case(&name))
-            .map(|i| i as u32)
-    });
+    st.origin = origin.and_then(|name| v.tree.origins().by_name(&name));
     v.refresh(&mut st);
     Ok(st.rows.len() as u32)
 }
@@ -533,17 +526,21 @@ pub fn data_rows(handle: u32, start: u32, count: u32) -> napi::Result<Vec<DataRo
     Ok(st.rows[start..end]
         .iter()
         .map(|&(n, depth)| {
-            let is_dir = t.is_dir(n);
-            let path = t.path(n);
-            let label = t.winner(n).filter(|_| !is_dir).map(|w| v.origin_label(w));
+            let is_dir = t.node(n).is_dir();
+            let path = t.node(n).path();
+            let label = t
+                .node(n)
+                .winner()
+                .filter(|_| !is_dir)
+                .map(|w| v.origin_label(w));
             DataRow {
                 expanded: is_dir && st.expanded.contains(&path.to_lowercase()),
-                name: t.name(n).to_string(),
+                name: t.node(n).name().to_string(),
                 path,
                 depth,
                 is_dir,
                 children: if is_dir {
-                    t.children(n).len() as u32
+                    t.node(n).children().len() as u32
                 } else {
                     0
                 },
@@ -553,7 +550,7 @@ pub fn data_rows(handle: u32, start: u32, count: u32) -> napi::Result<Vec<DataRo
                 providers: if is_dir {
                     0
                 } else {
-                    t.providers(n).len() as u32
+                    t.node(n).providers().len() as u32
                 },
             }
         })
@@ -577,10 +574,12 @@ pub fn data_providers(handle: u32, path: String) -> napi::Result<Vec<DataProvide
     let v = view(handle)?;
     let t = &v.tree;
     let n = t
+        .node(ROOT)
         .lookup(&path)
         .ok_or_else(|| err(format!("not found: {path}")))?;
-    let winner = t.winner(n);
-    Ok(t.providers(n)
+    let winner = t.node(n).winner();
+    Ok(t.node(n)
+        .providers()
         .iter()
         .map(|&o| {
             let (name, kind, archive_mod) = v.origin_label(o);
@@ -622,7 +621,7 @@ pub struct ArchiveRow {
 #[napi(catch_unwind)]
 pub fn data_archives(handle: u32) -> napi::Result<Vec<ArchiveRow>> {
     let v = view(handle)?;
-    let summary = v.tree.conflict_summary();
+    let summary = v.tree.conflicts().summary();
     Ok(v.archives
         .iter()
         .map(|a| {
@@ -938,14 +937,15 @@ pub fn data_preview(
         }
         let t = &v.tree;
         let n = t
+            .node(ROOT)
             .lookup(&path)
             .ok_or_else(|| err(format!("not found: {path}")))?;
-        let rel = t.path(n);
-        let name = t.name(n).to_string();
+        let rel = t.node(n).path();
+        let name = t.node(n).name().to_string();
         let o = match origin {
-            Some(o) if t.providers(n).contains(&o) => o,
+            Some(o) if t.node(n).providers().contains(&o) => o,
             Some(_) => return Err(err("that origin does not provide the file")),
-            None => t.winner(n).ok_or_else(|| err("not a file"))?,
+            None => t.node(n).winner().ok_or_else(|| err("not a file"))?,
         };
         let (bytes, source) = match v.sources[o as usize] {
             Src::Archive(a) => {
@@ -1110,13 +1110,13 @@ pub fn mod_files(
             .map(|(p, size)| {
                 let hidden = p.to_lowercase().ends_with(".mohidden");
                 let (state, winner) = match origin {
-                    Some(o) if !hidden => match tree.lookup(p) {
-                        Some(n) if tree.providers(n).len() > 1 => {
-                            let w = tree.winner(n);
+                    Some(o) if !hidden => match tree.node(ROOT).lookup(p) {
+                        Some(n) if tree.node(n).providers().len() > 1 => {
+                            let w = tree.node(n).winner();
                             if w == Some(o) {
                                 ("win", None)
                             } else {
-                                ("lose", w.map(|w| tree.origins[w as usize].name.clone()))
+                                ("lose", w.map(|w| tree.origins().name(w).to_string()))
                             }
                         }
                         _ => ("none", None),
@@ -1291,7 +1291,7 @@ fn source_of(v: &DataView, o: u32) -> (String, Option<String>) {
         }
         Src::Game => ("Data".into(), None),
         Src::Loose(_) => {
-            let name = v.tree.origins[o as usize].name.clone();
+            let name = v.tree.origins().name(o).to_string();
             (name.clone(), Some(name))
         }
     }
@@ -1326,9 +1326,9 @@ pub fn asset_scan(
         let work: Vec<(NodeId, u32)> = match scope.as_str() {
             "all" => t
                 .files()
-                .filter(|&n| is_asset(t.name(n)))
+                .filter(|&n| is_asset(t.node(n).name()))
                 .filter_map(|n| {
-                    let o = t.winner(n)?;
+                    let o = t.node(n).winner()?;
                     let keep = match v.sources[o as usize] {
                         Src::Loose(_) => true,
                         Src::Archive(a) => archives && v.archives[a as usize].mod_name.is_some(),
@@ -1339,9 +1339,11 @@ pub fn asset_scan(
                 .collect(),
             "mod" => {
                 let name = target.clone().ok_or_else(|| err("which mod?"))?;
-                let origins: Vec<u32> = (0..t.origins.len() as u32)
+                let origins: Vec<u32> = t
+                    .origins()
+                    .ids()
                     .filter(|&o| match v.sources[o as usize] {
-                        Src::Loose(_) => t.origins[o as usize].name.eq_ignore_ascii_case(&name),
+                        Src::Loose(_) => t.origins().name(o).eq_ignore_ascii_case(&name),
                         Src::Archive(a) => {
                             archives
                                 && v.archives[a as usize]
@@ -1356,9 +1358,9 @@ pub fn asset_scan(
                     return Err(err(format!("'{name}' provides no files")));
                 }
                 t.files()
-                    .filter(|&n| is_asset(t.name(n)))
+                    .filter(|&n| is_asset(t.node(n).name()))
                     .filter_map(|n| {
-                        let p = t.providers(n);
+                        let p = t.node(n).providers();
                         // The highest-priority copy among the mod's origins.
                         p.iter()
                             .rev()
@@ -1385,9 +1387,13 @@ pub fn asset_scan(
                     } else {
                         format!("textures/{path}")
                     };
-                    match t.lookup(&path).or_else(|| t.lookup(&prefixed)) {
+                    match t
+                        .node(ROOT)
+                        .lookup(&path)
+                        .or_else(|| t.node(ROOT).lookup(&prefixed))
+                    {
                         Some(n) => {
-                            if let Some(o) = t.winner(n) {
+                            if let Some(o) = t.node(n).winner() {
                                 out.push((n, o));
                             }
                         }
@@ -1402,7 +1408,7 @@ pub fn asset_scan(
         let mut hits: Vec<AssetHit> = work
             .par_iter()
             .filter_map(|&(n, o)| {
-                let rel = t.path(n);
+                let rel = t.node(n).path();
                 let dds = rel.to_ascii_lowercase().ends_with(".dds");
                 let issues = match asset_bytes(&s, &v, o, &rel, dds) {
                     Ok((bytes, len)) if dds => striptease_formats::dds::check(&bytes, len),

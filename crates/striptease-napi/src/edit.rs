@@ -13,140 +13,23 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
 
 use napi::bindgen_prelude::AsyncTask;
 use napi_derive::napi;
 use serde_json::{Value, json};
 use striptease_core::layout::{Outline, SepLayout, qsettings_key};
-use striptease_core::lock::{InstanceLock, mo2_running};
+use striptease_core::lock::mo2_running;
 use striptease_core::qtini::QtIni;
 use striptease_core::{EntryState, ModEntry};
 use striptease_index::LoadedProfile;
 
-use crate::analysis::{self, Annotations};
+use crate::analysis;
+use crate::shared::{COLLAPSED_KEY, Focus, pins_path, rename_config};
 use crate::{Job, Json, ModRow, SESSIONS, Session, err, make_mod_rows, session};
 
 // ----- shared state ----------------------------------------------------------------------
-
-/// Focus mode: the selected mods and everything in conflict with them.
-#[derive(Debug, Clone, Default)]
-pub struct Focus {
-    pub selected: HashSet<String>,
-    pub members: HashSet<String>,
-}
-
-/// Session state that survives edits.
-pub struct Shared {
-    pub annotations: RwLock<Annotations>,
-    /// Held while an analysis runs, so concurrent requests wait instead of running it
-    /// twice.
-    pub analyze_lock: Mutex<()>,
-    /// Serializes edits of this session.
-    pub edit_lock: Mutex<()>,
-    /// Separator name → nesting/group settings from its `meta.ini`.
-    pub layouts: RwLock<HashMap<String, SepLayout>>,
-    /// Collapsed separators and groups (names), per profile in `ModOrganizer.ini`.
-    pub collapsed: RwLock<HashSet<String>>,
-    /// Pinned mods (names) of this profile, `.striptease/pins.json`.
-    pub pins: RwLock<Vec<String>>,
-    pub focus: RwLock<Option<Focus>>,
-    /// `.striptease/lock`, taken on the first write.
-    pub lock: Mutex<Option<InstanceLock>>,
-    /// Profile files already backed up in this session.
-    backed_up: Mutex<HashSet<String>>,
-    /// Hover card data per mod name and folder fingerprint.
-    hover: Mutex<HashMap<String, (u64, Arc<Value>)>>,
-    /// Plugin order written since the analysis it is based on (edits before the next
-    /// analysis build on it instead of the analysis' stale list).
-    pub plugin_pending: Mutex<Option<PendingPlugins>>,
-    /// Mods with a FOMOD record (installed with the wizard, reconstructed, imported or
-    /// marked by hand).
-    pub fomod: RwLock<HashSet<String>>,
-    /// Category filter of the mod list (`Some(0)`: mods without a category).
-    pub category_filter: RwLock<Option<u32>>,
-}
-
-/// See [`Shared::plugin_pending`]: the base analysis and the written order
-/// (entry, is master).
-pub type PendingPlugins = (
-    Arc<striptease_analysis::ProfileAnalysis>,
-    Vec<(striptease_core::pluginlist::PluginEntry, bool)>,
-);
-
-const COLLAPSED_KEY: &str = "MO2 Improved/collapsed/";
-
-impl Shared {
-    pub fn load(p: &LoadedProfile) -> Self {
-        let layouts = p
-            .mods
-            .iter()
-            .filter(|m| m.is_separator)
-            .map(|m| {
-                (
-                    m.name.clone(),
-                    SepLayout::read(&p.instance.mod_path(&m.name)),
-                )
-            })
-            .collect();
-        let ini = fs::read(p.instance.root.join("ModOrganizer.ini"))
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default();
-        let key = qsettings_key(&format!("{COLLAPSED_KEY}{}", p.profile));
-        let collapsed = QtIni::parse_filtered(&ini, |s, k| s == "PluginPersistance" && k == key)
-            .get("PluginPersistance", &key)
-            .map(|v| {
-                v.split('\n')
-                    .filter(|x| !x.is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        Shared {
-            annotations: RwLock::new(analysis::load_annotations(p)),
-            analyze_lock: Mutex::new(()),
-            edit_lock: Mutex::new(()),
-            layouts: RwLock::new(layouts),
-            collapsed: RwLock::new(collapsed),
-            pins: RwLock::new(read_pins(&p.instance.data_dir(), &p.profile)),
-            focus: RwLock::new(None),
-            lock: Mutex::new(None),
-            backed_up: Mutex::new(HashSet::new()),
-            hover: Mutex::new(HashMap::new()),
-            plugin_pending: Mutex::new(None),
-            fomod: RwLock::new(crate::install::load_fomod_names(&p.instance.data_dir())),
-            category_filter: RwLock::new(None),
-        }
-    }
-
-    pub fn outline(&self, p: &LoadedProfile) -> Outline {
-        let names: Vec<&str> = p.mods.iter().map(|m| m.name.as_str()).collect();
-        let is_sep: Vec<bool> = p.mods.iter().map(|m| m.is_separator).collect();
-        let layouts = self.layouts.read().unwrap_or_else(|e| e.into_inner());
-        Outline::build(&names, &is_sep, |i| {
-            layouts.get(names[i]).cloned().unwrap_or_default()
-        })
-    }
-}
-
-fn pins_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("pins.json")
-}
-
-fn read_pins(data_dir: &Path, profile: &str) -> Vec<String> {
-    fs::read(pins_path(data_dir))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| {
-            v.get("profiles")?.get(profile)?.as_array().map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str().map(str::to_string))
-                    .collect()
-            })
-        })
-        .unwrap_or_default()
-}
 
 /// Aggregates of a separator's block, shown on collapsed rows.
 #[derive(Debug, Clone, Copy, Default)]
@@ -268,11 +151,7 @@ pub(crate) fn check_writable(s: &Session) -> napi::Result<()> {
     if let Some(r) = mo2_running(&s.profile.instance) {
         return Err(err(r));
     }
-    let mut lock = s.shared.lock.lock().map_err(err)?;
-    if lock.is_none() {
-        *lock = Some(InstanceLock::acquire(&s.profile.instance.data_dir()).map_err(err)?);
-    }
-    Ok(())
+    s.shared.hold_instance_lock(&s.profile.instance.data_dir())
 }
 
 /// Whether the session's instance can be edited right now (for the read-only banner).
@@ -294,11 +173,7 @@ pub fn write_status(handle: u32) -> napi::Result<WriteStatus> {
 /// Copies a profile file to `.striptease/backups/<profile>/` once per session (keeps the
 /// 20 newest per file).
 pub(crate) fn backup(s: &Session, file: &str) {
-    let key = file.to_string();
-    let Ok(mut done) = s.shared.backed_up.lock() else {
-        return;
-    };
-    if !done.insert(key) {
+    if !s.shared.first_backup(file) {
         return;
     }
     let src = s
@@ -390,7 +265,7 @@ pub(crate) fn edit_job(
     Job::new(move || {
         let first = session(handle)?;
         let shared = first.shared.clone();
-        let _guard = shared.edit_lock.lock().map_err(err)?;
+        let _guard = shared.serialize_edits()?;
         let s = session(handle)?;
         let new = f(&s)?;
         result(&new)
@@ -511,7 +386,7 @@ pub fn move_mods(
         let sel = indices(s, &indices_)?;
         let o = &s.outline;
         let entries = s.profile.entries();
-        let mut layouts = s.shared.layouts.read().map_err(err)?.clone();
+        let mut layouts = s.shared.layouts_snapshot()?;
         let mut target = target as usize;
         if let Some(sep) = into
             .map(|i| i as usize)
@@ -545,7 +420,7 @@ pub fn move_mods(
             l.depth = d;
             l.write(&s.profile.instance.mod_path(&name)).map_err(err)?;
         }
-        *s.shared.layouts.write().map_err(err)? = layouts;
+        s.shared.merge_layouts(layouts)?;
         commit(handle, s, moved_entries, &[])
     })
 }
@@ -597,11 +472,7 @@ pub fn create_separator(
         // The block ends at the last member (groups too: they hold exactly these mods).
         let layout = SepLayout { depth, last, group };
         layout.write(&dir).map_err(err)?;
-        s.shared
-            .layouts
-            .write()
-            .map_err(err)?
-            .insert(folder.clone(), layout);
+        s.shared.merge_layouts([(folder.clone(), layout)])?;
         let insert_at = first.min(entries.len());
         let before_count = moved.iter().filter(|&&i| i < insert_at).count();
         let set: HashSet<usize> = moved.iter().copied().collect();
@@ -621,11 +492,7 @@ pub fn create_separator(
         block.extend(member_entries);
         entries.splice(at..at, block);
         if group {
-            s.shared
-                .collapsed
-                .write()
-                .map_err(err)?
-                .insert(folder.clone());
+            s.shared.collapse([folder.clone()])?;
             save_collapsed(s);
         }
         commit(handle, s, entries, &[])
@@ -646,19 +513,18 @@ pub fn set_group(handle: u32, index: u32, group: bool) -> AsyncTask<Job<EditResu
         if !m.is_separator {
             return Err(err("not a separator"));
         }
-        let mut layouts = s.shared.layouts.write().map_err(err)?;
-        let l = layouts.entry(m.name.clone()).or_default();
-        l.group = group;
-        if group && l.last.is_none() {
-            // A group holds the mods up to the next separator.
-            let end = (i + 1..s.profile.mods.len())
-                .take_while(|&j| !s.profile.mods[j].is_separator)
-                .last();
-            l.last = end.map(|j| s.profile.mods[j].name.clone());
-        }
-        l.write(&s.profile.instance.mod_path(&m.name))
-            .map_err(err)?;
-        drop(layouts);
+        s.shared.edit_layouts(|layouts| {
+            let l = layouts.entry(m.name.clone()).or_default();
+            l.group = group;
+            if group && l.last.is_none() {
+                // A group holds the mods up to the next separator.
+                let end = (i + 1..s.profile.mods.len())
+                    .take_while(|&j| !s.profile.mods[j].is_separator)
+                    .last();
+                l.last = end.map(|j| s.profile.mods[j].name.clone());
+            }
+            l.write(&s.profile.instance.mod_path(&m.name)).map_err(err)
+        })?;
         relayout(handle, s)
     })
 }
@@ -707,28 +573,8 @@ pub fn rename_mod(handle: u32, index: u32, new_name: String) -> AsyncTask<Job<Ed
         }
         rename_in_other_profiles(s, &m.name, Some(&new))?;
         // References by name: layouts (`last`), collapsed, pins, focus.
-        {
-            let mut layouts = s.shared.layouts.write().map_err(err)?;
-            if let Some(l) = layouts.remove(&m.name) {
-                layouts.insert(new.clone(), l);
-            }
-            for (sep, l) in layouts.iter_mut() {
-                if l.last.as_deref() == Some(m.name.as_str()) {
-                    l.last = Some(new.clone());
-                    let _ = l.write(&inst.mod_path(sep));
-                }
-            }
-            let mut c = s.shared.collapsed.write().map_err(err)?;
-            if c.remove(&m.name) {
-                c.insert(new.clone());
-            }
-            let mut p = s.shared.pins.write().map_err(err)?;
-            for x in p.iter_mut() {
-                if *x == m.name {
-                    x.clone_from(&new);
-                }
-            }
-        }
+        s.shared
+            .rename_mod(&m.name, &new, m.is_separator, |n| inst.mod_path(n))?;
         save_collapsed(s);
         save_pins(s);
         // Knowledge base records (notes, tags, archive, FOMOD choices) follow the name.
@@ -737,16 +583,7 @@ pub fn rename_mod(handle: u32, index: u32, new_name: String) -> AsyncTask<Job<Ed
             if let Ok(mut kb) = striptease_knowledge::Knowledge::open(&data_dir) {
                 kb.rename_mod(&m.name, &new).map_err(err)?;
             }
-            crate::install::rename_config(&data_dir, &m.name, &new);
-            let mut f = s.shared.fomod.write().map_err(err)?;
-            if f.remove(&m.name) {
-                f.insert(new.clone());
-            }
-            let mut a = s.shared.annotations.write().map_err(err)?;
-            if let Some(mut x) = a.remove(&m.name) {
-                x.name.clone_from(&new);
-                a.insert(new.clone(), x);
-            }
+            rename_config(&data_dir, &m.name, &new);
         }
         let mut entries = s.profile.entries();
         entries[i].name.clone_from(&new);
@@ -824,16 +661,7 @@ pub fn remove_mods(handle: u32, indices_: Vec<u32>) -> AsyncTask<Job<EditResult>
             rename_in_other_profiles(s, &m.name, None)?;
             removed.insert(m.name.clone());
         }
-        s.shared
-            .layouts
-            .write()
-            .map_err(err)?
-            .retain(|k, _| !removed.contains(k));
-        s.shared
-            .pins
-            .write()
-            .map_err(err)?
-            .retain(|p| !removed.contains(p));
+        s.shared.forget_mods(&removed)?;
         save_pins(s);
         let entries: Vec<ModEntry> = s
             .profile
@@ -908,16 +736,10 @@ fn save_collapsed(s: &Session) {
     if check_writable(s).is_err() {
         return;
     }
-    let Ok(c) = s.shared.collapsed.read() else {
+    let Ok(names) = s.shared.collapsed_sorted() else {
         return;
     };
-    let mut names: Vec<&String> = c.iter().collect();
-    names.sort();
-    let value = names
-        .iter()
-        .map(|s| s.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let value = names.join("\n");
     let key = qsettings_key(&format!("{COLLAPSED_KEY}{}", s.profile.profile));
     let _ = s.profile.instance.edit_ini(|e| {
         if value.is_empty() {
@@ -935,7 +757,7 @@ fn save_pins(s: &Session) {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_else(|| json!({ "version": 1, "profiles": {} }));
-    let pins = s.shared.pins.read().map(|p| p.clone()).unwrap_or_default();
+    let pins = s.shared.pinned().unwrap_or_default();
     if !v.get("profiles").is_some_and(Value::is_object) {
         v["profiles"] = json!({});
     }
@@ -952,17 +774,16 @@ fn save_pins(s: &Session) {
 pub fn set_collapsed(handle: u32, indices_: Vec<u32>, collapsed: bool) -> napi::Result<u32> {
     let s = session(handle)?;
     {
-        let mut c = s.shared.collapsed.write().map_err(err)?;
-        for i in indices(&s, &indices_)? {
-            let m = &s.profile.mods[i];
-            if !m.is_separator {
-                continue;
-            }
-            if collapsed {
-                c.insert(m.name.clone());
-            } else {
-                c.remove(&m.name);
-            }
+        let names: Vec<&str> = indices(&s, &indices_)?
+            .into_iter()
+            .map(|i| &s.profile.mods[i])
+            .filter(|m| m.is_separator)
+            .map(|m| m.name.as_str())
+            .collect();
+        if collapsed {
+            s.shared.collapse(names.into_iter().map(str::to_string))?;
+        } else {
+            s.shared.expand(names)?;
         }
     }
     save_collapsed(&s);
@@ -975,17 +796,16 @@ pub fn set_collapsed(handle: u32, indices_: Vec<u32>, collapsed: bool) -> napi::
 pub fn set_all_collapsed(handle: u32, collapsed: bool) -> napi::Result<u32> {
     let s = session(handle)?;
     {
-        let mut c = s.shared.collapsed.write().map_err(err)?;
         if collapsed {
-            c.extend(
+            s.shared.collapse(
                 s.profile
                     .mods
                     .iter()
                     .filter(|m| m.is_separator)
                     .map(|m| m.name.clone()),
-            );
+            )?;
         } else {
-            c.clear();
+            s.shared.expand_all()?;
         }
     }
     save_collapsed(&s);
@@ -998,16 +818,11 @@ pub fn set_all_collapsed(handle: u32, collapsed: bool) -> napi::Result<u32> {
 pub fn set_pinned(handle: u32, indices_: Vec<u32>, pinned: bool) -> napi::Result<Vec<ModRow>> {
     let s = session(handle)?;
     {
-        let mut p = s.shared.pins.write().map_err(err)?;
-        for i in indices(&s, &indices_)? {
-            let name = &s.profile.mods[i].name;
-            let has = p.iter().any(|x| x == name);
-            if pinned && !has {
-                p.push(name.clone());
-            } else if !pinned && has {
-                p.retain(|x| x != name);
-            }
-        }
+        let names: Vec<&str> = indices(&s, &indices_)?
+            .into_iter()
+            .map(|i| s.profile.mods[i].name.as_str())
+            .collect();
+        s.shared.set_pinned(names, pinned)?;
     }
     save_pins(&s);
     pinned_rows(handle)
@@ -1032,7 +847,7 @@ fn mo2_improved_pins_of(s: &Session) -> Vec<String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let pinned = s.shared.pins.read().map(|p| p.clone()).unwrap_or_default();
+    let pinned = s.shared.pinned().unwrap_or_default();
     list.iter()
         .filter_map(Value::as_str)
         .filter(|n| s.profile.mods.iter().any(|m| m.name == *n))
@@ -1068,7 +883,7 @@ pub fn import_mo2_improved_pins(handle: u32, accept: bool) -> napi::Result<Vec<M
     let s = session(handle)?;
     if accept {
         let add = mo2_improved_pins_of(&s);
-        s.shared.pins.write().map_err(err)?.extend(add);
+        s.shared.append_pins(add)?;
     }
     save_pins(&s);
     let path = pins_path(&s.profile.instance.data_dir());
@@ -1098,7 +913,7 @@ pub fn import_mo2_improved_pins(handle: u32, accept: bool) -> napi::Result<Vec<M
 #[napi(catch_unwind)]
 pub fn pinned_rows(handle: u32) -> napi::Result<Vec<ModRow>> {
     let s = session(handle)?;
-    let pins = s.shared.pins.read().map_err(err)?.clone();
+    let pins = s.shared.pinned()?;
     let idx: Vec<u32> = pins
         .iter()
         .filter_map(|n| s.profile.mods.iter().position(|m| &m.name == n))
@@ -1126,15 +941,15 @@ pub fn set_focus(handle: u32, indices_: Vec<u32>) -> napi::Result<u32> {
             f.selected.insert(m.name.clone());
             f.members.insert(m.name.clone());
             if let Some(o) = m.origin {
-                let c = tree.origin_conflicts(o);
+                let c = tree.conflicts().of_origin(o);
                 for (peer, _) in c.overwrites.into_iter().chain(c.overwritten_by) {
-                    f.members.insert(tree.origins[peer as usize].name.clone());
+                    f.members.insert(tree.origins().name(peer).to_string());
                 }
             }
         }
         Some(f)
     };
-    *s.shared.focus.write().map_err(err)? = focus;
+    s.shared.set_focus(focus)?;
     let (text, flags) = s.filter.read().map_err(err)?.clone();
     analysis::apply_mod_filter(&s, &text, flags)
 }
@@ -1198,12 +1013,8 @@ pub fn reveal_mod(handle: u32, index: u32) -> napi::Result<Option<u32>> {
     }
     let ancestors: Vec<usize> = s.outline.ancestors(i).collect();
     let changed = {
-        let mut c = s.shared.collapsed.write().map_err(err)?;
-        let mut changed = false;
-        for a in ancestors {
-            changed |= c.remove(&s.profile.mods[a].name);
-        }
-        changed
+        s.shared
+            .expand(ancestors.iter().map(|&a| s.profile.mods[a].name.as_str()))?
     };
     if changed {
         save_collapsed(&s);
@@ -1271,11 +1082,8 @@ pub fn mod_hover(handle: u32, index: u32) -> AsyncTask<Job<Json>> {
             .origin
             .and_then(|o| s.profile.fingerprints.get(o as usize).copied())
             .unwrap_or(0);
-        if let Some((f, v)) = s.shared.hover.lock().map_err(err)?.get(&m.name)
-            && *f == fp
-            && fp != 0
-        {
-            return Ok(Json((**v).clone()));
+        if let Some(card) = s.shared.hover_card(&m.name, fp) {
+            return Ok(Json((*card).clone()));
         }
         let dir = s.profile.instance.mod_path(&m.name);
         let mut files = Vec::new();
@@ -1322,7 +1130,7 @@ pub fn mod_hover(handle: u32, index: u32) -> AsyncTask<Job<Json>> {
         }
         let (overwrites, overwritten_by) = match m.origin {
             Some(o) => {
-                let c = s.profile.tree.origin_conflicts(o);
+                let c = s.profile.tree.conflicts().of_origin(o);
                 (c.overwrites.len(), c.overwritten_by.len())
             }
             None => (0, 0),
@@ -1341,11 +1149,7 @@ pub fn mod_hover(handle: u32, index: u32) -> AsyncTask<Job<Json>> {
             "version": m.meta.version,
             "updateAvailable": m.meta.update_available(),
         });
-        s.shared
-            .hover
-            .lock()
-            .map_err(err)?
-            .insert(m.name.clone(), (fp, Arc::new(v.clone())));
+        s.shared.cache_hover_card(&m.name, fp, v.clone());
         Ok(Json(v))
     })
 }
@@ -1399,12 +1203,12 @@ pub fn mod_conflict_files(
     let needle = filter.trim().to_lowercase();
     let mut hits: Vec<(String, u32, bool)> = Vec::new();
     let (mut winning, mut losing) = (0, 0);
-    for n in tree.conflicted_files() {
-        let providers = tree.providers(n);
+    for n in tree.conflicts().files() {
+        let providers = tree.node(n).providers();
         if !providers.contains(&origin) {
             continue;
         }
-        let wins = tree.winner(n) == Some(origin);
+        let wins = tree.node(n).winner() == Some(origin);
         if wins {
             winning += 1;
         } else {
@@ -1413,7 +1217,7 @@ pub fn mod_conflict_files(
         if (kind == "winning" && !wins) || (kind == "losing" && wins) {
             continue;
         }
-        let path = tree.path(n);
+        let path = tree.node(n).path();
         if !needle.is_empty() && !path.to_lowercase().contains(&needle) {
             continue;
         }
@@ -1426,17 +1230,18 @@ pub fn mod_conflict_files(
         .skip(offset as usize)
         .take(limit as usize)
         .map(|(path, n, wins)| {
-            let mut prov: Vec<u32> = tree.providers(n).to_vec();
-            prov.sort_by_key(|&o| std::cmp::Reverse(tree.origins[o as usize].priority));
+            let mut prov: Vec<u32> = tree.node(n).providers().to_vec();
+            prov.sort_by_key(|&o| std::cmp::Reverse(o));
             ConflictFile {
                 path,
                 winner: tree
-                    .winner(n)
-                    .map(|o| tree.origins[o as usize].name.clone())
+                    .node(n)
+                    .winner()
+                    .map(|o| tree.origins().name(o).to_string())
                     .unwrap_or_default(),
                 providers: prov
                     .into_iter()
-                    .map(|o| tree.origins[o as usize].name.clone())
+                    .map(|o| tree.origins().name(o).to_string())
                     .collect(),
                 wins,
             }
@@ -1537,22 +1342,23 @@ fn import_proposals(s: &Session) -> Vec<(String, SepLayout, bool, &'static str)>
 #[napi(catch_unwind, ts_return_type = "unknown")]
 pub fn layout_import_preview(handle: u32) -> napi::Result<Json> {
     let s = session(handle)?;
-    let current = s.shared.layouts.read().map_err(err)?;
-    let items: Vec<Value> = import_proposals(&s)
-        .into_iter()
-        .map(|(name, l, collapsed, source)| {
-            let cur = current.get(&name).cloned().unwrap_or_default();
-            json!({
-                "separator": name,
-                "source": source,
-                "depth": l.depth,
-                "last": l.last,
-                "collapsed": collapsed,
-                "currentDepth": cur.depth,
-                "currentLast": cur.last,
+    let items: Vec<Value> = s.shared.with_layouts(|current| {
+        Ok(import_proposals(&s)
+            .into_iter()
+            .map(|(name, l, collapsed, source)| {
+                let cur = current.get(&name).cloned().unwrap_or_default();
+                json!({
+                    "separator": name,
+                    "source": source,
+                    "depth": l.depth,
+                    "last": l.last,
+                    "collapsed": collapsed,
+                    "currentDepth": cur.depth,
+                    "currentLast": cur.last,
+                })
             })
-        })
-        .collect();
+            .collect())
+    })?;
     Ok(Json(json!(items)))
 }
 
@@ -1562,9 +1368,8 @@ pub fn layout_import_apply(handle: u32) -> AsyncTask<Job<EditResult>> {
     edit_job(handle, move |s| {
         check_writable(s)?;
         let proposals = import_proposals(s);
-        {
-            let mut layouts = s.shared.layouts.write().map_err(err)?;
-            let mut collapsed = s.shared.collapsed.write().map_err(err)?;
+        let mut collapsed = Vec::new();
+        s.shared.edit_layouts(|layouts| {
             for (name, l, c, _) in proposals {
                 let entry = layouts.entry(name.clone()).or_default();
                 entry.depth = l.depth;
@@ -1575,10 +1380,12 @@ pub fn layout_import_apply(handle: u32) -> AsyncTask<Job<EditResult>> {
                     .write(&s.profile.instance.mod_path(&name))
                     .map_err(err)?;
                 if c {
-                    collapsed.insert(name);
+                    collapsed.push(name);
                 }
             }
-        }
+            Ok(())
+        })?;
+        s.shared.collapse(collapsed)?;
         save_collapsed(s);
         relayout(handle, s)
     })
@@ -1597,14 +1404,13 @@ pub fn set_separator_depth(handle: u32, index: u32, depth: u32) -> AsyncTask<Job
         if !m.is_separator {
             return Err(err("not a separator"));
         }
-        let mut layouts = s.shared.layouts.write().map_err(err)?;
-        layouts.entry(m.name.clone()).or_default().depth = depth;
-        let depth = effective_depth(&s.profile.entries(), &layouts, &m.name);
-        let l = layouts.entry(m.name.clone()).or_default();
-        l.depth = depth;
-        l.write(&s.profile.instance.mod_path(&m.name))
-            .map_err(err)?;
-        drop(layouts);
+        s.shared.edit_layouts(|layouts| {
+            layouts.entry(m.name.clone()).or_default().depth = depth;
+            let depth = effective_depth(&s.profile.entries(), layouts, &m.name);
+            let l = layouts.entry(m.name.clone()).or_default();
+            l.depth = depth;
+            l.write(&s.profile.instance.mod_path(&m.name)).map_err(err)
+        })?;
         relayout(handle, s)
     })
 }
@@ -1619,11 +1425,8 @@ pub fn refresh_session(handle: u32) -> AsyncTask<Job<EditResult>> {
             striptease_index::OpenOptions::default(),
         )
         .map_err(err)?;
-        {
-            let fresh = Shared::load(&p);
-            *s.shared.layouts.write().map_err(err)? = fresh.layouts.into_inner().map_err(err)?;
-        }
-        s.shared.hover.lock().map_err(err)?.clear();
+        s.shared.reload_layouts(&p)?;
+        s.shared.clear_hover_cards();
         install(handle, derive(s, Arc::new(p))?)
     })
 }
@@ -1647,7 +1450,7 @@ pub fn set_ignored_conflicts(handle: u32, patterns: Vec<String>) -> AsyncTask<Jo
             .collect();
         striptease_index::set_ignored_conflicts(&s.profile.instance, &patterns).map_err(err)?;
         let p = striptease_index::rebuild(&s.profile, s.profile.entries(), &[]);
-        s.shared.hover.lock().map_err(err)?.clear();
+        s.shared.clear_hover_cards();
         install(handle, derive(s, Arc::new(p))?)
     })
 }

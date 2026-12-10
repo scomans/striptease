@@ -200,8 +200,8 @@ fn real_binary(p: &LoadedProfile, t: &DetectedTool) -> PathBuf {
         .ok()
         .map(|r| r.to_string_lossy().replace('\\', "/"));
     if let Some(rel) = rel
-        && let Some(node) = p.tree.lookup(&rel)
-        && let Some(o) = p.tree.winner(node)
+        && let Some(node) = p.tree.node(striptease_tree::ROOT).lookup(&rel)
+        && let Some(o) = p.tree.node(node).winner()
     {
         return p.origin_dir(o).join(&rel);
     }
@@ -424,16 +424,16 @@ fn game(v: GameVariant) -> Game {
 fn provider(p: &LoadedProfile) -> impl Fn(&str) -> Option<Provider> + '_ {
     let data = data_dir(p);
     move |rel: &str| {
-        if let Some(node) = p.tree.lookup(rel)
-            && !p.tree.is_dir(node)
-            && let Some(o) = p.tree.winner(node)
+        if let Some(node) = p.tree.node(striptease_tree::ROOT).lookup(rel)
+            && !p.tree.node(node).is_dir()
+            && let Some(o) = p.tree.node(node).winner()
         {
             let dir = p.origin_dir(o);
             return Some(if o == p.overwrite_origin {
                 Provider::Overwrite { dir }
             } else {
                 Provider::Mod {
-                    name: p.tree.origins[o as usize].name.clone(),
+                    name: p.tree.origins().name(o).to_string(),
                     dir,
                 }
             });
@@ -666,7 +666,7 @@ fn locked_job(
     Job::new(move || {
         let first = session(handle)?;
         let shared = first.shared.clone();
-        let _guard = shared.edit_lock.lock().map_err(err)?;
+        let _guard = shared.serialize_edits()?;
         let s = session(handle)?;
         let (new, mut v) = f(&s)?;
         if let Some(n) = new {
@@ -942,7 +942,10 @@ pub fn tool_builtin(
 fn esl_flag(s: &Session, run: &RunDir, rec: &mut RunRecord, plugin: &str) -> napi::Result<String> {
     let p = &s.profile;
     if crate::manage::variant(&p.instance) == GameVariant::SkyrimVR
-        && p.tree.lookup("skse/plugins/skyrimvresl.dll").is_none()
+        && p.tree
+            .node(striptease_tree::ROOT)
+            .lookup("skse/plugins/skyrimvresl.dll")
+            .is_none()
     {
         return Err(err(
             "Skyrim VR loads light plugins only with \"Skyrim VR ESL Support\" installed",
@@ -959,10 +962,7 @@ fn esl_flag(s: &Session, run: &RunDir, rec: &mut RunRecord, plugin: &str) -> nap
         .clone()
         .ok_or_else(|| err("plugins of the game's own Data folder are not changed"))?;
     if origin.eq_ignore_ascii_case("overwrite")
-        || p.tree
-            .origins
-            .get(p.overwrite_origin as usize)
-            .is_some_and(|o| o.name == origin)
+        || p.tree.origins().name(p.overwrite_origin) == origin
     {
         return Err(err(
             "move the plugin from the overwrite folder into a mod first",
@@ -1032,14 +1032,14 @@ fn auto_bsa(
     if let Some(origin) = m.origin {
         let mut beaten: Vec<String> = Vec::new();
         for f in &files {
-            if let Some(node) = p.tree.lookup(f) {
-                let provs = p.tree.providers(node);
+            if let Some(node) = p.tree.node(striptease_tree::ROOT).lookup(f) {
+                let provs = p.tree.node(node).providers();
                 if let Some(pos) = provs.iter().position(|&o| o == origin)
                     && pos > 0
                 {
                     let mut names: Vec<&str> = provs[..pos]
                         .iter()
-                        .map(|&o| p.tree.origins[o as usize].name.as_str())
+                        .map(|&o| p.tree.origins().name(o))
                         .collect();
                     names.dedup();
                     beaten.push(format!("{f} (over {})", names.join(", ")));
@@ -1119,12 +1119,7 @@ pub fn tool_candidates(handle: u32) -> AsyncTask<Job<Json>> {
     Job::new(move || {
         let s = session(handle)?;
         let p = &s.profile;
-        let overwrite = p
-            .tree
-            .origins
-            .get(p.overwrite_origin as usize)
-            .map(|o| o.name.clone())
-            .unwrap_or_default();
+        let overwrite = p.tree.origins().name(p.overwrite_origin).to_string();
         let analysis = s.analysis.read().map_err(err)?.clone();
         let esl: Vec<Value> = analysis
             .as_ref()
@@ -1152,10 +1147,10 @@ pub fn tool_candidates(handle: u32) -> AsyncTask<Job<Json>> {
             textures: u32,
             beats: u32,
         }
-        let mut acc: Vec<Acc> = (0..p.tree.origins.len()).map(|_| Acc::default()).collect();
+        let mut acc: Vec<Acc> = p.tree.origins().ids().map(|_| Acc::default()).collect();
         for node in p.tree.files() {
-            let provs = p.tree.providers(node);
-            let rel = p.tree.path(node);
+            let provs = p.tree.node(node).providers();
+            let rel = p.tree.node(node).path();
             let top = !rel.contains('/');
             let lower = rel.to_ascii_lowercase();
             for (pos, &o) in provs.iter().enumerate() {
@@ -1532,9 +1527,10 @@ pub fn freeze_report(handle: u32) -> napi::Result<Json> {
             let count = item.get(1).cloned().unwrap_or(Value::Null);
             let owner = p
                 .tree
+                .node(striptease_tree::ROOT)
                 .lookup(&format!("scripts/{name}.pex"))
-                .and_then(|n| p.tree.winner(n))
-                .map(|o| p.tree.origins[o as usize].name.clone());
+                .and_then(|n| p.tree.node(n).winner())
+                .map(|o| p.tree.origins().name(o).to_string());
             *item = json!({ "script": name, "count": count, "mod": owner });
         }
     }

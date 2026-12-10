@@ -17,7 +17,7 @@ use napi::bindgen_prelude::AsyncTask;
 use napi_derive::napi;
 use serde_json::{Value, json};
 use striptease_installer::download::{DownloadMeta, KindCache, is_archive};
-use striptease_installer::tags::{self, Tag, TagStore};
+use striptease_installer::tags::{Tag, TagStore};
 use striptease_knowledge::{Knowledge, NexusPart};
 use striptease_nexus::api::{ClientConfig, download_agent};
 use striptease_nexus::keystore::{KeyringStore, MemoryStore, SecretStore};
@@ -538,7 +538,7 @@ pub fn nexus_check_updates(handle: u32, force: bool) -> AsyncTask<Job<Json>> {
             s
         } else {
             let names: Vec<&str> = touched.iter().map(String::as_str).collect();
-            let _guard = s.shared.edit_lock.lock().map_err(err)?;
+            let _guard = s.shared.serialize_edits()?;
             let cur = session(handle)?;
             reload_meta(handle, &cur, &names)?
         };
@@ -763,7 +763,7 @@ pub fn nexus_mod(handle: u32, index: u32, refresh: bool) -> AsyncTask<Job<Json>>
             drop(kb);
             write_mod_fields(&s.profile.instance.mod_path(&name), &fields_from(&info, t))
                 .map_err(err)?;
-            let _guard = s.shared.edit_lock.lock().map_err(err)?;
+            let _guard = s.shared.serialize_edits()?;
             let cur = session(handle)?;
             reload_meta(handle, &cur, &[name.as_str()])?;
         }
@@ -837,7 +837,7 @@ fn file_name_only(path: &str) -> &str {
 pub fn nexus_ids_fill(handle: u32, indices: Vec<u32>) -> AsyncTask<Job<u32>> {
     Job::new(move || {
         let first = session(handle)?;
-        let _guard = first.shared.edit_lock.lock().map_err(err)?;
+        let _guard = first.shared.serialize_edits()?;
         let s = session(handle)?;
         let mut names = Vec::new();
         for (i, name) in indices_names(&s, &indices) {
@@ -865,7 +865,7 @@ pub fn nexus_ids_fill(handle: u32, indices: Vec<u32>) -> AsyncTask<Job<u32>> {
 pub fn nexus_ignore_update(handle: u32, indices: Vec<u32>, ignore: bool) -> AsyncTask<Job<u32>> {
     Job::new(move || {
         let first = session(handle)?;
-        let _guard = first.shared.edit_lock.lock().map_err(err)?;
+        let _guard = first.shared.serialize_edits()?;
         let s = session(handle)?;
         let mut names = Vec::new();
         for (i, name) in indices_names(&s, &indices) {
@@ -902,7 +902,7 @@ pub fn nexus_ignore_update(handle: u32, indices: Vec<u32>, ignore: bool) -> Asyn
 pub fn nexus_fix_versions(handle: u32, indices: Vec<u32>) -> AsyncTask<Job<Json>> {
     Job::new(move || {
         let first = session(handle)?;
-        let _guard = first.shared.edit_lock.lock().map_err(err)?;
+        let _guard = first.shared.serialize_edits()?;
         let s = session(handle)?;
         let game = game_of(&s)?;
         let kb = Knowledge::open(&s.profile.instance.data_dir()).map_err(err)?;
@@ -984,7 +984,7 @@ pub fn nexus_endorse(handle: u32, index: u32, endorse: bool) -> AsyncTask<Job<St
             },
         )
         .map_err(err)?;
-        let _guard = s.shared.edit_lock.lock().map_err(err)?;
+        let _guard = s.shared.serialize_edits()?;
         let cur = session(handle)?;
         reload_meta(handle, &cur, &[name.as_str()])?;
         Ok(status)
@@ -1043,7 +1043,7 @@ pub fn nexus_endorse_id(handle: u32, mod_id: i64, endorse: bool) -> AsyncTask<Jo
                 )
                 .map_err(err)?;
             }
-            let _guard = s.shared.edit_lock.lock().map_err(err)?;
+            let _guard = s.shared.serialize_edits()?;
             let cur = session(handle)?;
             let refs: Vec<&str> = names.iter().map(String::as_str).collect();
             reload_meta(handle, &cur, &refs)?;
@@ -1296,20 +1296,14 @@ fn data_dir_of(s: &Session) -> PathBuf {
 pub fn download_tags(handle: u32) -> napi::Result<Json> {
     let s = session(handle)?;
     let dd = data_dir_of(&s);
-    let store = TagStore::load(&dd);
-    let offer = !TagStore::exists(&dd)
-        && tags::read_mo2_improved(&s.profile.instance.root).is_some_and(|t| !t.tags.is_empty());
+    let store = TagStore::open(&dd);
+    let offer = TagStore::import_offer(&dd, &s.profile.instance.root);
     // Which separator each link points to now (by its id).
     let links: Vec<Value> = store
-        .tags
         .iter()
         .filter(|t| !t.link_uid.is_empty())
         .map(|t| {
-            let sep = s.profile.mods.iter().position(|m| {
-                m.is_separator
-                    && tags::separator_uid(&s.profile.instance.mod_path(&m.name)).as_deref()
-                        == Some(t.link_uid.as_str())
-            });
+            let sep = t.separator_in(separator_dirs(&s));
             json!({ "tag": t.id, "separator": sep, "name": sep.map(|i| s.profile.mods[i].name.trim_end_matches("_separator").to_string()) })
         })
         .collect();
@@ -1322,15 +1316,21 @@ pub fn download_tags(handle: u32) -> napi::Result<Json> {
         .map(|(i, m)| json!({ "index": i, "name": m.name.trim_end_matches("_separator") }))
         .collect();
     Ok(Json(json!({
-        "tags": store.tags,
+        "tags": store.iter().collect::<Vec<_>>(),
         "importOffer": offer,
         "links": links,
         "separators": separators,
     })))
 }
 
-fn save_tags(s: &Session, store: &TagStore) -> napi::Result<()> {
-    store.save(&data_dir_of(s)).map_err(err)
+/// (list index, folder) of every separator, to resolve a tag's separator link.
+fn separator_dirs(s: &Session) -> impl Iterator<Item = (usize, PathBuf)> + '_ {
+    s.profile
+        .mods
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.is_separator)
+        .map(|(i, m)| (i, s.profile.instance.mod_path(&m.name)))
 }
 
 /// Adds or changes a tag (JSON in the stored shape). Returns its id.
@@ -1344,7 +1344,7 @@ pub fn download_tag_save(
     if let Some(o) = tag.as_object_mut() {
         o.entry("id").or_insert_with(|| json!(""));
     }
-    let mut t: Tag = serde_json::from_value(tag).map_err(err)?;
+    let t: Tag = serde_json::from_value(tag).map_err(err)?;
     if t.name.trim().is_empty() {
         return Err(err("a tag needs a name"));
     }
@@ -1355,21 +1355,15 @@ pub fn download_tag_save(
     {
         return Err(err("colors are #rrggbb"));
     }
-    let mut store = TagStore::load(&data_dir_of(&s));
-    if t.id.is_empty() {
-        t.id = Tag::new(&t.name).id;
-    }
-    let id = store.upsert(t);
-    save_tags(&s, &store)?;
-    Ok(id)
+    TagStore::open(&data_dir_of(&s)).save_tag(t).map_err(err)
 }
 
 #[napi(catch_unwind)]
 pub fn download_tag_remove(handle: u32, id: String) -> napi::Result<()> {
     let s = session(handle)?;
-    let mut store = TagStore::load(&data_dir_of(&s));
-    store.remove(&id);
-    save_tags(&s, &store)
+    TagStore::open(&data_dir_of(&s))
+        .delete_tag(&id)
+        .map_err(err)
 }
 
 #[napi(catch_unwind)]
@@ -1380,9 +1374,9 @@ pub fn download_tags_set(
     on: bool,
 ) -> napi::Result<()> {
     let s = session(handle)?;
-    let mut store = TagStore::load(&data_dir_of(&s));
-    store.set(&files, &tag, on);
-    save_tags(&s, &store)
+    TagStore::open(&data_dir_of(&s))
+        .assign(&files, &tag, on)
+        .map_err(err)
 }
 
 /// Links a tag to a separator (list index), or removes the link (`None`). The separator
@@ -1395,12 +1389,8 @@ pub fn download_tag_link(
     position: String,
 ) -> napi::Result<()> {
     let s = session(handle)?;
-    let mut store = TagStore::load(&data_dir_of(&s));
-    let mut t = store
-        .by_id(&tag)
-        .cloned()
-        .ok_or_else(|| err("unknown tag"))?;
-    match separator {
+    let mut store = TagStore::open(&data_dir_of(&s));
+    let target = match separator {
         Some(i) => {
             check_writable(&s)?;
             let m = s
@@ -1409,22 +1399,22 @@ pub fn download_tag_link(
                 .get(i as usize)
                 .filter(|m| m.is_separator)
                 .ok_or_else(|| err("not a separator"))?;
-            t.link_uid =
-                tags::ensure_separator_uid(&s.profile.instance.mod_path(&m.name)).map_err(err)?;
-            t.link = m.name.trim_end_matches("_separator").to_string();
+            Some((
+                s.profile.instance.mod_path(&m.name),
+                m.name.trim_end_matches("_separator").to_string(),
+            ))
         }
-        None => {
-            t.link_uid.clear();
-            t.link.clear();
-        }
-    }
-    t.position = if position == "top" {
-        "top".into()
-    } else {
-        "bottom".into()
+        None => None,
     };
-    store.upsert(t);
-    save_tags(&s, &store)
+    store
+        .link(
+            &tag,
+            target
+                .as_ref()
+                .map(|(dir, name)| (dir.as_path(), name.as_str())),
+            &position,
+        )
+        .map_err(err)
 }
 
 /// Takes over MO2 Improved's download tags (`accept`), or declines the offer for good
@@ -1432,13 +1422,9 @@ pub fn download_tag_link(
 #[napi(catch_unwind)]
 pub fn download_tags_import(handle: u32, accept: bool) -> napi::Result<u32> {
     let s = session(handle)?;
-    let theirs = tags::read_mo2_improved(&s.profile.instance.root);
-    let store = match (accept, theirs) {
-        (true, Some(t)) => t,
-        _ => TagStore::load(&data_dir_of(&s)),
-    };
-    save_tags(&s, &store)?;
-    Ok(if accept { store.tags.len() as u32 } else { 0 })
+    TagStore::import_mo2_improved(&data_dir_of(&s), &s.profile.instance.root, accept)
+        .map(|taken| taken as u32)
+        .map_err(err)
 }
 
 /// Where a download goes when installed: its tags' separator link (`into` for the
@@ -1449,15 +1435,11 @@ pub fn download_tags_import(handle: u32, accept: bool) -> napi::Result<u32> {
 )]
 pub fn download_install_target(handle: u32, file: String) -> napi::Result<Json> {
     let s = session(handle)?;
-    let store = TagStore::load(&data_dir_of(&s));
+    let store = TagStore::open(&data_dir_of(&s));
     let own = store.of(&file);
     let enable = own.iter().any(|t| t.enable);
     for t in own.iter().filter(|t| !t.link_uid.is_empty()) {
-        let Some(i) = s.profile.mods.iter().position(|m| {
-            m.is_separator
-                && tags::separator_uid(&s.profile.instance.mod_path(&m.name)).as_deref()
-                    == Some(t.link_uid.as_str())
-        }) else {
+        let Some(i) = t.separator_in(separator_dirs(&s)) else {
             continue;
         };
         return Ok(Json(if t.position == "top" {
@@ -1507,7 +1489,7 @@ pub fn downloads_delete(
         let s = session(handle)?;
         let dir = s.profile.instance.downloads_dir.clone();
         let dd = data_dir_of(&s);
-        let store = TagStore::load(&dd);
+        let store = TagStore::open(&dd);
         let kinds = KindCache::load(&dd);
         let mut deleted = Vec::new();
         let mut skipped = Vec::new();
@@ -1552,7 +1534,7 @@ pub fn downloads_cleanup_preview(handle: u32) -> AsyncTask<Job<Json>> {
         let s = session(handle)?;
         let dir = s.profile.instance.downloads_dir.clone();
         let dd = data_dir_of(&s);
-        let store = TagStore::load(&dd);
+        let store = TagStore::open(&dd);
         let kinds = KindCache::load(&dd);
         let installed: HashSet<String> = s
             .profile

@@ -131,12 +131,12 @@ fn write_manifest(path: &Path, origins: &[(&str, u64)], files: &[Entry]) -> io::
 /// resolved once per folder against the game's `Data` folder.
 fn collect_entries(input: &StageInput<'_>) -> Vec<Entry> {
     let tree = input.tree;
-    let mut out = Vec::with_capacity(tree.file_count());
+    let mut out = Vec::new();
     // (node, staged dir, source dir, Data listing of the staged dir if it exists)
     let src_root = if input.start == ROOT {
         String::new()
     } else {
-        tree.path(input.start)
+        tree.node(input.start).path()
     };
     let mut stack: Vec<(NodeId, String, String)> = vec![(input.start, String::new(), src_root)];
     while let Some((dir, staged_dir, src_dir)) = stack.pop() {
@@ -159,18 +159,18 @@ fn collect_entries(input: &StageInput<'_>) -> Vec<Entry> {
                 format!("{base}/{name}")
             }
         };
-        for &child in tree.children(dir) {
+        for &child in tree.node(dir).children() {
             if Some(child) == input.exclude {
                 continue;
             }
-            let name = tree.name(child);
-            if tree.is_dir(child) {
+            let name = tree.node(child).name();
+            if tree.node(child).is_dir() {
                 let chosen = listing
                     .as_ref()
                     .and_then(|l| l.get(&name.to_lowercase()))
                     .map_or(name, String::as_str);
                 stack.push((child, join(&staged_dir, chosen), join(&src_dir, name)));
-            } else if let Some(winner) = tree.winner(child)
+            } else if let Some(winner) = tree.node(child).winner()
                 && Some(winner) != input.skip_origin
             {
                 out.push(Entry {
@@ -412,7 +412,7 @@ mod tests {
             name: "a",
             dir: &dirs[0],
         }]);
-        let node = tree.lookup("root").unwrap();
+        let node = tree.node(ROOT).lookup("root").unwrap();
         let input = |staging: &Path, start, exclude, data: &Path| {
             sync_staging(&StageInput {
                 tree: &tree,

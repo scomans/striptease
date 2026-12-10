@@ -40,9 +40,7 @@ pub(crate) fn plugin_order(s: &Session) -> napi::Result<Vec<OrderItem>> {
         .map_err(err)?
         .clone()
         .ok_or_else(|| err("the profile has not been analyzed yet"))?;
-    if let Some((base, order)) = s.shared.plugin_pending.lock().map_err(err)?.as_ref()
-        && std::sync::Arc::ptr_eq(base, &a)
-    {
+    if let Some(order) = s.shared.pending_plugins(&a)? {
         return Ok(order
             .iter()
             .map(|(entry, master)| OrderItem {
@@ -152,10 +150,10 @@ pub(crate) fn write_plugins(s: &Session, order: &[OrderItem]) -> napi::Result<()
     )
     .map_err(err)?;
     if let Some(a) = s.analysis.read().map_err(err)?.clone() {
-        *s.shared.plugin_pending.lock().map_err(err)? = Some((
+        s.shared.set_pending_plugins(
             a,
             order.iter().map(|o| (o.entry.clone(), o.master)).collect(),
-        ));
+        )?;
     }
     Ok(())
 }
@@ -186,7 +184,7 @@ pub(crate) fn moved_count(current: &[String], new: &[String]) -> usize {
 #[napi(catch_unwind)]
 pub fn set_plugins_active(handle: u32, names: Vec<String>, active: bool) -> napi::Result<u32> {
     let s = session(handle)?;
-    let _guard = s.shared.edit_lock.lock().map_err(err)?;
+    let _guard = s.shared.serialize_edits()?;
     let mut order = plugin_order(&s)?;
     let wanted: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
     let mut changed = 0;
@@ -279,7 +277,7 @@ fn missing_master_state(s: &Session) -> napi::Result<(Vec<String>, Vec<String>, 
 #[napi(catch_unwind)]
 pub fn disable_missing_master_plugins(handle: u32) -> napi::Result<u32> {
     let s = session(handle)?;
-    let _guard = s.shared.edit_lock.lock().map_err(err)?;
+    let _guard = s.shared.serialize_edits()?;
     let mut order = plugin_order(&s)?;
     let off = plugins_with_missing_masters(&master_checks(&s, &order)?);
     if off.is_empty() {
@@ -307,7 +305,7 @@ pub fn disable_missing_master_plugins(handle: u32) -> napi::Result<u32> {
 #[napi(catch_unwind)]
 pub fn restore_missing_master_plugins(handle: u32) -> napi::Result<u32> {
     let s = session(handle)?;
-    let _guard = s.shared.edit_lock.lock().map_err(err)?;
+    let _guard = s.shared.serialize_edits()?;
     let mut order = plugin_order(&s)?;
     let stored = read_stored(&s);
     let back = restorable_plugins(&master_checks(&s, &order)?, &stored);
@@ -335,7 +333,7 @@ pub fn restore_missing_master_plugins(handle: u32) -> napi::Result<u32> {
 #[napi(catch_unwind)]
 pub fn move_plugins(handle: u32, names: Vec<String>, target: u32) -> napi::Result<()> {
     let s = session(handle)?;
-    let _guard = s.shared.edit_lock.lock().map_err(err)?;
+    let _guard = s.shared.serialize_edits()?;
     let order = plugin_order(&s)?;
     let wanted: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
     let target = (target as usize).min(order.len());
@@ -382,7 +380,7 @@ pub fn plugin_pins(handle: u32) -> napi::Result<Json> {
 #[napi(catch_unwind)]
 pub fn pin_plugins(handle: u32, names: Vec<String>, mode: String) -> napi::Result<u32> {
     let s = session(handle)?;
-    let _guard = s.shared.edit_lock.lock().map_err(err)?;
+    let _guard = s.shared.serialize_edits()?;
     check_writable(&s)?;
     let order = plugin_order(&s)?;
     let mut pins = read_pins(&s);
@@ -442,7 +440,7 @@ pub fn loot_sort_plugins(
             prelude: prelude.map(PathBuf::from),
             language: "en".into(),
         };
-        let _guard = s.shared.edit_lock.lock().map_err(err)?;
+        let _guard = s.shared.serialize_edits()?;
         let order = plugin_order(&s)?;
         let input: Vec<(String, bool)> = order
             .iter()
@@ -540,7 +538,7 @@ pub fn add_plugins(
             .map_err(err)?
             .clone()
             .ok_or_else(|| err("the profile has not been analyzed yet"))?;
-        let _guard = s.shared.edit_lock.lock().map_err(err)?;
+        let _guard = s.shared.serialize_edits()?;
         let mut order = plugin_order(&s)?;
         let wanted: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
         let mut new: HashSet<String> = HashSet::new();
@@ -631,7 +629,12 @@ pub fn plugin_status(handle: u32) -> napi::Result<Json> {
         .as_ref()
         .map(|a| (a.plugins.stats.active_regular, a.plugins.stats.active_light))
         .unwrap_or((0, 0));
-    let vr_esl = s.profile.tree.contains("skse/plugins/skyrimvresl.dll");
+    let vr_esl = s
+        .profile
+        .tree
+        .node(striptease_tree::ROOT)
+        .lookup("skse/plugins/skyrimvresl.dll")
+        .is_some();
     let mut warnings = Vec::new();
     // 0x00–0xFD are regular slots, 0xFE is shared by all light plugins.
     if regular > 254 {
@@ -1339,7 +1342,7 @@ fn rule_target<'a>(s: &'a Session, r: &OverwriteRule) -> Option<&'a str> {
 pub fn overwrite_rules_apply(handle: u32) -> AsyncTask<Job<Json>> {
     Job::new(move || {
         let first = session(handle)?;
-        let _guard = first.shared.edit_lock.lock().map_err(err)?;
+        let _guard = first.shared.serialize_edits()?;
         let s = session(handle)?;
         let inst = &s.profile.instance;
         let rules = read_rules(inst);

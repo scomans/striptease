@@ -8,13 +8,18 @@
 //! Building is split into [`scan_dir`] (I/O, parallel per origin, cacheable) and
 //! [`FileTree::from_files`] (pure, single pass in priority order).
 
-use std::fs;
 use std::path::Path;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+
+mod ignore;
+mod scan;
+
+use ignore::IgnorePatterns;
+pub use scan::{ScanResult, dir_mtime, scan_dir};
 
 /// Index into [`FileTree::origins`]; higher ids have higher priority.
 pub type OriginId = u32;
@@ -26,94 +31,6 @@ pub const ROOT: NodeId = 0;
 #[derive(Debug, Clone)]
 pub struct Origin {
     pub name: String,
-    pub priority: u32,
-}
-
-/// Result of scanning one origin folder.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ScanResult {
-    /// Relative file paths (`/`-separated, original casing).
-    pub files: Vec<Box<str>>,
-    /// Every directory (relative path, `""` = the origin root) with its modification time
-    /// in nanoseconds since the Unix epoch. Adding, removing or renaming a file changes
-    /// the mtime of its directory, so this is a cheap fingerprint of the file list.
-    pub dirs: Vec<(Box<str>, i64)>,
-}
-
-fn mtime_ns(meta: &fs::Metadata) -> i64 {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_nanos() as i64)
-}
-
-/// Modification time of a directory in nanoseconds, or `None` if it does not exist.
-pub fn dir_mtime(path: &Path) -> Option<i64> {
-    fs::metadata(path).ok().map(|m| mtime_ns(&m))
-}
-
-fn is_hidden(name: &str) -> bool {
-    let b = name.as_bytes();
-    b.len() > 9 && b[b.len() - 9..].eq_ignore_ascii_case(b".mohidden")
-}
-
-impl ScanResult {
-    /// Stable fingerprint of the folder state (all directory paths and mtimes). Changes
-    /// whenever a file is added, removed, renamed or replaced via rename.
-    pub fn fingerprint(&self) -> u64 {
-        // FNV-1a over the directory list: deterministic across runs and platforms.
-        let mut h = 0xcbf2_9ce4_8422_2325u64;
-        let mut feed = |bytes: &[u8]| {
-            for &b in bytes {
-                h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-            }
-        };
-        for (dir, mtime) in &self.dirs {
-            feed(dir.as_bytes());
-            feed(&[0]);
-            feed(&mtime.to_le_bytes());
-        }
-        h
-    }
-}
-
-/// Recursively lists an origin folder. `meta.ini` at the root of a mod is MO2 metadata
-/// and not part of `Data/`; `*.mohidden` files and folders are hidden by MO2.
-/// Special files are skipped: overlayfs deletion markers (character devices in the
-/// overwrite folder), sockets, FIFOs. A missing folder yields an empty result.
-pub fn scan_dir(root: &Path) -> ScanResult {
-    let mut out = ScanResult::default();
-    let mut stack = vec![(root.to_path_buf(), String::new())];
-    while let Some((dir, prefix)) = stack.pop() {
-        let Ok(meta) = fs::metadata(&dir) else {
-            continue;
-        };
-        out.dirs.push((prefix.as_str().into(), mtime_ns(&meta)));
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if is_hidden(&name) {
-                continue;
-            }
-            let rel = if prefix.is_empty() {
-                name.to_string()
-            } else {
-                format!("{prefix}/{name}")
-            };
-            let Ok(ft) = entry.file_type() else { continue };
-            if ft.is_dir() {
-                stack.push((entry.path(), rel));
-            } else if (ft.is_file() || ft.is_symlink())
-                && !(prefix.is_empty() && name.eq_ignore_ascii_case("meta.ini"))
-            {
-                out.files.push(rel.into_boxed_str());
-            }
-        }
-    }
-    out
 }
 
 /// Many strings in one buffer; avoids one heap allocation per name.
@@ -175,7 +92,7 @@ impl Interner {
 }
 
 #[derive(Debug)]
-struct Node {
+struct NodeData {
     /// Display name (casing from the highest-priority origin that provides it), as an
     /// id into [`FileTree::names`].
     name: u32,
@@ -228,8 +145,8 @@ pub struct OriginFiles<'a> {
 
 #[derive(Debug)]
 pub struct FileTree {
-    pub origins: Vec<Origin>,
-    nodes: Vec<Node>,
+    origin_list: Vec<Origin>,
+    nodes: Vec<NodeData>,
     /// Display names.
     names: StrArena,
     /// Interned lowercase names.
@@ -244,7 +161,7 @@ pub struct FileTree {
 
 impl Default for FileTree {
     fn default() -> Self {
-        Self::from_files(&[])
+        Self::from_files(&[], &[])
     }
 }
 
@@ -273,7 +190,7 @@ impl FileTree {
                 files: &r.files,
             })
             .collect();
-        let tree = Self::from_files(&files);
+        let tree = Self::from_files(&files, &[]);
         let stats = BuildStats {
             scan,
             merge: t1.elapsed(),
@@ -282,16 +199,21 @@ impl FileTree {
         (tree, stats)
     }
 
-    /// Builds the tree from file lists, ordered from lowest to highest priority.
-    pub fn from_files(origins: &[OriginFiles<'_>]) -> Self {
+    /// Builds the tree from file lists, ordered from lowest to highest priority. Conflicts
+    /// on files matching an `ignore` glob do not count (see [`Conflicts`]).
+    pub fn from_files(origins: &[OriginFiles<'_>], ignore: &[String]) -> Self {
+        let mut tree = Self::assemble(origins);
+        tree.mark_ignored(ignore);
+        tree
+    }
+
+    fn assemble(origins: &[OriginFiles<'_>]) -> Self {
         let total: usize = origins.iter().map(|o| o.files.len()).sum();
         let mut tree = Self {
-            origins: origins
+            origin_list: origins
                 .iter()
-                .enumerate()
-                .map(|(i, o)| Origin {
+                .map(|o| Origin {
                     name: o.name.to_string(),
-                    priority: i as u32,
                 })
                 .collect(),
             nodes: Vec::with_capacity(total / 2 + 1),
@@ -304,7 +226,7 @@ impl FileTree {
         tree.index.reserve(total / 2);
         let root_key = tree.keys.intern("");
         let root_name = tree.names.push("");
-        tree.nodes.push(Node {
+        tree.nodes.push(NodeData {
             name: root_name,
             key: root_key,
             parent: ROOT,
@@ -371,7 +293,7 @@ impl FileTree {
         }
         let id = self.nodes.len() as NodeId;
         let name = self.names.push(name);
-        self.nodes.push(Node {
+        self.nodes.push(NodeData {
             name,
             key,
             parent,
@@ -405,89 +327,44 @@ impl FileTree {
         }
     }
 
+    pub fn node(&self, id: NodeId) -> Node<'_> {
+        Node { tree: self, id }
+    }
+
+    pub fn conflicts(&self) -> Conflicts<'_> {
+        Conflicts { tree: self }
+    }
+
+    pub fn origins(&self) -> Origins<'_> {
+        Origins { tree: self }
+    }
+
     // ----- queries -------------------------------------------------------------------
 
-    /// Finds a node by relative path (case-insensitive, `/` or `\` separated).
-    pub fn lookup(&self, path: &str) -> Option<NodeId> {
-        let mut node = ROOT;
-        for part in path.split(['/', '\\']).filter(|p| !p.is_empty()) {
-            let key = self.keys.find(lower(part).as_ref())?;
-            node = *self.index.get(&(node, key))?;
-        }
-        Some(node)
+    pub(crate) fn is_conflicted(&self, node: NodeId) -> bool {
+        self.node(node).providers().len() > 1 && !self.ignored.contains(&node)
     }
 
-    pub fn contains(&self, path: &str) -> bool {
-        self.lookup(path).is_some()
-    }
-
-    /// Children of a directory (directories first, then files, both sorted by name).
-    pub fn children(&self, node: NodeId) -> &[NodeId] {
-        &self.nodes[node as usize].children
-    }
-
-    pub fn name(&self, node: NodeId) -> &str {
-        self.names.get(self.nodes[node as usize].name)
-    }
-
-    pub fn parent(&self, node: NodeId) -> Option<NodeId> {
-        (node != ROOT).then(|| self.nodes[node as usize].parent)
-    }
-
-    pub fn is_dir(&self, node: NodeId) -> bool {
-        self.nodes[node as usize].is_dir
-    }
-
-    /// Relative path with display casing.
-    pub fn path(&self, node: NodeId) -> String {
-        let mut parts = Vec::new();
-        let mut n = node;
-        while n != ROOT {
-            parts.push(self.name(n));
-            n = self.nodes[n as usize].parent;
-        }
-        parts.reverse();
-        parts.join("/")
-    }
-
-    /// Providing origins of a file, lowest priority first. Empty for directories.
-    pub fn providers(&self, node: NodeId) -> &[OriginId] {
-        &self.nodes[node as usize].providers
-    }
-
-    /// The origin whose copy of the file is used. `None` for directories.
-    pub fn winner(&self, node: NodeId) -> Option<OriginId> {
-        self.providers(node).last().copied()
-    }
-
-    pub fn is_conflicted(&self, node: NodeId) -> bool {
-        self.providers(node).len() > 1 && !self.ignored.contains(&node)
-    }
-
-    /// Marks conflicted files matching any pattern as ignored. Returns how many.
-    /// Replaces earlier marks.
-    pub fn ignore_conflicts(&mut self, patterns: &IgnorePatterns) -> usize {
+    /// Marks conflicted files matching any pattern as ignored.
+    fn mark_ignored(&mut self, patterns: &[String]) {
+        let patterns = IgnorePatterns::new(patterns);
         self.ignored.clear();
         if patterns.is_empty() {
-            return 0;
+            return;
         }
         let hits: Vec<NodeId> = self
             .files()
-            .filter(|&n| self.providers(n).len() > 1)
+            .filter(|&n| self.node(n).providers().len() > 1)
             .filter(|&n| {
                 let name = self.keys.get(self.nodes[n as usize].key);
-                patterns.matches(name, || self.path(n).to_lowercase())
+                patterns.matches(name, || self.node(n).path().to_lowercase())
             })
             .collect();
         self.ignored.extend(hits);
-        self.ignored.len()
     }
 
-    pub fn file_count(&self) -> usize {
-        self.file_count
-    }
-
-    pub fn dir_count(&self) -> usize {
+    #[cfg(test)]
+    fn dir_count(&self) -> usize {
         self.nodes.len() - self.file_count
     }
 
@@ -500,21 +377,120 @@ impl FileTree {
             .map(|(i, _)| i as NodeId)
     }
 
-    pub fn conflicted_files(&self) -> impl Iterator<Item = NodeId> + '_ {
-        self.files().filter(|&n| self.is_conflicted(n))
+    /// Files whose path contains `query` (case-insensitive), at most `limit` results.
+    /// Queries without `/` match file names only, which avoids building every path.
+    pub fn search(&self, query: &str, limit: usize) -> Vec<NodeId> {
+        let q = query.to_lowercase().replace('\\', "/");
+        if q.is_empty() {
+            return Vec::new();
+        }
+        let by_name = !q.contains('/');
+        self.files()
+            .filter(|&n| {
+                if by_name {
+                    self.keys.get(self.nodes[n as usize].key).contains(&q)
+                } else {
+                    self.node(n).path().to_lowercase().contains(&q)
+                }
+            })
+            .take(limit)
+            .collect()
+    }
+}
+
+/// A file or folder of a [`FileTree`].
+#[derive(Clone, Copy)]
+pub struct Node<'a> {
+    tree: &'a FileTree,
+    id: NodeId,
+}
+
+impl<'a> Node<'a> {
+    /// Children of a directory (directories first, then files, both sorted by name).
+    /// Finds a node below this one by relative path (case-insensitive, `/` or `\` separated).
+    pub fn lookup(self, path: &str) -> Option<NodeId> {
+        let mut node = self.id;
+        for part in path.split(['/', '\\']).filter(|p| !p.is_empty()) {
+            let key = self.tree.keys.find(lower(part).as_ref())?;
+            node = *self.tree.index.get(&(node, key))?;
+        }
+        Some(node)
+    }
+
+    pub fn children(self) -> &'a [NodeId] {
+        &self.tree.nodes[self.id as usize].children
+    }
+
+    pub fn name(self) -> &'a str {
+        self.tree.names.get(self.tree.nodes[self.id as usize].name)
+    }
+
+    #[cfg(test)]
+    fn parent(self) -> Option<NodeId> {
+        (self.id != ROOT).then(|| self.tree.nodes[self.id as usize].parent)
+    }
+
+    pub fn is_dir(self) -> bool {
+        self.tree.nodes[self.id as usize].is_dir
+    }
+
+    /// Relative path with display casing.
+    pub fn path(self) -> String {
+        let mut parts = Vec::new();
+        let mut n = self.id;
+        while n != ROOT {
+            parts.push(self.tree.node(n).name());
+            n = self.tree.nodes[n as usize].parent;
+        }
+        parts.reverse();
+        parts.join("/")
+    }
+
+    /// Providing origins of a file, lowest priority first. Empty for directories.
+    pub fn providers(self) -> &'a [OriginId] {
+        &self.tree.nodes[self.id as usize].providers
+    }
+
+    /// The origin whose copy of the file is used. `None` for directories.
+    pub fn winner(self) -> Option<OriginId> {
+        self.providers().last().copied()
+    }
+}
+
+/// Conflict analysis of a [`FileTree`]: files provided by more than one origin.
+#[derive(Clone, Copy)]
+pub struct Conflicts<'a> {
+    tree: &'a FileTree,
+}
+
+impl<'a> Conflicts<'a> {
+    /// How many conflicted files the ignore patterns exclude.
+    pub fn ignored_count(&self) -> usize {
+        self.tree.ignored.len()
+    }
+
+    pub fn files(&self) -> impl Iterator<Item = NodeId> + 'a {
+        let tree = self.tree;
+        tree.files().filter(move |&n| tree.is_conflicted(n))
     }
 
     /// File and conflict counts for every origin (indexed by [`OriginId`]).
-    pub fn conflict_summary(&self) -> Vec<OriginSummary> {
-        let mut out = vec![OriginSummary::default(); self.origins.len()];
-        for (i, n) in self.nodes.iter().enumerate().filter(|(_, n)| !n.is_dir) {
+    pub fn summary(&self) -> Vec<OriginSummary> {
+        let mut out = vec![OriginSummary::default(); self.tree.origin_list.len()];
+        for (i, n) in self
+            .tree
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| !n.is_dir)
+        {
             let p = &n.providers;
             for &o in p.iter() {
                 out[o as usize].files += 1;
             }
             if let Some((&winner, losers)) = p.split_last()
                 && !losers.is_empty()
-                && !self.ignored.contains(&(i as NodeId))
+                && !self.tree.ignored.contains(&(i as NodeId))
             {
                 out[winner as usize].winning += 1;
                 for &l in losers {
@@ -528,14 +504,13 @@ impl FileTree {
     /// Which origins `origin` overwrites and which overwrite it, by number of files.
     /// Only the direct relation is counted: in a file provided by A < B < C, C overwrites
     /// both A and B, and B overwrites A.
-    pub fn origin_conflicts(&self, origin: OriginId) -> OriginConflicts {
+    pub fn of_origin(&self, origin: OriginId) -> OriginConflicts {
         let mut over: FxHashMap<OriginId, u32> = FxHashMap::default();
         let mut under: FxHashMap<OriginId, u32> = FxHashMap::default();
-        for (_, n) in self
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(i, n)| n.providers.len() > 1 && !self.ignored.contains(&(*i as NodeId)))
+        for (_, n) in
+            self.tree.nodes.iter().enumerate().filter(|(i, n)| {
+                n.providers.len() > 1 && !self.tree.ignored.contains(&(*i as NodeId))
+            })
         {
             let Some(pos) = n.providers.iter().position(|&o| o == origin) else {
                 continue;
@@ -557,103 +532,39 @@ impl FileTree {
             overwritten_by: sorted(under),
         }
     }
-
-    /// Files whose path contains `query` (case-insensitive), at most `limit` results.
-    /// Queries without `/` match file names only, which avoids building every path.
-    pub fn search(&self, query: &str, limit: usize) -> Vec<NodeId> {
-        let q = query.to_lowercase().replace('\\', "/");
-        if q.is_empty() {
-            return Vec::new();
-        }
-        let by_name = !q.contains('/');
-        self.files()
-            .filter(|&n| {
-                if by_name {
-                    self.keys.get(self.nodes[n as usize].key).contains(&q)
-                } else {
-                    self.path(n).to_lowercase().contains(&q)
-                }
-            })
-            .take(limit)
-            .collect()
-    }
 }
 
-/// Glob patterns for ignored conflicts, matched case-insensitively. A pattern without
-/// `/` matches the file name (`*.txt`, `readme*`); with `/` it matches the whole path
-/// inside `Data` (`fomod/*`, `textures/**/*.png`). `*` and `?` stop at `/`, `**` does not.
-#[derive(Debug, Clone, Default)]
-pub struct IgnorePatterns {
-    names: Vec<Vec<char>>,
-    paths: Vec<Vec<char>>,
+/// The origins of a [`FileTree`], numbered from lowest to highest priority.
+#[derive(Clone, Copy)]
+pub struct Origins<'a> {
+    tree: &'a FileTree,
 }
 
-impl IgnorePatterns {
-    pub fn new<S: AsRef<str>>(patterns: &[S]) -> Self {
-        let mut out = Self::default();
-        for p in patterns {
-            let p = p.as_ref().trim().replace('\\', "/").to_lowercase();
-            let p = p.trim_start_matches('/');
-            if p.is_empty() {
-                continue;
-            }
-            if p.contains('/') {
-                out.paths.push(p.chars().collect());
-            } else {
-                out.names.push(p.chars().collect());
-            }
-        }
-        out
+impl<'a> Origins<'a> {
+    /// Ids of all origins, lowest to highest priority.
+    pub fn ids(&self) -> std::ops::Range<OriginId> {
+        0..self.tree.origin_list.len() as OriginId
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.names.is_empty() && self.paths.is_empty()
+    /// The name of an origin; panics on an id this tree did not hand out.
+    pub fn name(&self, id: OriginId) -> &'a str {
+        &self.tree.origin_list[id as usize].name
     }
 
-    /// `name`: lowercase file name; `path`: lowercase full path, built only if needed.
-    pub fn matches(&self, name: &str, path: impl FnOnce() -> String) -> bool {
-        let n: Vec<char> = name.chars().collect();
-        if self.names.iter().any(|p| glob(p, &n)) {
-            return true;
-        }
-        if self.paths.is_empty() {
-            return false;
-        }
-        let full: Vec<char> = path().chars().collect();
-        self.paths.iter().any(|p| glob(p, &full))
-    }
-}
-
-/// Matches `text` against a glob (`*`, `**`, `?`); both already lowercase.
-fn glob(p: &[char], t: &[char]) -> bool {
-    match p.first() {
-        None => t.is_empty(),
-        Some('*') if p.get(1) == Some(&'*') => {
-            let rest = &p[2..];
-            // `**/` may also match nothing.
-            let rest_no_slash = rest.strip_prefix(&['/']).unwrap_or(rest);
-            (0..=t.len()).any(|i| glob(rest, &t[i..]) || glob(rest_no_slash, &t[i..]))
-        }
-        Some('*') => {
-            let rest = &p[1..];
-            for i in 0..=t.len() {
-                if glob(rest, &t[i..]) {
-                    return true;
-                }
-                if t.get(i) == Some(&'/') {
-                    break;
-                }
-            }
-            false
-        }
-        Some('?') => t.first().is_some_and(|&c| c != '/') && glob(&p[1..], &t[1..]),
-        Some(c) => t.first() == Some(c) && glob(&p[1..], &t[1..]),
+    /// The origin with this name (mod names are unique ignoring case).
+    pub fn by_name(&self, name: &str) -> Option<OriginId> {
+        self.tree
+            .origin_list
+            .iter()
+            .position(|o| o.name.eq_ignore_ascii_case(name))
+            .map(|i| i as OriginId)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn write(path: &Path) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -687,11 +598,11 @@ mod tests {
             },
         ]);
         assert_eq!(stats.files_scanned, 4);
-        let sky = tree.lookup("TEXTURES\\sky.dds").unwrap();
-        assert_eq!(tree.winner(sky), Some(1));
-        assert_eq!(tree.path(sky), "textures/sky.DDS");
+        let sky = tree.node(ROOT).lookup("TEXTURES\\sky.dds").unwrap();
+        assert_eq!(tree.node(sky).winner(), Some(1));
+        assert_eq!(tree.node(sky).path(), "textures/sky.DDS");
         assert_eq!(
-            tree.conflict_summary(),
+            tree.conflicts().summary(),
             vec![
                 OriginSummary {
                     files: 3,
@@ -705,10 +616,10 @@ mod tests {
                 }
             ]
         );
-        assert!(!tree.contains("meta.ini"));
-        assert!(!tree.contains("hidden.esp.mohidden"));
-        assert_eq!(tree.file_count(), 3);
-        assert!(tree.contains("текстуры.DDS"));
+        assert!(!tree.node(ROOT).lookup("meta.ini").is_some());
+        assert!(!tree.node(ROOT).lookup("hidden.esp.mohidden").is_some());
+        assert_eq!(tree.files().count(), 3);
+        assert!(tree.node(ROOT).lookup("текстуры.DDS").is_some());
         fs::remove_dir_all(tmp).unwrap();
     }
 
@@ -730,17 +641,25 @@ mod tests {
     #[test]
     fn children_are_sorted_dirs_first() {
         let a = files(&["b.esp", "Meshes/x.nif", "a.esp", "textures/t.dds"]);
-        let tree = FileTree::from_files(&[OriginFiles {
-            name: "a",
-            files: &a,
-        }]);
-        let names: Vec<&str> = tree.children(ROOT).iter().map(|&n| tree.name(n)).collect();
+        let tree = FileTree::from_files(
+            &[OriginFiles {
+                name: "a",
+                files: &a,
+            }],
+            &[],
+        );
+        let names: Vec<&str> = tree
+            .node(ROOT)
+            .children()
+            .iter()
+            .map(|&n| tree.node(n).name())
+            .collect();
         assert_eq!(names, ["Meshes", "textures", "a.esp", "b.esp"]);
         assert_eq!(tree.dir_count(), 3); // root, Meshes, textures
-        let meshes = tree.lookup("meshes").unwrap();
-        assert!(tree.is_dir(meshes));
-        assert_eq!(tree.parent(meshes), Some(ROOT));
-        assert_eq!(tree.winner(meshes), None);
+        let meshes = tree.node(ROOT).lookup("meshes").unwrap();
+        assert!(tree.node(meshes).is_dir());
+        assert_eq!(tree.node(meshes).parent(), Some(ROOT));
+        assert_eq!(tree.node(meshes).winner(), None);
     }
 
     #[test]
@@ -748,33 +667,39 @@ mod tests {
         let a = files(&["x.esp", "shared/one.dds", "shared/two.dds"]);
         let b = files(&["shared/one.dds"]);
         let c = files(&["SHARED/one.dds", "SHARED/two.dds"]);
-        let tree = FileTree::from_files(&[
-            OriginFiles {
-                name: "a",
-                files: &a,
-            },
-            OriginFiles {
-                name: "b",
-                files: &b,
-            },
-            OriginFiles {
-                name: "c",
-                files: &c,
-            },
-        ]);
+        let tree = FileTree::from_files(
+            &[
+                OriginFiles {
+                    name: "a",
+                    files: &a,
+                },
+                OriginFiles {
+                    name: "b",
+                    files: &b,
+                },
+                OriginFiles {
+                    name: "c",
+                    files: &c,
+                },
+            ],
+            &[],
+        );
         assert_eq!(
-            tree.origin_conflicts(1),
+            tree.conflicts().of_origin(1),
             OriginConflicts {
                 overwrites: vec![(0, 1)],
                 overwritten_by: vec![(2, 1)],
             }
         );
-        assert_eq!(tree.origin_conflicts(2).overwrites, vec![(0, 2), (1, 1)]);
-        assert_eq!(tree.conflicted_files().count(), 2);
+        assert_eq!(
+            tree.conflicts().of_origin(2).overwrites,
+            vec![(0, 2), (1, 1)]
+        );
+        assert_eq!(tree.conflicts().files().count(), 2);
         let hits: Vec<String> = tree
             .search("ONE", 10)
             .iter()
-            .map(|&n| tree.path(n))
+            .map(|&n| tree.node(n).path())
             .collect();
         assert_eq!(hits, ["SHARED/one.dds"]);
         assert_eq!(tree.search("Shared/t", 10).len(), 1);
@@ -789,7 +714,7 @@ mod tests {
             "fomod/info.xml".into(),
         ];
         let b = a.clone();
-        let mut tree = FileTree::from_files(&[
+        let both = [
             OriginFiles {
                 name: "a",
                 files: &a,
@@ -798,16 +723,15 @@ mod tests {
                 name: "b",
                 files: &b,
             },
-        ]);
-        assert_eq!(tree.conflict_summary()[1].winning, 3);
-        let n = tree.ignore_conflicts(&IgnorePatterns::new(&["*.TXT", "fomod/**"]));
-        assert_eq!(n, 2);
-        let s = tree.conflict_summary();
+        ];
+        let tree = FileTree::from_files(&both, &[]);
+        assert_eq!(tree.conflicts().summary()[1].winning, 3);
+        let tree = FileTree::from_files(&both, &["*.TXT".to_string(), "fomod/**".to_string()]);
+        assert_eq!(tree.conflicts().ignored_count(), 2);
+        let s = tree.conflicts().summary();
         assert_eq!((s[1].files, s[1].winning, s[0].losing), (3, 1, 1));
-        assert_eq!(tree.conflicted_files().count(), 1);
-        assert_eq!(tree.origin_conflicts(1).overwrites, vec![(0, 1)]);
-        tree.ignore_conflicts(&IgnorePatterns::default());
-        assert_eq!(tree.conflict_summary()[1].winning, 3);
+        assert_eq!(tree.conflicts().files().count(), 1);
+        assert_eq!(tree.conflicts().of_origin(1).overwrites, vec![(0, 1)]);
     }
 
     #[test]

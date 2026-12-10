@@ -211,17 +211,21 @@ pub fn prepare(opts: &Opts) -> Result<Prepared> {
     let work_root = p.instance.base_dir.join(".striptease");
     let staging = work_root.join("staging").join(&p.profile);
     let data_dir = p.instance.game_path.join("Data");
-    let origin_dirs: Vec<PathBuf> = (0..p.tree.origins.len() as u32)
-        .map(|o| p.origin_dir(o))
+    let origin_dirs: Vec<PathBuf> = p.tree.origins().ids().map(|o| p.origin_dir(o)).collect();
+    let origin_names: Vec<&str> = p
+        .tree
+        .origins()
+        .ids()
+        .map(|o| p.tree.origins().name(o))
         .collect();
-    let origin_names: Vec<&str> = p.tree.origins.iter().map(|o| o.name.as_str()).collect();
     // The overwrite folder is the overlay's upper layer, so it is not staged.
     // Root Builder: files under a mod's `Root/` folder belong next to the game's
     // executable, not into `Data`. They get their own staging folder and overlay.
     let root_node = p
         .tree
+        .node(striptease_tree::ROOT)
         .lookup(ROOT_FOLDER)
-        .filter(|&n| p.tree.is_dir(n) && has_staged_files(&p.tree, n, p.overwrite_origin));
+        .filter(|&n| p.tree.node(n).is_dir() && has_staged_files(&p.tree, n, p.overwrite_origin));
     let stats = staging::sync_staging(&staging::StageInput {
         tree: &p.tree,
         origin_dirs: &origin_dirs,
@@ -304,10 +308,10 @@ pub const ROOT_FOLDER: &str = "root";
 fn has_staged_files(tree: &striptease_tree::FileTree, dir: u32, skip: u32) -> bool {
     let mut stack = vec![dir];
     while let Some(d) = stack.pop() {
-        for &c in tree.children(d) {
-            if tree.is_dir(c) {
+        for &c in tree.node(d).children() {
+            if tree.node(c).is_dir() {
                 stack.push(c);
-            } else if tree.winner(c).is_some_and(|w| w != skip) {
+            } else if tree.node(c).winner().is_some_and(|w| w != skip) {
                 return true;
             }
         }

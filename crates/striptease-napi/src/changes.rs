@@ -133,7 +133,7 @@ struct ModSim {
 
 fn sim_mods(s: &Session, ops: &[Operation]) -> napi::Result<ModSim> {
     let mut entries = s.profile.entries();
-    let mut layouts = s.shared.layouts.read().map_err(err)?.clone();
+    let mut layouts = s.shared.layouts_snapshot()?;
     let mut changed_layouts = Vec::new();
     let mut warnings = Vec::new();
     for op in ops {
@@ -865,7 +865,7 @@ pub fn change_set_reject(
 // ----- applying ---------------------------------------------------------------------------
 
 fn current_layouts(s: &Session) -> napi::Result<BTreeMap<String, SepRecord>> {
-    let layouts = s.shared.layouts.read().map_err(err)?;
+    let layouts = s.shared.layouts_snapshot()?;
     Ok(s.profile
         .mods
         .iter()
@@ -921,13 +921,11 @@ fn write_layouts(
             l.write(&s.profile.instance.mod_path(n)).map_err(err)?;
         }
     }
-    let mut shared = s.shared.layouts.write().map_err(err)?;
-    for n in names {
-        if let Some(l) = layouts.get(n) {
-            shared.insert(n.clone(), l.clone());
-        }
-    }
-    Ok(())
+    s.shared.merge_layouts(
+        names
+            .iter()
+            .filter_map(|n| layouts.get(n).map(|l| (n.clone(), l.clone()))),
+    )
 }
 
 fn same_entries(a: &[ModEntry], b: &[ModEntry]) -> bool {
@@ -1044,7 +1042,7 @@ fn apply_ops(
     if ops.iter().any(Operation::is_mod_op) {
         let first = session(handle)?;
         let shared = first.shared.clone();
-        let _guard = shared.edit_lock.lock().map_err(err)?;
+        let _guard = shared.serialize_edits()?;
         let s = session(handle)?;
         let sim = sim_mods(&s, ops)?;
         write_layouts(&s, &sim.layouts, &sim.changed_layouts)?;
@@ -1075,7 +1073,7 @@ fn apply_ops(
             Some(a) if !mods_changed => a,
             _ => analyze_now(&s, handle, opts, mods_changed)?,
         };
-        let _guard = s.shared.edit_lock.lock().map_err(err)?;
+        let _guard = s.shared.serialize_edits()?;
         let s = session(handle)?;
         let base = plugin_order(&s)?;
         let userlist = striptease_analysis::userlist_path(&s.profile.instance);
@@ -1121,11 +1119,11 @@ fn restore_snapshot(
     {
         let first = session(handle)?;
         let shared = first.shared.clone();
-        let _guard = shared.edit_lock.lock().map_err(err)?;
+        let _guard = shared.serialize_edits()?;
         let s = session(handle)?;
         check_writable(&s)?;
         let mut changed_layouts = Vec::new();
-        let mut layouts = s.shared.layouts.read().map_err(err)?.clone();
+        let mut layouts = s.shared.layouts_snapshot()?;
         if parts.layout
             && let Some(saved) = &snap.layouts
         {
@@ -1201,7 +1199,7 @@ fn restore_snapshot(
     {
         let a = analyze_now(&s, handle, opts, mods_changed)?;
         let _ = a;
-        let _guard = s.shared.edit_lock.lock().map_err(err)?;
+        let _guard = s.shared.serialize_edits()?;
         let s = session(handle)?;
         let base = plugin_order(&s)?;
         let r = lists::restore(&plugin_items(&base), saved, Names::IgnoreCase);

@@ -87,14 +87,14 @@ fn run() -> Result<ExitCode> {
         &find_dll(&p.instance.root)?,
         &format!("striptease-{}", std::process::id()),
     )?;
-    for o in 0..p.tree.origins.len() as u32 {
+    for o in p.tree.origins().ids() {
         if o == p.overwrite_origin {
             continue;
         }
         vfs.link_directory(&p.origin_dir(o), &data, flags::RECURSIVE)?;
     }
     // Root Builder: each mod's `Root/` folder also goes onto the game folder.
-    for o in 0..p.tree.origins.len() as u32 {
+    for o in p.tree.origins().ids() {
         if o == p.overwrite_origin {
             continue;
         }
