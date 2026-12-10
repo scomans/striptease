@@ -19,7 +19,7 @@ execFileSync(
     'napi',
     'build',
     '--manifest-path',
-    '../crates/striptease-napi/Cargo.toml',
+    '../bins/striptease-napi/Cargo.toml',
     '--package-json-path',
     'package.json',
     '--output-dir',

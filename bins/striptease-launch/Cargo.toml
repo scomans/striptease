@@ -13,15 +13,15 @@ striptease-index.workspace = true
 striptease-game.workspace = true
 striptease-tree.workspace = true
 serde_json.workspace = true
-striptease-deploy = { path = "../../crates/striptease-deploy" }
+striptease-deploy = { path = "../../crates/actions/striptease-deploy" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-striptease-usvfs = { path = "../../crates/striptease-usvfs" }
+striptease-usvfs = { path = "../../crates/actions/striptease-usvfs" }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
-striptease-deploy = { path = "../../crates/striptease-deploy" }
+striptease-deploy = { path = "../../crates/actions/striptease-deploy" }
 striptease-tree.workspace = true

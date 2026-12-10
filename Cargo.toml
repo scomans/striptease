@@ -1,24 +1,24 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/striptease-core",
-    "crates/striptease-tree",
-    "crates/striptease-index",
-    "crates/striptease-game",
-    "crates/striptease-knowledge",
-    "crates/striptease-skse",
-    "crates/striptease-plugins",
-    "crates/striptease-loot",
-    "crates/striptease-analysis",
-    "crates/striptease-napi",
-    "crates/striptease-deploy",
-    "crates/striptease-usvfs",
-    "crates/striptease-fomod",
-    "crates/striptease-installer",
-    "crates/striptease-changes",
-    "crates/striptease-nexus",
-    "crates/striptease-tools",
-    "crates/striptease-formats",
+    "crates/data/striptease-core",
+    "crates/data/striptease-tree",
+    "crates/data/striptease-index",
+    "crates/data/striptease-game",
+    "crates/data/striptease-knowledge",
+    "crates/data/striptease-skse",
+    "crates/data/striptease-plugins",
+    "crates/data/striptease-loot",
+    "crates/data/striptease-analysis",
+    "bins/striptease-napi",
+    "crates/actions/striptease-deploy",
+    "crates/actions/striptease-usvfs",
+    "crates/actions/striptease-fomod",
+    "crates/actions/striptease-installer",
+    "crates/actions/striptease-changes",
+    "crates/actions/striptease-nexus",
+    "crates/actions/striptease-tools",
+    "crates/data/striptease-formats",
 
     "bins/striptease-launch",
     "bins/striptease-mcp",
@@ -42,22 +42,22 @@ rustc-hash = "2"
 hashbrown = "0.17"
 smallvec = "1"
 rusqlite = "0.43"
-striptease-core = { path = "crates/striptease-core" }
-striptease-tree = { path = "crates/striptease-tree" }
-striptease-skse = { path = "crates/striptease-skse" }
-striptease-index = { path = "crates/striptease-index" }
-striptease-game = { path = "crates/striptease-game" }
-striptease-knowledge = { path = "crates/striptease-knowledge" }
-striptease-plugins = { path = "crates/striptease-plugins" }
-striptease-loot = { path = "crates/striptease-loot" }
-striptease-analysis = { path = "crates/striptease-analysis" }
-striptease-deploy = { path = "crates/striptease-deploy" }
-striptease-fomod = { path = "crates/striptease-fomod" }
-striptease-installer = { path = "crates/striptease-installer" }
-striptease-changes = { path = "crates/striptease-changes" }
-striptease-nexus = { path = "crates/striptease-nexus" }
-striptease-tools = { path = "crates/striptease-tools" }
-striptease-formats = { path = "crates/striptease-formats" }
+striptease-core = { path = "crates/data/striptease-core" }
+striptease-tree = { path = "crates/data/striptease-tree" }
+striptease-skse = { path = "crates/data/striptease-skse" }
+striptease-index = { path = "crates/data/striptease-index" }
+striptease-game = { path = "crates/data/striptease-game" }
+striptease-knowledge = { path = "crates/data/striptease-knowledge" }
+striptease-plugins = { path = "crates/data/striptease-plugins" }
+striptease-loot = { path = "crates/data/striptease-loot" }
+striptease-analysis = { path = "crates/data/striptease-analysis" }
+striptease-deploy = { path = "crates/actions/striptease-deploy" }
+striptease-fomod = { path = "crates/actions/striptease-fomod" }
+striptease-installer = { path = "crates/actions/striptease-installer" }
+striptease-changes = { path = "crates/actions/striptease-changes" }
+striptease-nexus = { path = "crates/actions/striptease-nexus" }
+striptease-tools = { path = "crates/actions/striptease-tools" }
+striptease-formats = { path = "crates/data/striptease-formats" }
 
 [profile.release]
 lto = "thin"

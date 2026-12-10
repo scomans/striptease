@@ -31,7 +31,7 @@ installed helper folder, the app's bundled helpers and this `publish/` folder.
 
 ## Protocol
 
-JSON lines over stdin/stdout, see `Program.cs` and `crates/striptease-tools/src/sidecar.rs`.
+JSON lines over stdin/stdout, see `Program.cs` and `crates/actions/striptease-tools/src/sidecar.rs`.
 Protocol version 1: `hello`, `diffRecord`, `diffPlugins`.
 
 ## Notes

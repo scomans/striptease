@@ -1,6 +1,6 @@
 // striptease-records: reads plugins with Mutagen and reports field-level differences of
 // records. Talks JSON lines over stdin/stdout (protocol 1, see
-// crates/striptease-tools/src/sidecar.rs):
+// crates/actions/striptease-tools/src/sidecar.rs):
 //
 //   → {"id":1,"method":"diffRecord","params":{...}}
 //   ← {"id":1,"result":{...}}   or   {"id":1,"error":"message"}

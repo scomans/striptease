@@ -1,6 +1,6 @@
 // LOOT masterlist and prelude: downloaded on request into the app's config folder.
 //
-// The branch matches the libloot version in crates/striptease-loot (METADATA_BRANCH).
+// The branch matches the libloot version in crates/data/striptease-loot (METADATA_BRANCH).
 // Nothing is downloaded automatically; the UI offers the download and shows its age.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

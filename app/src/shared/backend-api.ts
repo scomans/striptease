@@ -47,7 +47,7 @@ export type ModSortKey = 'priority' | 'name' | 'conflicts' | 'state' | 'category
 /** Plugin list columns the backend can sort by (`index` = load order). */
 export type PluginSortKey = 'index' | 'name' | 'type' | 'records' | 'conflicts' | 'state' | 'mod';
 
-/** Per-mod state flags (bit values match `analysis::flag` in crates/striptease-napi). */
+/** Per-mod state flags (bit values match `analysis::flag` in bins/striptease-napi). */
 export const ModFlag = {
   SkseBroken: 1 << 0,
   PluginProblem: 1 << 2,
@@ -986,7 +986,7 @@ export interface DownloadTagsInfo {
 
 // ----- change sets, backups, questions (PLAN 4.6.6, 4.6.7, 4.10) ------------------------------
 
-/** One operation of a change set (see crates/striptease-changes/src/ops.rs). */
+/** One operation of a change set (see crates/actions/striptease-changes/src/ops.rs). */
 export type ChangeOp =
   | { op: 'enableMods'; mods: string[]; enabled: boolean; reason?: string }
   | { op: 'moveMods'; mods: string[]; winsOver?: string; losesTo?: string; intoSeparator?: string; reason?: string }

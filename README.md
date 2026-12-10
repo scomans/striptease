@@ -17,15 +17,15 @@ The plan (German) is in [PLAN.md](PLAN.md).
 
 | Path | Content |
 |---|---|
-| `crates/striptease-core` | MO2 formats: `ModOrganizer.ini`, `modlist.txt`, `meta.ini`, categories, profiles |
-| `crates/striptease-tree` | Parallel file scan and conflict tree with queries |
-| `crates/striptease-index` | Index cache (`.striptease/index.db`) and fast profile loading |
-| `crates/striptease-game` | Game variants (SE/AE, VR) and detection (Steam, GOG, Epic, Heroic, Lutris, Bottles) |
-| `crates/striptease-knowledge` | Per-instance knowledge base (SQLite + JSON backup) |
-| `crates/striptease-skse` | SKSE plugin DLL analysis and compatibility checks |
-| `crates/striptease-deploy` | Hardlink staging, Linux overlay mount |
-| `crates/striptease-usvfs` | Windows usvfs bindings |
-| `crates/striptease-napi` | Node addon used by the Electron app |
+| `crates/data/striptease-core` | MO2 formats: `ModOrganizer.ini`, `modlist.txt`, `meta.ini`, categories, profiles |
+| `crates/data/striptease-tree` | Parallel file scan and conflict tree with queries |
+| `crates/data/striptease-index` | Index cache (`.striptease/index.db`) and fast profile loading |
+| `crates/data/striptease-game` | Game variants (SE/AE, VR) and detection (Steam, GOG, Epic, Heroic, Lutris, Bottles) |
+| `crates/data/striptease-knowledge` | Per-instance knowledge base (SQLite + JSON backup) |
+| `crates/data/striptease-skse` | SKSE plugin DLL analysis and compatibility checks |
+| `crates/actions/striptease-deploy` | Hardlink staging, Linux overlay mount |
+| `crates/actions/striptease-usvfs` | Windows usvfs bindings |
+| `bins/striptease-napi` | Node addon used by the Electron app |
 | `bins/striptease-launch` | Linux launcher and Steam compatibility tool |
 | `bins/striptease-spike` | CLI for benchmarks and analysis |
 | `app/` | Electron app: main (tRPC), utility process (addon, MCP), Angular renderer, themes |
