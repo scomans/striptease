@@ -56,7 +56,12 @@ interface SaveHeaderView {
           {{ visible().length }} saves · {{ l.local ? 'profile saves' : 'shared save folder' }}
           @if (l.orphanedCoSaves) {
             · <span title="SKSE co-saves (.skse) without their save">{{ l.orphanedCoSaves }} orphaned co-saves</span>
-            <button class="st-button ghost" [disabled]="readOnly()" title="Move the orphaned co-saves to the trash" (click)="deleteOrphans()">
+            <button
+              class="st-button ghost"
+              [disabled]="readOnly()"
+              title="Move the orphaned co-saves to the trash"
+              (click)="deleteOrphans()"
+            >
               Delete
             </button>
           }
