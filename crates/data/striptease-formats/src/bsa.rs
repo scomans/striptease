@@ -390,9 +390,8 @@ mod tests {
     /// Reads a vanilla archive of the installed game, if there is one (read only).
     #[test]
     fn reads_game_archive_if_installed() {
-        let data = std::path::PathBuf::from(
-            std::env::var("STRIPTEASE_SKYRIM_DATA").unwrap_or_default(),
-        );
+        let data =
+            std::path::PathBuf::from(std::env::var("STRIPTEASE_SKYRIM_DATA").unwrap_or_default());
         let p = data.join("Skyrim - Interface.bsa");
         if !p.is_file() {
             return;
