@@ -35,3 +35,14 @@ app/native/bin/
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# Planning notes (local only)
+PLAN.md
+*PLAN*.md
+*.plan.md
+/plans/
+.claude/plans/
+
+# Claude Code / agent worktrees and local state
+.claude/
+.worktrees/
