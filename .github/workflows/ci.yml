@@ -40,7 +40,7 @@ jobs:
       - name: Tests
         run: cargo test --workspace ${{ matrix.features }}
       - name: Release binaries
-        run: cargo build --release -p striptease-launch -p striptease-spike ${{ matrix.features }}
+        run: cargo build --release -p striptease-launch ${{ matrix.features }}
 
       - uses: pnpm/action-setup@v6
         with:
@@ -81,8 +81,6 @@ jobs:
             app/dist/
             app/native/striptease.node
             target/release/striptease-launch
-            target/release/striptease-spike
-            target/release/striptease-spike.exe
 
   # Cross-check from Linux that the Windows-only code compiles (fast feedback without
   # waiting for the Windows runner).
