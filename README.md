@@ -29,26 +29,26 @@ with an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
 
 ## Layout
 
-| Path | Content |
-|---|---|
-| `crates/data/striptease-core` | MO2 formats: `ModOrganizer.ini`, `modlist.txt`, `meta.ini`, categories, profiles |
-| `crates/data/striptease-tree` | Parallel file scan and conflict tree with queries |
-| `crates/data/striptease-index` | Index cache (`.striptease/index.db`) and fast profile loading |
-| `crates/data/striptease-game` | Game variants (SE/AE, VR) and detection (Steam, GOG, Epic, Heroic, Lutris, Bottles) |
-| `crates/data/striptease-knowledge` | Per-instance knowledge base (SQLite + JSON backup) |
-| `crates/data/striptease-skse` | SKSE plugin DLL analysis and compatibility checks |
-| `crates/data/striptease-formats` | BSA, save game, DDS and NIF readers |
-| `crates/actions/striptease-deploy` | Hardlink staging, Linux overlay mount |
-| `crates/actions/striptease-usvfs` | Windows usvfs bindings |
-| `crates/actions/striptease-installer`, `striptease-fomod` | Archive and FOMOD installation |
-| `crates/actions/striptease-changes` | Change sets, snapshots, undo |
-| `crates/actions/striptease-nexus` | Nexus API client, NXM links, download queue |
-| `bins/striptease-napi` | Node addon used by the Electron app |
-| `bins/striptease-mcp` | MCP server |
-| `bins/striptease-launch` | Linux launcher and Steam compatibility tool |
-| `bins/striptease-spike` | CLI for benchmarks and analysis |
-| `app/` | Electron app: main (tRPC), utility process (addon, MCP), Angular renderer, themes |
-| `sidecar/striptease-records` | .NET Mutagen helper for record diffs |
+| Path                                                      | Content                                                                             |
+|-----------------------------------------------------------|-------------------------------------------------------------------------------------|
+| `crates/data/striptease-core`                             | MO2 formats: `ModOrganizer.ini`, `modlist.txt`, `meta.ini`, categories, profiles    |
+| `crates/data/striptease-tree`                             | Parallel file scan and conflict tree with queries                                   |
+| `crates/data/striptease-index`                            | Index cache (`.striptease/index.db`) and fast profile loading                       |
+| `crates/data/striptease-game`                             | Game variants (SE/AE, VR) and detection (Steam, GOG, Epic, Heroic, Lutris, Bottles) |
+| `crates/data/striptease-knowledge`                        | Per-instance knowledge base (SQLite + JSON backup)                                  |
+| `crates/data/striptease-skse`                             | SKSE plugin DLL analysis and compatibility checks                                   |
+| `crates/data/striptease-formats`                          | BSA, save game, DDS and NIF readers                                                 |
+| `crates/actions/striptease-deploy`                        | Hardlink staging, Linux overlay mount                                               |
+| `crates/actions/striptease-usvfs`                         | Windows usvfs bindings                                                              |
+| `crates/actions/striptease-installer`, `striptease-fomod` | Archive and FOMOD installation                                                      |
+| `crates/actions/striptease-changes`                       | Change sets, snapshots, undo                                                        |
+| `crates/actions/striptease-nexus`                         | Nexus API client, NXM links, download queue                                         |
+| `bins/striptease-napi`                                    | Node addon used by the Electron app                                                 |
+| `bins/striptease-mcp`                                     | MCP server                                                                          |
+| `bins/striptease-launch`                                  | Linux launcher and Steam compatibility tool                                         |
+| `bins/striptease-spike`                                   | CLI for benchmarks and analysis                                                     |
+| `app/`                                                    | Electron app: main (tRPC), utility process (addon, MCP), Angular renderer, themes   |
+| `sidecar/striptease-records`                              | .NET Mutagen helper for record diffs                                                |
 
 Theming notes are in [docs/theming.md](docs/theming.md).
 
@@ -72,6 +72,21 @@ Measurements: `STRIPTEASE_INSTANCE=<instance> pnpm selftest`, `pnpm bench`. Set
 `STRIPTEASE_CONFIG_DIR` to keep test runs away from your real app configuration.
 Development builds on Linux link the system SQLite (`libsqlite3`); `pnpm build:native`
 compiles it in.
+
+## AI disclosure
+
+This project was developed with the help of an AI coding assistant ([Claude Code](https://claude.com/claude-code) by Anthropic).
+Large parts of the code, the tests, the tools and the documentation were written or drafted with it, together with a human
+who provided the captured data and uses the integration.
+
+AI-written code can contain mistakes and the protocol notes are inferences, not manufacturer documentation. Please review the
+code before you rely on it, and report anything that looks wrong.
+
+- **Back up your instance** (`mods/`, `profiles/`, `ModOrganizer.ini`, `plugins.txt`) before
+  pointing S.T.R.I.P.T.E.A.S.E. at it. The tool writes MO2 files in place.
+- The AI features (Claude over MCP) only act through change sets that you approve, with undo
+  and backups. Still, read a proposal before you apply it: AI suggestions can be wrong.
+- The software is provided as is, without warranty, see the [license](LICENSE).
 
 ## Credits
 
