@@ -92,6 +92,7 @@ async function createWindow() {
     show: false,
     backgroundColor: '#15161a',
     title: 'S.T.R.I.P.T.E.A.S.E.',
+    icon: join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,

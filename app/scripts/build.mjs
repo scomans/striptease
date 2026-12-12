@@ -2,6 +2,7 @@
 //   main.js, preload.js, utility.js, mcp-standalone.js   esbuild (Node/Electron side)
 //   renderer/                                            Angular (ng build)
 //   themes/                                              bundled themes
+//   assets/                                              window icon
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync } from 'node:fs';
 
@@ -19,3 +20,4 @@ await Promise.all([
 ]);
 execFileSync('pnpm', ['exec', 'ng', 'build'], { stdio: 'inherit', shell: process.platform === 'win32' });
 cpSync('themes', 'dist/themes', { recursive: true });
+cpSync('assets', 'dist/assets', { recursive: true });

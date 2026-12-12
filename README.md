@@ -2,8 +2,6 @@
 
 # S.T.R.I.P.T.E.A.S.E.
 
-![S.T.R.I.P.T.E.A.S.E. logo](docs/assets/logo.png)
-
 > **S**kyrim **T**ool for **R**esolving **I**ncompatibilities, **P**lugins, **T**idying,
 > **E**nhancing & **A**utomatically **S**orting **E**verything
 
