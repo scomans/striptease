@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="docs/assets/banner.jpg" alt="S.T.R.I.P.T.E.A.S.E. – Skyrim Mod Manager" width="100%">
-</p>
+![S.T.R.I.P.T.E.A.S.E. – Skyrim Mod Manager](docs/assets/banner.jpg)
 
 # S.T.R.I.P.T.E.A.S.E.
 
