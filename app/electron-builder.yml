@@ -1,0 +1,42 @@
+# Packaging with electron-builder. Run `pnpm build:native && pnpm build` first (`pnpm package`
+# does both). Everything the renderer and the Node side need is bundled into dist/ by
+# scripts/build.mjs, so node_modules stays out of the package; the Rust addon and the helper
+# binaries live in native/ and are unpacked from the asar so they can be loaded and executed.
+appId: io.github.scomans.striptease
+productName: S.T.R.I.P.T.E.A.S.E.
+executableName: striptease
+copyright: Copyright © scomans
+directories:
+  output: release
+files:
+  - package.json
+  - dist/**
+  - native/striptease.node
+  - native/bin/**
+  - '!dist/**/*.map'
+  - '!node_modules'
+asarUnpack:
+  - native/**
+protocols:
+  - name: Nexus Mods download link
+    schemes:
+      - nxm
+linux:
+  icon: assets/icon.png
+  category: Utility
+  target:
+    - AppImage
+    - deb
+  mimeTypes:
+    - x-scheme-handler/nxm
+  desktop:
+    entry:
+      Comment: AI-assisted mod manager for Skyrim SE/AE and VR
+      Keywords: Skyrim;Mod;Manager;MO2;Nexus
+win:
+  icon: assets/icon.ico
+  target:
+    - nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

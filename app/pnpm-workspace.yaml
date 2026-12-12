@@ -4,3 +4,4 @@ allowBuilds:
   '@parcel/watcher': true
   lmdb: true
   msgpackr-extract: true
+  electron-winstaller: false

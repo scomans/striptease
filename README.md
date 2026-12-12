@@ -62,6 +62,10 @@ cargo build --release
 cd app && pnpm install && pnpm build:native && pnpm start
 ```
 
+Packaging: `cd app && pnpm package` builds the addon and the app and writes an AppImage and a
+`.deb` (Linux) or an NSIS installer (Windows) to `app/release/`; `pnpm package:dir` only
+produces the unpacked app.
+
 Checks: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
 `cargo test --workspace`; in `app/`: `pnpm lint`, `pnpm typecheck`, `pnpm build`.
 Measurements: `STRIPTEASE_INSTANCE=<instance> pnpm selftest`, `pnpm bench`. Set

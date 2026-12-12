@@ -1,6 +1,12 @@
 {
   "name": "striptease-app",
   "version": "0.0.1",
+  "description": "AI-assisted mod manager for Skyrim SE/AE and VR",
+  "homepage": "https://github.com/scomans/striptease",
+  "author": {
+    "name": "scomans",
+    "email": "scomans@users.noreply.github.com"
+  },
   "private": true,
   "license": "GPL-3.0-or-later",
   "main": "dist/main.js",
@@ -19,7 +25,9 @@
     "eval:summaries": "node scripts/summary-eval.mjs",
     "eval:labels": "node scripts/label-eval.mjs",
     "test:nexus": "node scripts/nexus-e2e.mjs",
-    "test:tools": "node scripts/tools-e2e.mjs"
+    "test:tools": "node scripts/tools-e2e.mjs",
+    "package": "pnpm build:native && pnpm build && electron-builder",
+    "package:dir": "pnpm build:native && pnpm build && electron-builder --dir"
   },
   "devDependencies": {
     "@angular/build": "^22.3.0",
@@ -29,6 +37,7 @@
     "@types/node": "^26.6.11",
     "angular-eslint": "^22.8.0",
     "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "prettier": "^3.10.2",
