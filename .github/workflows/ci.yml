@@ -40,7 +40,8 @@ jobs:
       - name: Tests
         run: cargo test --workspace ${{ matrix.features }}
       - name: Release binaries
-        run: cargo build --release -p striptease-launch ${{ matrix.features }}
+        # Only the crates striptease-launch links: `-p` rejects features of unselected packages.
+        run: cargo build --release -p striptease-launch --features striptease-index/bundled-sqlite
 
       - uses: pnpm/action-setup@v6
         with:

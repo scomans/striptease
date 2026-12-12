@@ -81,10 +81,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("striptease-case-{}", std::process::id()));
         fs::create_dir_all(dir.join("skse/plugins")).unwrap();
         fs::write(dir.join("skse/plugins/A.dll"), "").unwrap();
-        assert_eq!(
-            join_case_insensitive(&dir, "SKSE/Plugins/a.dll"),
-            dir.join("skse/plugins/A.dll")
-        );
+        let joined = join_case_insensitive(&dir, "SKSE/Plugins/a.dll");
+        assert!(joined.exists());
+        // A case-insensitive file system (NTFS) resolves the direct join, so only a
+        // case-sensitive one has to recover the on-disk spelling.
+        if !dir.join("SKSE").exists() {
+            assert_eq!(joined, dir.join("skse/plugins/A.dll"));
+        }
         assert_eq!(join_case_insensitive(&dir, "x/y"), dir.join("x/y"));
         fs::remove_dir_all(dir).unwrap();
     }
