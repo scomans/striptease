@@ -38,7 +38,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets ${{ matrix.features }} -- -D warnings
       - name: Tests
-        run: cargo test --workspace ${{ matrix.features }}
+        run: cargo test --workspace --no-fail-fast ${{ matrix.features }}
       - name: Release binaries
         # Only the crates striptease-launch links: `-p` rejects features of unselected packages.
         run: cargo build --release -p striptease-launch --features striptease-index/bundled-sqlite

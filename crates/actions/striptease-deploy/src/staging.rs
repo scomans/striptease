@@ -341,6 +341,15 @@ mod tests {
     use super::*;
     use striptease_tree::OriginSource;
 
+    /// Names actually stored in `dir`. `Path::exists` cannot tell `Textures` from `textures`
+    /// on a case-insensitive file system (NTFS), but the directory listing can.
+    fn entry_names(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
     #[test]
     fn stages_winners_with_data_casing() {
         let root = std::env::temp_dir().join(format!("striptease-stage-{}", std::process::id()));
@@ -390,7 +399,9 @@ mod tests {
             fs::read_to_string(staging.join("Textures/sky.dds")).unwrap(),
             "B"
         );
-        assert!(!staging.join("textures").exists());
+        let names = entry_names(&staging);
+        assert!(names.contains(&"Textures".to_string()));
+        assert!(!names.contains(&"textures".to_string()));
         assert!(staging.join("b.esp").is_file());
         fs::remove_dir_all(&root).unwrap();
     }

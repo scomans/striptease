@@ -6,6 +6,15 @@ use striptease_fomod::{Choices, EmptyContext, evaluate};
 use crate::archive::test_util::write_zip;
 use crate::*;
 
+/// Names actually stored in `dir`. `Path::exists` cannot tell `Textures` from `textures`
+/// on a case-insensitive file system (NTFS), but the directory listing can.
+fn entry_names(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!(
         "striptease-installer-{name}-{}",
@@ -105,7 +114,9 @@ fn installs_new_replace_and_merge() {
     assert_eq!(o.files, 3);
     // Folder spellings are unified.
     assert!(mods.join("Cool Mod/Textures/sub/b.dds").is_file());
-    assert!(!mods.join("Cool Mod/textures").exists());
+    let names = entry_names(&mods.join("Cool Mod"));
+    assert!(names.contains(&"Textures".to_string()));
+    assert!(!names.contains(&"textures".to_string()));
     assert!(matches!(
         install::install(req(Mode::New)),
         Err(InstallError::Exists(_))
