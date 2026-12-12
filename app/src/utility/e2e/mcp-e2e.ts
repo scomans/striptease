@@ -303,6 +303,92 @@ async function main() {
   native.setModSummary(ui.handle, modIdx, '', 'user');
   check('clearing brings the mod back to NoSummary', (await names(['NoSummary'])).includes(modA) && (await summaryOf()) === null);
 
+  // ----- 7. labelMods: categories and tags, only adding, undoable -------------------------------
+  await native.saveCategories(ui.handle, [
+    { id: 1, name: 'Armor', parent: 0 },
+    { id: 2, name: 'UI', parent: 0 },
+  ]);
+  const metaIni = join(dir, 'mods', modA, 'meta.ini');
+  // Qt writes values with commas in quotes: category="1,2,". MO2's own "no category" is 0.
+  const categoryLine = () =>
+    (/^category=(.*)$/m.exec(existsSync(metaIni) ? readFileSync(metaIni, 'utf8') : '')?.[1] ?? '')
+      .trim()
+      .replace(/^"|"$/g, '')
+      .replace(/^0,$/, '');
+  const tagsOf = async () => (((await call('mod_details', { name: modA })).json?.['tags'] ?? []) as string[]).join(',');
+  // MO2 reads these files too: after a label set and its undo the meta.ini must be byte-identical.
+  const metaBefore = existsSync(metaIni) ? readFileSync(metaIni, 'utf8') : null;
+  const listed = await call('list_categories', {});
+  const catNames = ((listed.json?.['categories'] ?? []) as { name: string }[]).map((c) => c.name);
+  check('list_categories shows the categories', catNames.includes('Armor') && catNames.includes('UI'), listed.text);
+  check('mod starts without category and tags', categoryLine() === '' && (await tagsOf()) === '');
+  check('mod is listed as NoCategory and NoTags', (await names(['NoCategory'])).includes(modA) && (await names(['NoTags'])).includes(modA));
+
+  const label = (items: unknown[], extra: Record<string, unknown> = {}) =>
+    call('propose_change_set', {
+      title: 'E2E: labels',
+      reason: 'Test',
+      operations: [{ op: 'labelMods', items, reason: 'test', ...extra }],
+    });
+  const unknownCat = await label([{ mod: modA, categories: ['Dragons'] }]);
+  check('a category that does not exist is an error', unknownCat.isError && unknownCat.text.includes('categories.dat'), unknownCat.text);
+  const manyTags = await label([{ mod: modA, tags: ['a', 'b', 'c', 'd', 'e', 'f'] }]);
+  check('more than five tags is an error', manyTags.isError, manyTags.text);
+  const twice = await label([
+    { mod: modA, tags: ['x'] },
+    { mod: modA, tags: ['y'] },
+  ]);
+  check('a mod listed twice is an error', twice.isError, twice.text);
+  const ghost = await label([{ mod: 'no such mod', tags: ['x'] }]);
+  check('an unknown mod is an error', ghost.isError, ghost.text);
+  check('nothing was written by the failed proposals', categoryLine() === '' && (await tagsOf()) === '');
+
+  const applyLabels = async (items: unknown[]) => {
+    const p = await label(items);
+    const lid = Number(p.json?.['id']);
+    const [r] = await Promise.all([
+      call('apply_change_set', { id: lid, waitSeconds: 30 }),
+      decideWhenRequested(lid, () => changes.apply(dir, lid, 'user')),
+    ]);
+    return { id: lid, proposed: p, applied: r };
+  };
+  const first = await label([{ mod: modA, categories: ['armor'], tags: ['Body  Mesh', 'ui'] }]);
+  const firstPreview = first.json?.['preview'] as { labels?: { mod: string; categories: string; tags: string }[] } | undefined;
+  check('proposal shows the labels', first.json?.['status'] === 'pending' && firstPreview?.labels?.[0]?.categories === 'Armor', first.text);
+  check('nothing written before approval', categoryLine() === '' && (await tagsOf()) === '');
+  const firstId = Number(first.json?.['id']);
+  const [firstApplied] = await Promise.all([
+    call('apply_change_set', { id: firstId, waitSeconds: 30 }),
+    decideWhenRequested(firstId, () => changes.apply(dir, firstId, 'user')),
+  ]);
+  check('labels applied', firstApplied.json?.['status'] === 'applied', firstApplied.text);
+  check('category written to meta.ini in the MO2 format', categoryLine() === '1,', categoryLine());
+  check('tags stored lower case and normalized', (await tagsOf()) === 'body mesh,ui', await tagsOf());
+  check('mod is no longer NoCategory or NoTags', !(await names(['NoCategory', 'NoTags'])).includes(modA));
+
+  // A second set only adds: the primary category stays, the old tags stay.
+  const second = await applyLabels([{ mod: modA, categories: ['UI'], primary: 'UI', tags: ['menu'] }]);
+  check('second label set applied', second.applied.json?.['status'] === 'applied', second.applied.text);
+  check('primary category stays, new one is added', categoryLine() === '1,2,', categoryLine());
+  check('old tags stay, new tag is added', (await tagsOf()) === 'body mesh,menu,ui', await tagsOf());
+
+  const undoSecond = await changes.undo(dir, second.id, 'user');
+  check('undo of the second set', undoSecond.status === 'undone', undoSecond.status);
+  check('categories and tags are back to the first set', categoryLine() === '1,' && (await tagsOf()) === 'body mesh,ui', {
+    c: categoryLine(),
+    t: await tagsOf(),
+  });
+  const undoFirst = await changes.undo(dir, firstId, 'user');
+  check('undo of the first set', undoFirst.status === 'undone', undoFirst.status);
+  check('mod is unlabelled again', categoryLine() === '' && (await tagsOf()) === '', { c: categoryLine(), t: await tagsOf() });
+  check('and listed as NoCategory again', (await names(['NoCategory'])).includes(modA));
+  check(
+    'meta.ini is byte-identical after the undo (MO2 compatible)',
+    (existsSync(metaIni) ? readFileSync(metaIni, 'utf8') : null) === metaBefore,
+    { before: metaBefore, after: existsSync(metaIni) ? readFileSync(metaIni, 'utf8') : null },
+  );
+  if (existsSync(join(dir, 'categories.dat.bak'))) rmSync(join(dir, 'categories.dat.bak'), { force: true });
+
   const history = (await changes.list(dir, false, 20)) as ChangeSet[];
   report['history'] = history.map((c) => ({ id: c.id, status: c.status, title: c.title }));
   report['checks'] = checks;

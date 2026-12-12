@@ -76,6 +76,33 @@ impl Anchor {
     }
 }
 
+/// Most tags one mod gets from a single `labelMods` item.
+pub const MAX_TAGS_PER_MOD: usize = 5;
+
+/// What `labelMods` adds to one mod. Names, not ids: categories are looked up by name in the
+/// instance's `categories.dat`, tags are free text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelItem {
+    #[serde(rename = "mod")]
+    pub mod_name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    /// Becomes the primary category, but only when the mod has none yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
+/// A tag as it is stored: trimmed, lower case, inner whitespace collapsed to one space.
+pub fn normalize_tag(tag: &str) -> String {
+    tag.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Operation {
@@ -130,6 +157,13 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// Adds categories and tags to mods. Only adds: nothing a mod already has is removed or
+    /// replaced, and the primary category of a mod that has one stays. Categories must exist
+    /// in `categories.dat`; the AI cannot invent new ones.
+    LabelMods {
+        items: Vec<LabelItem>,
+        reason: String,
+    },
     /// Installs a newer Nexus file over an installed mod (PLAN 4.6.9): the archive is
     /// downloaded before applying, the old folder goes to the trash (undo brings it
     /// back), FOMOD installers reuse the recorded choices.
@@ -159,7 +193,9 @@ impl Operation {
             | Operation::RemoveLootRule { reason, .. }
             | Operation::LootSort { reason }
             | Operation::UpdateMod { reason, .. } => reason.as_deref(),
-            Operation::AddLootRule { reason, .. } => Some(reason),
+            Operation::AddLootRule { reason, .. } | Operation::LabelMods { reason, .. } => {
+                Some(reason)
+            }
         }
     }
 
@@ -184,6 +220,11 @@ impl Operation {
     /// Downloads and installs a mod update.
     pub fn is_update_op(&self) -> bool {
         matches!(self, Operation::UpdateMod { .. })
+    }
+
+    /// Adds categories and tags (`meta.ini` and the knowledge base).
+    pub fn is_label_op(&self) -> bool {
+        matches!(self, Operation::LabelMods { .. })
     }
 
     pub fn is_rule_op(&self) -> bool {
@@ -243,6 +284,10 @@ impl Operation {
             }
             Operation::RemoveLootRule { plugin, .. } => format!("Remove LOOT rule of {plugin}"),
             Operation::LootSort { .. } => "Sort plugins with LOOT".into(),
+            Operation::LabelMods { items, .. } => {
+                let mods: Vec<String> = items.iter().map(|i| i.mod_name.clone()).collect();
+                format!("Label {}", names(&mods))
+            }
             Operation::UpdateMod {
                 mod_name,
                 version,
@@ -290,6 +335,47 @@ impl Operation {
                 }
                 Ok(())
             }
+            Operation::LabelMods { items, reason } => {
+                let bad = |msg: String| Err(ChangeError::Invalid(format!("labelMods: {msg}")));
+                if items.is_empty() {
+                    return empty("labelMods");
+                }
+                if reason.trim().is_empty() {
+                    return bad("a reason is required".into());
+                }
+                for i in items {
+                    let m = &i.mod_name;
+                    if m.trim().is_empty() {
+                        return bad("an item has no mod".into());
+                    }
+                    let tags: std::collections::BTreeSet<String> = i
+                        .tags
+                        .iter()
+                        .map(|t| normalize_tag(t))
+                        .filter(|t| !t.is_empty())
+                        .collect();
+                    if i.categories.is_empty() && tags.is_empty() {
+                        return bad(format!("{m}: give categories and/or tags"));
+                    }
+                    if tags.len() > MAX_TAGS_PER_MOD {
+                        return bad(format!("{m}: at most {MAX_TAGS_PER_MOD} tags per mod"));
+                    }
+                    if tags
+                        .iter()
+                        .any(|t| t.contains(',') || t.chars().count() > 40)
+                    {
+                        return bad(format!(
+                            "{m}: a tag has a comma or is longer than 40 characters"
+                        ));
+                    }
+                    if let Some(p) = &i.primary
+                        && !i.categories.iter().any(|c| c.eq_ignore_ascii_case(p))
+                    {
+                        return bad(format!("{m}: primary \"{p}\" is not in categories"));
+                    }
+                }
+                Ok(())
+            }
             Operation::UpdateMod {
                 mod_name,
                 mod_id,
@@ -320,6 +406,36 @@ impl Operation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn label(json: &str) -> Result<()> {
+        serde_json::from_str::<Operation>(json).unwrap().check()
+    }
+
+    #[test]
+    fn label_mods_is_checked() {
+        let ok = r#"{"op":"labelMods","reason":"r","items":[{"mod":"A","categories":["Armor"],"primary":"armor","tags":["Body Mesh","ui"]}]}"#;
+        assert!(label(ok).is_ok());
+        // Needs a reason, items, and something to add per item.
+        assert!(
+            label(r#"{"op":"labelMods","reason":" ","items":[{"mod":"A","tags":["x"]}]}"#).is_err()
+        );
+        assert!(label(r#"{"op":"labelMods","reason":"r","items":[]}"#).is_err());
+        assert!(label(r#"{"op":"labelMods","reason":"r","items":[{"mod":"A"}]}"#).is_err());
+        // Too many tags (duplicates and case do not count twice), commas, primary not listed.
+        assert!(label(r#"{"op":"labelMods","reason":"r","items":[{"mod":"A","tags":["a","b","c","d","e","f"]}]}"#).is_err());
+        assert!(label(r#"{"op":"labelMods","reason":"r","items":[{"mod":"A","tags":["a","A","a b","  a   b "]}]}"#).is_ok());
+        assert!(
+            label(r#"{"op":"labelMods","reason":"r","items":[{"mod":"A","tags":["a,b"]}]}"#)
+                .is_err()
+        );
+        assert!(label(r#"{"op":"labelMods","reason":"r","items":[{"mod":"A","categories":["Armor"],"primary":"Weapons"}]}"#).is_err());
+    }
+
+    #[test]
+    fn tags_are_normalized() {
+        assert_eq!(normalize_tag("  Body   MESH "), "body mesh");
+        assert_eq!(normalize_tag("  "), "");
+    }
 
     #[test]
     fn json_round_trip() {

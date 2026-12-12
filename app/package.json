@@ -17,6 +17,7 @@
     "bench": "pnpm build && electron . --ozone-platform=x11 --bench",
     "test:mcp": "node scripts/mcp-e2e.mjs",
     "eval:summaries": "node scripts/summary-eval.mjs",
+    "eval:labels": "node scripts/label-eval.mjs",
     "test:nexus": "node scripts/nexus-e2e.mjs",
     "test:tools": "node scripts/tools-e2e.mjs"
   },

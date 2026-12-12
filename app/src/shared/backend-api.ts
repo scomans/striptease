@@ -63,6 +63,8 @@ export const ModFlag = {
   Fomod: 1 << 12,
   NoSummary: 1 << 13,
   SummaryStale: 1 << 14,
+  NoCategory: 1 << 15,
+  NoTags: 1 << 16,
 } as const;
 export type ModFlagName = keyof typeof ModFlag;
 
@@ -1050,6 +1052,11 @@ export type ChangeOp =
   | { op: 'addLootRule'; plugin: string; loadAfter: string[]; group?: string; reason: string }
   | { op: 'removeLootRule'; plugin: string; reason?: string }
   | { op: 'lootSort'; reason?: string }
+  | {
+      op: 'labelMods';
+      items: { mod: string; categories?: string[]; primary?: string; tags?: string[] }[];
+      reason: string;
+    }
   | { op: 'updateMod'; mod: string; modId: number; fileId: number; version?: string; risk?: UpdateRisk; reason?: string };
 
 export interface ListDiff {
@@ -1083,6 +1090,8 @@ export interface ChangePreview {
   lootSorted: boolean;
   /** `updateMod` operations: what gets installed (`downloaded` = archive already there). */
   updates?: PreviewUpdate[];
+  /** `labelMods` operations: categories and tags each mod gets (only changed mods). */
+  labels?: PreviewLabel[];
   computedAt: number;
   /** Set when a refresh could not compute the preview (e.g. a mod is gone). */
   error?: string;
@@ -1107,7 +1116,13 @@ export interface ChangeSet {
   /** Only on undo results. */
   restore?: { missingMods: string[]; missingPlugins: string[] };
   /** What applying did beyond the list (installed updates). */
-  result?: { updates?: AppliedUpdate[] } | null;
+  result?: { updates?: AppliedUpdate[]; labels?: { mod: string; categories: number[]; tags: string[] }[] } | null;
+}
+
+export interface PreviewLabel {
+  mod: string;
+  categories: { before: string[]; after: string[] };
+  tags: { before: string[]; after: string[] };
 }
 
 export interface PreviewUpdate {

@@ -28,6 +28,9 @@ pub struct ModMeta {
     pub newest_version: String,
     pub ignored_version: String,
     pub categories: Vec<u32>,
+    /// The `category` value as written (`0,` is MO2's "none"), `None` if the key is missing.
+    /// Lets a change be undone without altering the file.
+    pub category_raw: Option<String>,
     pub primary_category: Option<u32>,
     pub installation_file: String,
     pub repository: String,
@@ -105,6 +108,7 @@ impl ModMeta {
             version: get("version"),
             newest_version: get("newestVersion"),
             ignored_version: get("ignoredVersion"),
+            category_raw: ini.get("General", "category").map(str::to_string),
             primary_category: categories.first().copied(),
             categories,
             installation_file: get("installationFile"),
@@ -158,6 +162,7 @@ size=1
         assert_eq!(m.mod_id, Some(138716));
         assert_eq!(m.categories, vec![11, 4]);
         assert_eq!(m.primary_category, Some(11));
+        assert_eq!(m.category_raw.as_deref(), Some("11,4,"));
         assert_eq!(m.installation_file, "AI voice-138716-1-1736596953.zip");
         assert!(!m.has_notes);
         assert!(m.update_available());

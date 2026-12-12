@@ -13,7 +13,7 @@ use striptease_core::qtini::IniEdit;
 
 use crate::analysis;
 use crate::edit::{EditResult, check_writable, edit_job, reload_meta};
-use crate::{Job, err, session};
+use crate::{Job, Session, err, session};
 
 #[napi(object)]
 pub struct CategoryRow {
@@ -106,6 +106,43 @@ pub fn category_value(ids: &[u32]) -> String {
     ids.iter().map(|i| format!("{i},")).collect()
 }
 
+/// Writes the category ids of a mod (primary first) into its `meta.ini`.
+pub(crate) fn write_mod_categories(s: &Session, name: &str, ids: &[u32]) -> napi::Result<()> {
+    let file = s.profile.instance.mod_path(name).join("meta.ini");
+    let text = fs::read(&file)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    let mut e = IniEdit::new(&text);
+    e.set("General", "category", &category_value(ids));
+    striptease_core::fsutil::write_atomic(&file, e.finish().as_bytes()).map_err(err)
+}
+
+/// The `category` value of a mod's `meta.ini` as MO2 wrote it, see `ModMeta::category_raw`.
+pub(crate) fn raw_category(s: &Session, name: &str) -> Option<String> {
+    s.profile
+        .mods
+        .iter()
+        .find(|m| m.name == name)?
+        .meta
+        .category_raw
+        .clone()
+}
+
+/// Puts a value read with [`raw_category`] back, quoted the way MO2 does, or removes the key
+/// when it was not there. The rest of the file stays as it is.
+pub(crate) fn restore_raw_category(s: &Session, name: &str, raw: Option<&str>) -> napi::Result<()> {
+    let file = s.profile.instance.mod_path(name).join("meta.ini");
+    let text = fs::read(&file)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    let mut e = IniEdit::new(&text);
+    match raw {
+        Some(raw) => e.set("General", "category", raw),
+        None => e.remove_where("General", |k| k == "category"),
+    };
+    striptease_core::fsutil::write_atomic(&file, e.finish().as_bytes()).map_err(err)
+}
+
 /// Changes the categories of mods (writes their `meta.ini`).
 #[napi(ts_return_type = "Promise<EditResult>")]
 pub fn set_mod_categories(
@@ -131,13 +168,7 @@ pub fn set_mod_categories(
             if next == m.meta.categories {
                 continue;
             }
-            let file = s.profile.instance.mod_path(&m.name).join("meta.ini");
-            let text = fs::read(&file)
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .unwrap_or_default();
-            let mut e = IniEdit::new(&text);
-            e.set("General", "category", &category_value(&next));
-            striptease_core::fsutil::write_atomic(&file, e.finish().as_bytes()).map_err(err)?;
+            write_mod_categories(s, &m.name, &next)?;
             names.push(m.name.clone());
         }
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();

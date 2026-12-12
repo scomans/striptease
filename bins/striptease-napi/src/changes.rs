@@ -34,6 +34,7 @@ use striptease_knowledge::{ChangeStatus, Knowledge};
 
 use crate::analysis::analyze_now;
 use crate::edit::{check_writable, commit, move_entries};
+use crate::labels;
 use crate::manage::{OrderItem, normalize, plugin_order, write_plugins};
 use crate::{Job, Json, Session, err, session};
 
@@ -666,17 +667,22 @@ fn compute_preview(
             }));
         }
     }
+    let planned_labels = labels::plan(&s, ops)?;
+    warnings.extend(labels::unchanged(&planned_labels));
+    let label_rows = labels::preview(&s, &planned_labels);
     let size = mod_diff.size()
         + plugin_diff.size()
         + rules_added.len()
         + rules_removed.len()
-        + updates.len();
+        + updates.len()
+        + label_rows.len();
     let deactivates = !mod_diff.disabled.is_empty() || !plugin_diff.disabled.is_empty();
     Ok(json!({
         "mods": mod_diff,
         "plugins": plugin_diff,
         "rules": { "added": rules_added, "removed": rules_removed },
         "updates": updates,
+        "labels": label_rows,
         "layoutChanges": modsim.changed_layouts,
         "warnings": warnings,
         "size": size,
@@ -998,6 +1004,7 @@ fn apply_ops(
     id: i64,
     opts: &AnalysisOptions,
     updates: &mut Vec<Value>,
+    labelled: &mut Vec<Value>,
 ) -> napi::Result<()> {
     // Updates first: the list operations and a LOOT sort then see the new files.
     let downloads = if ops.iter().any(Operation::is_update_op) {
@@ -1038,6 +1045,8 @@ fn apply_ops(
         progress.step();
     }
     drop(progress);
+    // Labels after the updates: an update rewrites a mod's folder.
+    labels::apply(handle, ops, labelled)?;
     let mut mods_changed = updates.iter().any(|u| u.get("trashed").is_some());
     if ops.iter().any(Operation::is_mod_op) {
         let first = session(handle)?;
@@ -1289,9 +1298,18 @@ pub fn change_set_apply(
         )?;
         kb.set_change_snapshot(id, &snap.id).map_err(err)?;
         let mut updates: Vec<Value> = Vec::new();
-        let applied = apply_ops(handle, &parsed, &rec.actor, id, &opts, &mut updates);
-        if !updates.is_empty() {
-            kb.set_change_result(id, Some(&json!({ "updates": updates })))
+        let mut labelled: Vec<Value> = Vec::new();
+        let applied = apply_ops(
+            handle,
+            &parsed,
+            &rec.actor,
+            id,
+            &opts,
+            &mut updates,
+            &mut labelled,
+        );
+        if !updates.is_empty() || !labelled.is_empty() {
+            kb.set_change_result(id, Some(&json!({ "updates": updates, "labels": labelled })))
                 .map_err(err)?;
         }
         match applied {
@@ -1326,8 +1344,9 @@ pub fn change_set_apply(
                 let _ = store(&s).cleanup(&s.profile.profile, &keep);
             }
             Err(e) => {
-                // Roll back whatever was written: installed updates, then the lists.
-                let reverted = crate::install::revert_updates(handle, &updates);
+                // Roll back whatever was written: installed updates, labels, then the lists.
+                let reverted = crate::install::revert_updates(handle, &updates)
+                    .and_then(|_| labels::revert(handle, &labelled));
                 let rollback = reverted
                     .and_then(|_| restore_snapshot(handle, &snap, &store(&s), ALL_PARTS, &opts));
                 if e.reason == CANCELLED && rollback.is_ok() {
@@ -1415,8 +1434,13 @@ pub fn change_set_undo(
             Some(u) => crate::install::revert_updates(handle, u)?,
             None => Vec::new(),
         };
+        let unlabelled = match rec.result.as_ref().and_then(|r| r["labels"].as_array()) {
+            Some(l) => labels::revert(handle, l)?,
+            None => Vec::new(),
+        };
         let mut result = restore_snapshot(handle, &snap, &st, ALL_PARTS, &opts)?;
         result["revertedUpdates"] = json!(reverted);
+        result["labelsGone"] = json!(unlabelled);
         kb.set_change_status(id, ChangeStatus::Undone, Some(now_ms()), Some(&by), None)
             .map_err(err)?;
         kb.record_change(

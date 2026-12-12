@@ -14,6 +14,7 @@ pub mod changes;
 pub mod data;
 pub mod edit;
 pub mod install;
+pub mod labels;
 pub mod manage;
 pub mod nexus;
 pub mod pty;

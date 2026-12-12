@@ -50,6 +50,10 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
 - Mod summaries (\`save_mod_summary\`) only describe what a mod is for. Save them from
   \`mod_details\` or \`nexus_mod_info\` facts, never from the mod's name alone. \`list_mods\`
   with the states \`NoSummary\` or \`SummaryStale\` finds the mods that need one.
+- Categories and tags: \`list_categories\` first (existing categories, the tags in use), then
+  a \`labelMods\` operation in a change set. It only adds; a category not in the list
+  does not exist and cannot be used; reuse an existing tag instead of a near duplicate.
+  \`list_mods\` with the states \`NoCategory\` or \`NoTags\` finds unlabelled mods.
 - Do not start the game; the user does that. Modding tools (xEdit cleaning, Synthesis,
   BodySlide, DynDOLOD, …) only through \`run_tool\` (\`list_tools\` shows what is
   installed and how far each is automated); the user approves every run in the app and
@@ -308,6 +312,28 @@ how sure you are, and suggest the next step (update, disable, reorder) as a chan
 after asking.
 `;
 
+const LABEL_MODS = `---
+description: Suggest categories and tags for mods that have none
+argument-hint: '["mod name" ...] or [text filter]'
+---
+Suggest categories and tags for unlabelled mods. $ARGUMENTS names the mods in quotes, or is
+a text filter, or is empty (then all unlabelled mods):
+
+1. \`list_categories\` (the categories that exist, the tags in use) and \`instance_summary\`
+   (the setup goals). Then the mods to label: the named ones (\`mod_details\` shows what they
+   have), otherwise \`list_mods\` with states \`NoCategory\` and \`NoTags\` and the text filter.
+   Say how many there are and take at most 20; ask before more.
+2. For each mod: \`mod_details\` (notes, summary, plugins, SKSE plugins, dependencies) and
+   \`nexus_mod_info\` when a Nexus id is known. Decide from those facts only.
+3. Propose one change set with a \`labelMods\` operation (one item per mod, a reason that
+   says what the mod is). Categories only from \`list_categories\`; if none fits, add no
+   category and say so, never invent one. At most 5 tags, lower case, reuse existing tags.
+   Skip mods the facts say nothing about and list them at the end. Mods that already have
+   a category or tags keep them; \`labelMods\` only adds.
+4. \`apply_change_set\` to ask for approval, then report what was labelled and what was
+   skipped.
+`;
+
 const EXPLAIN_LOG = `---
 description: Explain an SKSE plugin log - what the errors and warnings mean
 argument-hint: "<log name>"
@@ -386,6 +412,7 @@ export function writeProjectFiles(instanceDir: string, bridge: string | null): P
     [join('.claude', 'commands', 'analyze-crash.md'), ANALYZE_CRASH],
     [join('.claude', 'commands', 'analyze-freeze.md'), ANALYZE_FREEZE],
     [join('.claude', 'commands', 'explain-log.md'), EXPLAIN_LOG],
+    [join('.claude', 'commands', 'label-mods.md'), LABEL_MODS],
   ];
   for (const [rel, content] of files) {
     const file = join(instanceDir, rel);

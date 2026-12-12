@@ -116,6 +116,8 @@ const CHIPS: { flag: number; label: string }[] = [
   { flag: ModFlag.Fomod, label: 'FOMOD' },
   { flag: ModFlag.NoSummary, label: 'No summary' },
   { flag: ModFlag.SummaryStale, label: 'Old summary' },
+  { flag: ModFlag.NoCategory, label: 'No category' },
+  { flag: ModFlag.NoTags, label: 'No tags' },
 ];
 
 const DOWNLOADS_KEY = 'striptease.downloads.open';
@@ -1068,6 +1070,12 @@ export class ModListPage implements AfterViewInit {
     if (names.length) void this.ws.runInTerminal('/place-new-mods ' + names.map((n) => `"${n}"`).join(' '));
   }
 
+  /** Lets Claude Code suggest categories and tags for the selected mods (one change set). */
+  claudeLabel(indices: number[]) {
+    const names = this.placeable(indices);
+    if (names.length) void this.ws.runInTerminal('/label-mods ' + names.map((n) => `"${n}"`).join(' '));
+  }
+
   async remove(indices: number[]) {
     await this.removeMods(indices);
     void this.installer.refreshReview();
@@ -1350,6 +1358,13 @@ export class ModListPage implements AfterViewInit {
         hidden: !this.placeable(m.indices).length,
         title:
           'Opens the terminal: Claude Code proposes the separator and priority for these mods (by their file conflicts) as a change set (/place-new-mods). You approve it on the Changes page.',
+      }),
+      e('claudeLabel', `Label with Claude${many}`, () => this.claudeLabel(m.indices), {
+        claude: true,
+        disabled: ro || this.ws.cli()?.found === false,
+        hidden: !this.placeable(m.indices).length,
+        title:
+          'Opens the terminal: Claude Code suggests categories and tags for these mods as a change set (/label-mods). It only adds; you approve it on the Changes page.',
       }),
       e('pin', row.pinned ? 'Unpin' : 'Pin', () => this.togglePin(row), { kbd: k('pin') }),
       e('focus', 'Focus on selection', () => this.focusOn(m.indices), { kbd: k('focus') }),

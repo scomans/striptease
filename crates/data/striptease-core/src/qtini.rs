@@ -338,6 +338,21 @@ fn unescape_value(value: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_read_value_is_written_back_byte_for_byte() {
+        // MO2 quotes values with a comma, `0,` is its "no category"; undoing a label change
+        // relies on this.
+        let text = "[General]\ncategory=\"0,\"\nnotes=\nversion=1.0\n\n[other]\ncategory=9\n";
+        let parsed = QtIni::parse(text);
+        let mut edit = IniEdit::new(text);
+        edit.set("General", "category", "1,2,");
+        assert!(edit.finish().contains("category=\"1,2,\"\n"));
+        for key in ["category", "notes", "version"] {
+            edit.set("General", key, parsed.get("General", key).unwrap());
+        }
+        assert_eq!(edit.finish(), text);
+    }
+
     const SAMPLE: &str = r#"[General]
 gameName=Skyrim Special Edition
 selected_profile=@ByteArray(1.7.104.0)

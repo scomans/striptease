@@ -204,6 +204,31 @@ function buildServer(defaultInstance: string | undefined): McpServer {
   );
 
   server.registerTool(
+    'list_categories',
+    {
+      title: 'Categories and tags in use',
+      description:
+        'The categories of this instance (categories.dat) with their parent and the number of mods, and the tags in ' +
+        'use with their number of mods. For labelMods use only these categories, and reuse an existing tag instead of ' +
+        'a new one for the same thing.',
+      inputSchema: { instanceDir, profile },
+    },
+    tool(async ({ instanceDir, profile }) => {
+      const s = await open(instanceDir, profile);
+      const cats = native.categoriesList(s.handle);
+      const name = new Map(cats.map((c) => [c.id, c.name]));
+      return text({
+        categories: cats.map((c) => ({
+          name: c.name,
+          parent: c.parent ? name.get(c.parent) : undefined,
+          mods: c.mods,
+        })),
+        tags: native.allTags(s.handle).map((t) => ({ tag: t.tag, mods: t.mods })),
+      });
+    }),
+  );
+
+  server.registerTool(
     'file_conflicts',
     {
       title: 'File conflicts of a mod',
@@ -431,6 +456,20 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       z.object({ op: z.literal('removeLootRule'), plugin: z.string(), reason: reasonField }),
       z.object({ op: z.literal('lootSort'), reason: reasonField }),
       z.object({
+        op: z.literal('labelMods'),
+        items: z
+          .array(
+            z.object({
+              mod: z.string().describe('Mod as in the mod list'),
+              categories: z.array(z.string()).default([]).describe('Names from list_categories; none are created'),
+              primary: z.string().optional().describe('One of categories; only used if the mod has no category yet'),
+              tags: z.array(z.string()).default([]).describe('At most 5, lower case; reuse the tags from list_categories'),
+            }),
+          )
+          .min(1),
+        reason: z.string().min(1).describe('Why these labels, based on what the mods are (shown to the user)'),
+      }),
+      z.object({
         op: z.literal('updateMod'),
         mod: z.string().describe('Installed mod (folder name) to update in place'),
         modId: z.number().int().positive().describe('Nexus mod id'),
@@ -471,6 +510,11 @@ function buildServer(defaultInstance: string | undefined): McpServer {
             lootRulesAdded: p.rules.added.map((r) => r.plugin),
             lootRulesRemoved: p.rules.removed,
             updates: p.updates?.map((u) => ({ mod: u.mod, from: u.from, to: u.to, downloaded: !!u.downloaded })),
+            labels: p.labels?.map((l) => ({
+              mod: l.mod,
+              categories: l.categories.after.join(', '),
+              tags: l.tags.after.join(', '),
+            })),
             warnings: p.warnings,
             error: p.error,
           }

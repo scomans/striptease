@@ -154,6 +154,8 @@ export function opSummary(op: ChangeOp): string {
       return `Remove LOOT rule of ${op.plugin}`;
     case 'lootSort':
       return 'Sort plugins with LOOT';
+    case 'labelMods':
+      return `Label ${names(op.items.map((i) => i.mod))}`;
     case 'updateMod':
       return `Update ${op.mod}${op.version ? ` to ${op.version}` : ''}${op.risk ? ` (risk ${op.risk})` : ''}`;
   }
@@ -280,6 +282,25 @@ const STATUS: Record<ChangeSet['status'], string> = {
                     }
                   </div>
                   <p class="muted small">The old mod folders go to the trash folder; undo puts them back.</p>
+                </div>
+              }
+              @if (p.labels?.length) {
+                <div>
+                  <strong>Categories and tags</strong>
+                  <ul class="plain labels">
+                    @for (l of p.labels; track l.mod) {
+                      <li>
+                        <span [title]="l.mod">{{ l.mod }}</span>
+                        @if (added(l.categories); as cats) {
+                          <span class="muted">category</span> {{ cats }}
+                        }
+                        @if (added(l.tags); as tags) {
+                          <span class="muted">tags</span> {{ tags }}
+                        }
+                      </li>
+                    }
+                  </ul>
+                  <p class="muted small">Only adds: what a mod already has stays. Undo puts the earlier labels back.</p>
                 </div>
               }
               <st-list-diff label="Mods" [diff]="p.mods" />
@@ -664,6 +685,11 @@ export class ChangeSetCard {
   /** The mod whose update is being installed with installer choices. */
   readonly installing = signal('');
   /** Updates the apply left for installer choices that have an archive. */
+  /** What a label adds to a mod: the entries of `after` it did not have before. */
+  added(l: { before: string[]; after: string[] }): string {
+    return l.after.filter((x) => !l.before.includes(x)).join(', ');
+  }
+
   readonly choicesLeft = computed(() => (this.set().result?.updates ?? []).filter((u) => u.needsChoices && u.file));
   readonly tab = linkedSignal(() => this.startTab());
   /** Some updates were not installed (skipped or need installer choices). */

@@ -40,7 +40,10 @@ pub mod flag {
     pub const NO_SUMMARY: u32 = 1 << 13;
     /// The summary was written for another version than the installed one.
     pub const SUMMARY_STALE: u32 = 1 << 14;
-    pub const COUNT: usize = 15;
+    /// No category in `meta.ini` (separators never count).
+    pub const NO_CATEGORY: u32 = 1 << 15;
+    pub const NO_TAGS: u32 = 1 << 16;
+    pub const COUNT: usize = 17;
 }
 
 /// Recomputes the flags of every mod (cheap: one pass over the mods).
@@ -78,6 +81,12 @@ pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
                 .is_some_and(|a| !a.tags.is_empty())
             {
                 f |= flag::HAS_TAGS;
+            }
+            if m.meta.categories.is_empty() {
+                f |= flag::NO_CATEGORY;
+            }
+            if notes.annotation(&m.name).is_none_or(|a| a.tags.is_empty()) {
+                f |= flag::NO_TAGS;
             }
             match notes.annotation(&m.name) {
                 Some(a) if !a.summary.is_empty() => {
@@ -469,7 +478,7 @@ fn mod_name(s: &Session, index: u32) -> napi::Result<String> {
         .ok_or_else(|| err("index out of range"))
 }
 
-fn update_annotation(
+pub(crate) fn update_annotation(
     s: &Session,
     index: u32,
     change: impl FnOnce(&mut Knowledge, &str) -> striptease_knowledge::Result<()>,

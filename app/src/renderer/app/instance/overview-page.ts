@@ -40,6 +40,7 @@ const TILES: StateTile[] = [
   { flag: ModFlag.HasNotes, label: 'With notes', hint: 'Notes in MO2 or here', tone: 'muted' },
   { flag: ModFlag.HasTags, label: 'With tags', hint: 'Tagged in the knowledge base', tone: 'muted' },
   { flag: ModFlag.NoSummary, label: 'No summary', hint: 'Ask Claude: /summarize-mods', tone: 'muted' },
+  { flag: ModFlag.NoCategory, label: 'No category', hint: 'Ask Claude: /label-mods', tone: 'muted' },
 ];
 
 const EXPLORE: { page: Page; label: string; hint: string }[] = [
