@@ -33,10 +33,13 @@ execFileSync(
   { cwd: app, stdio: 'inherit', shell: process.platform === 'win32' },
 );
 const helpers = ['striptease-mcp', 'striptease-launch'];
-execFileSync('cargo', ['build', ...(debug ? [] : ['--release']), ...helpers.flatMap((h) => ['-p', h])], {
-  cwd: join(app, '..'),
-  stdio: 'inherit',
-});
+// striptease-launch links SQLite through striptease-index; without the bundled copy the
+// Windows link step looks for a system sqlite3.lib that does not exist.
+execFileSync(
+  'cargo',
+  ['build', ...(debug ? [] : ['--release']), ...helpers.flatMap((h) => ['-p', h]), '--features', 'striptease-index/bundled-sqlite'],
+  { cwd: join(app, '..'), stdio: 'inherit' },
+);
 const exe = process.platform === 'win32' ? '.exe' : '';
 mkdirSync(join(app, 'native', 'bin'), { recursive: true });
 for (const h of helpers) {
