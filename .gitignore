@@ -46,3 +46,6 @@ PLAN.md
 # Claude Code / agent worktrees and local state
 .claude/
 .worktrees/
+
+# Phase results and measurements (local only)
+/docs/results/

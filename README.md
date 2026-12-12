@@ -50,7 +50,7 @@ with an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
 | `app/` | Electron app: main (tRPC), utility process (addon, MCP), Angular renderer, themes |
 | `sidecar/striptease-records` | .NET Mutagen helper for record diffs |
 
-Development notes and the results of each phase are in [docs/](docs/).
+Theming notes are in [docs/theming.md](docs/theming.md).
 
 ## Build
 
