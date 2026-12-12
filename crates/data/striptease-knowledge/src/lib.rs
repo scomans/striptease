@@ -663,6 +663,7 @@ mod tests {
                 .to_string_lossy()
                 .starts_with("striptease.db.corrupt-")
         }));
+        drop(kb); // Windows cannot delete files that are still open.
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -674,6 +675,7 @@ mod tests {
         assert!(kb.json_path("A").is_file());
         kb.set_notes("A", "").unwrap();
         assert!(!kb.json_path("A").exists());
+        drop(kb);
         fs::remove_dir_all(dir).unwrap();
     }
 

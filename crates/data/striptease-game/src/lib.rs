@@ -230,6 +230,11 @@ pub(crate) mod testutil {
         p
     }
 
+    /// `path` for embedding in a VDF or JSON string, where `\` must be escaped (Windows).
+    pub fn escaped(path: &Path) -> String {
+        path.display().to_string().replace('\\', "\\\\")
+    }
+
     pub fn write(path: &Path, contents: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();

@@ -171,6 +171,7 @@ mod tests {
         }
         let c = IndexCache::open(&path).unwrap();
         assert!(c.load_all().unwrap().is_empty());
+        drop(c); // Windows cannot delete files that are still open.
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

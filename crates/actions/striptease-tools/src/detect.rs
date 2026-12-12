@@ -99,10 +99,12 @@ pub fn detect(exes: &[ExeInput], tree: Option<&FileTree>, data_dir: &Path) -> Ve
             };
             let rel = tree.node(node).path();
             let binary = striptease_core::fsutil::join_case_insensitive(data_dir, &rel);
+            // `join` uses the platform separator, MO2 stores either: compare with `/`.
+            let wanted = binary.to_string_lossy().replace('\\', "/");
             let same = |b: &Path| {
                 b.to_string_lossy()
                     .replace('\\', "/")
-                    .eq_ignore_ascii_case(&binary.to_string_lossy())
+                    .eq_ignore_ascii_case(&wanted)
             };
             if out.iter().any(|d| same(&d.binary)) {
                 continue;

@@ -137,8 +137,8 @@ mod tests {
             &steam.join("steamapps/libraryfolders.vdf"),
             &format!(
                 "\"libraryfolders\" {{ \"0\" {{ \"path\" \"{}\" }} \"1\" {{ \"path\" \"{}\" }} }}",
-                steam.display(),
-                lib2.display()
+                escaped(&steam),
+                escaped(&lib2)
             ),
         );
         write(

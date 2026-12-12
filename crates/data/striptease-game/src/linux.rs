@@ -277,7 +277,7 @@ mod tests {
             &env.config_dir.join("heroic/gog_store/installed.json"),
             &format!(
                 r#"{{"installed":[{{"appName":"1711230643","platform":"windows","install_path":"{}"}}]}}"#,
-                gog.display()
+                escaped(&gog)
             ),
         );
         write(
@@ -292,7 +292,7 @@ mod tests {
                 .join("heroic/legendaryConfig/legendary/installed.json"),
             &format!(
                 r#"{{"ac82db":{{"install_path":"{}","title":"Skyrim"}}}}"#,
-                epic.display()
+                escaped(&epic)
             ),
         );
         // Lutris
