@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/banner.jpg" alt="S.T.R.I.P.T.E.A.S.E. – Skyrim Mod Manager" width="100%">
+</p>
+
 # S.T.R.I.P.T.E.A.S.E.
 
 > **S**kyrim **T**ool for **R**esolving **I**ncompatibilities, **P**lugins, **T**idying,
@@ -9,9 +13,21 @@ with an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
 - Reads and writes the MO2 instance format: existing instances work without migration.
 - Windows: usvfs. Linux: hardlink staging + overlayfs in a user namespace, launched through
   Proton via a Steam compatibility tool.
+- Claude is a first-class user: every analysis and every change is available over MCP, and
+  changes go through reviewable change sets with undo.
 
-**Status:** Phase 1 (foundation) done.
-The plan (German) is in [PLAN.md](PLAN.md).
+## Features
+
+- **Mods and plugins**: editable mod and plugin lists, profiles, separators, conflict tree,
+  overwrite rules, pinned plugins, ESL doctor, LOOT sorting and user rules.
+- **Installer**: archive and FOMOD installation with a wizard, BAIN detection, downloads panel.
+- **Nexus Mods**: update checks, NXM links, download queue, endorsements, tool installs.
+- **Analysis**: SKSE plugin compatibility, crash log and freeze reports, damaged NIF/DDS check,
+  load order watch, per-mod findings.
+- **Tools**: adapters for xEdit, Pandora, xLODGen and others, run in their own overlay with
+  record conflict and log evaluation; Mutagen helper for field-level record diffs.
+- **AI**: change sets proposed by Claude and approved by you, mod summaries, categories and
+  tags, FOMOD choices, crash and log analysis, an embedded terminal with Claude Code.
 
 ## Layout
 
@@ -23,12 +39,20 @@ The plan (German) is in [PLAN.md](PLAN.md).
 | `crates/data/striptease-game` | Game variants (SE/AE, VR) and detection (Steam, GOG, Epic, Heroic, Lutris, Bottles) |
 | `crates/data/striptease-knowledge` | Per-instance knowledge base (SQLite + JSON backup) |
 | `crates/data/striptease-skse` | SKSE plugin DLL analysis and compatibility checks |
+| `crates/data/striptease-formats` | BSA, save game, DDS and NIF readers |
 | `crates/actions/striptease-deploy` | Hardlink staging, Linux overlay mount |
 | `crates/actions/striptease-usvfs` | Windows usvfs bindings |
+| `crates/actions/striptease-installer`, `striptease-fomod` | Archive and FOMOD installation |
+| `crates/actions/striptease-changes` | Change sets, snapshots, undo |
+| `crates/actions/striptease-nexus` | Nexus API client, NXM links, download queue |
 | `bins/striptease-napi` | Node addon used by the Electron app |
+| `bins/striptease-mcp` | MCP server |
 | `bins/striptease-launch` | Linux launcher and Steam compatibility tool |
 | `bins/striptease-spike` | CLI for benchmarks and analysis |
 | `app/` | Electron app: main (tRPC), utility process (addon, MCP), Angular renderer, themes |
+| `sidecar/striptease-records` | .NET Mutagen helper for record diffs |
+
+Development notes and the results of each phase are in [docs/](docs/).
 
 ## Build
 
@@ -50,7 +74,7 @@ compiles it in.
 ## Credits
 
 - **PapaQuillish**: [MO2 Improved – Overall AIO QOL Plugin](https://www.nexusmods.com/skyrimspecialedition/mods/201313)
-  inspired many of the planned quality-of-life features (nested separators, mod groups,
+  inspired many of the quality-of-life features (nested separators, mod groups,
   focus mode, hover cards, download tags, SKSE log viewer and more). Only ideas are reused,
   no code or assets.
 - **Mod Organizer 2** team and contributors: instance format, usvfs, overall design.
