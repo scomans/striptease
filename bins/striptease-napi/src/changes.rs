@@ -94,6 +94,33 @@ fn outline(entries: &[ModEntry], layouts: &HashMap<String, SepLayout>) -> Outlin
     })
 }
 
+/// Enclosing separator titles of every entry of a mod list, outermost first; how the
+/// Changes page says where a moved mod was and where it goes.
+fn separator_paths<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    layouts: &HashMap<String, SepLayout>,
+) -> Vec<Vec<String>> {
+    let names: Vec<&str> = names.into_iter().collect();
+    // The separator rule of `modlist.txt` (see `striptease_core::modlist`).
+    let is_sep: Vec<bool> = names.iter().map(|n| n.ends_with("_separator")).collect();
+    let o = Outline::build(&names, &is_sep, |i| {
+        layouts.get(names[i]).cloned().unwrap_or_default()
+    });
+    (0..names.len())
+        .map(|i| {
+            let mut path: Vec<String> = o
+                .ancestors(i)
+                .map(|a| {
+                    let n = names[a];
+                    n.strip_suffix("_separator").unwrap_or(n).to_string()
+                })
+                .collect();
+            path.reverse();
+            path
+        })
+        .collect()
+}
+
 /// Index of a mod by name. Separators may be given without the `_separator` suffix.
 fn resolve_mod(entries: &[ModEntry], name: &str) -> napi::Result<usize> {
     if let Some(i) = entries.iter().position(|e| e.name == name) {
@@ -536,10 +563,20 @@ fn compute_preview(
     let modsim = sim_mods(&s, ops)?;
     warnings.extend(modsim.warnings.iter().cloned());
     let before_mods = s.profile.entries();
-    let mod_diff = lists::diff(
+    let mut mod_diff = lists::diff(
         &mod_items(&before_mods),
         &mod_items(&modsim.entries),
         Names::Exact,
+    );
+    mod_diff.locate_moves(
+        &separator_paths(
+            before_mods.iter().map(|e| e.name.as_str()),
+            &s.shared.layouts_snapshot()?,
+        ),
+        &separator_paths(
+            modsim.entries.iter().map(|e| e.name.as_str()),
+            &modsim.layouts,
+        ),
     );
 
     let needs_plugins = ops.iter().any(|o| o.is_plugin_op() || o.is_rule_op());
@@ -1138,11 +1175,7 @@ fn restore_snapshot(
         {
             for m in s.profile.mods.iter().filter(|m| m.is_separator) {
                 if let Some(r) = saved.get(&m.name) {
-                    let want = SepLayout {
-                        depth: r.depth,
-                        last: r.last.clone(),
-                        group: r.group,
-                    };
+                    let want = r.layout();
                     if layouts.get(&m.name).cloned().unwrap_or_default() != want {
                         layouts.insert(m.name.clone(), want);
                         changed_layouts.push(m.name.clone());
@@ -1569,8 +1602,18 @@ pub fn backup_preview(
         if let Some(saved) = &snap.lists.mods {
             let current = mod_items(&s.profile.entries());
             let r = lists::restore(&current, saved, Names::Exact);
-            out["mods"] = serde_json::to_value(lists::diff(&current, &r.target, Names::Exact))
-                .map_err(err)?;
+            let mut diff = lists::diff(&current, &r.target, Names::Exact);
+            let now = s.shared.layouts_snapshot()?;
+            // Restoring also brings back the saved separator layouts.
+            let mut restored = now.clone();
+            for (name, l) in snap.layouts.iter().flatten() {
+                restored.insert(name.clone(), l.layout());
+            }
+            diff.locate_moves(
+                &separator_paths(current.iter().map(|it| it.name.as_str()), &now),
+                &separator_paths(r.target.iter().map(|it| it.name.as_str()), &restored),
+            );
+            out["mods"] = serde_json::to_value(diff).map_err(err)?;
             out["missingMods"] = json!(r.missing);
             out["newMods"] = json!(r.new);
         }

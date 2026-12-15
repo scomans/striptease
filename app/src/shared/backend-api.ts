@@ -1059,8 +1059,18 @@ export type ChangeOp =
     }
   | { op: 'updateMod'; mod: string; modId: number; fileId: number; version?: string; risk?: UpdateRisk; reason?: string };
 
+export interface ListMove {
+  name: string;
+  from: number;
+  to: number;
+  /** Enclosing separators at the old position, outermost first (empty = top level); mods only. */
+  fromPath?: string[];
+  /** Enclosing separators at the new position, like `fromPath`. */
+  toPath?: string[];
+}
+
 export interface ListDiff {
-  moved: { name: string; from: number; to: number }[];
+  moved: ListMove[];
   enabled: string[];
   disabled: string[];
   added: string[];

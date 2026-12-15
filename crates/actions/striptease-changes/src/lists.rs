@@ -42,6 +42,13 @@ pub struct Moved {
     pub from: u32,
     /// Index in the new list.
     pub to: u32,
+    /// Enclosing separators at the old position, outermost first (empty = top level).
+    /// `None` for lists without nesting (plugins).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_path: Option<Vec<String>>,
+    /// Enclosing separators at the new position, like `from_path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_path: Option<Vec<String>>,
 }
 
 /// What changes from one list to another.
@@ -75,6 +82,15 @@ impl ListDiff {
             + self.disabled.len()
             + self.added.len()
             + self.removed.len()
+    }
+
+    /// Fills the moves' paths from the paths of every entry of the old and the new list
+    /// (indexed like the lists).
+    pub fn locate_moves(&mut self, old: &[Vec<String>], new: &[Vec<String>]) {
+        for m in &mut self.moved {
+            m.from_path = old.get(m.from as usize).cloned();
+            m.to_path = new.get(m.to as usize).cloned();
+        }
     }
 }
 
@@ -125,6 +141,8 @@ pub fn diff(old: &[Item], new: &[Item], names: Names) -> ListDiff {
                 name: new[j].name.clone(),
                 from: i as u32,
                 to: j as u32,
+                from_path: None,
+                to_path: None,
             });
         }
         match (old[i].active, new[j].active) {
@@ -260,9 +278,19 @@ mod tests {
             vec![Moved {
                 name: "B".into(),
                 from: 1,
-                to: 3
+                to: 3,
+                from_path: None,
+                to_path: None,
             }]
         );
+        let mut located = d.clone();
+        let path = |p: &str| p.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+        located.locate_moves(
+            &[vec![], path("Old"), vec![], vec![], vec![]],
+            &[vec![], vec![], vec![], path("New Sub"), vec![]],
+        );
+        assert_eq!(located.moved[0].from_path, Some(path("Old")));
+        assert_eq!(located.moved[0].to_path, Some(path("New Sub")));
         assert_eq!(d.disabled, ["E"]);
         assert_eq!(d.added, ["F"]);
         assert!(d.removed.is_empty());

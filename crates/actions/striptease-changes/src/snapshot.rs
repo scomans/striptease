@@ -24,6 +24,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 use striptease_core::fsutil::write_atomic;
+use striptease_core::layout::SepLayout;
 use striptease_core::modlist::{self, EntryState};
 use striptease_core::pluginlist::{parse_loadorder_txt, parse_plugins_txt};
 
@@ -75,6 +76,17 @@ pub struct SepRecord {
     pub last: Option<String>,
     #[serde(default)]
     pub group: bool,
+}
+
+impl SepRecord {
+    /// The layout this record restores.
+    pub fn layout(&self) -> SepLayout {
+        SepLayout {
+            depth: self.depth,
+            last: self.last.clone(),
+            group: self.group,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

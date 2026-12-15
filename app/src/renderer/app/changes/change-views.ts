@@ -22,6 +22,7 @@ import type {
   ChangeOp,
   ChangeSet,
   ListDiff,
+  ListMove,
   RestoreParts,
 } from '../../../shared/backend-api';
 import { ApplyProgress } from './apply-progress';
@@ -52,7 +53,7 @@ const SHOWN = 40;
               @for (m of d.moved.slice(0, shown); track m.name) {
                 <li>
                   <span class="mono">{{ m.name }}</span>
-                  <span class="muted">{{ m.from + 1 }} → {{ m.to + 1 }}</span>
+                  <span class="muted" [title]="'Position ' + (m.from + 1) + ' → ' + (m.to + 1)">{{ moveText(m) }}</span>
                 </li>
               }
               @if (d.moved.length > shown) {
@@ -120,6 +121,7 @@ export class ListDiffView {
     const d = this.diff();
     return !d.moved.length && !d.enabled.length && !d.disabled.length && !d.added.length && !d.removed.length;
   });
+  readonly moveText = moveText;
   readonly groups = computed(() => {
     const d = this.diff();
     return [
@@ -129,6 +131,19 @@ export class ListDiffView {
       { kind: 'Removed', names: d.removed, tone: 'bad' },
     ].filter((g) => g.names.length);
   });
+}
+
+/** Where a moved entry was and goes: its separator path, else (plugins) its position. */
+export function moveText(m: ListMove): string {
+  const pos = `${m.from + 1} → ${m.to + 1}`;
+  if (!m.fromPath || !m.toPath) return pos;
+  const from = pathText(m.fromPath);
+  const to = pathText(m.toPath);
+  return from === to ? `${from} · ${pos}` : `${from} → ${to}`;
+}
+
+function pathText(path: string[]): string {
+  return path.length ? path.join(' › ') : 'top level';
 }
 
 export function opSummary(op: ChangeOp): string {
