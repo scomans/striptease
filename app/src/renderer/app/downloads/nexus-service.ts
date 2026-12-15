@@ -52,7 +52,8 @@ export class Nexus {
   private started = false;
   private queueSeq = -1;
   private nxmSince = Date.now() - 60_000;
-  private done = new Set<number>();
+  /** Ids of finished items at the last poll; null before the first one (the files are listed already). */
+  private done: Set<number> | null = null;
 
   /** Starts polling once (cheap: a small JSON from memory; fast while downloads run). */
   start(): void {
@@ -81,13 +82,11 @@ export class Nexus {
     const q = await api.downloadQueue();
     if (q.seq !== this.queueSeq || this.active()) {
       this.queueSeq = q.seq;
-      let finished = false;
-      for (const i of q.items) {
-        if (i.status === 'done' && !this.done.has(i.id)) {
-          if (this.queue().some((x) => x.id === i.id && x.status !== 'done')) finished = true;
-          this.done.add(i.id);
-        }
-      }
+      // Any item done since the last poll counts, also one this poll never saw running:
+      // small files finish within a poll interval.
+      const done = q.items.filter((i) => i.status === 'done').map((i) => i.id);
+      const finished = this.done !== null && done.some((id) => !this.done!.has(id));
+      this.done = new Set(done);
       this.queue.set(q.items);
       if (finished) {
         this.finishedSeq.update((n) => n + 1);
