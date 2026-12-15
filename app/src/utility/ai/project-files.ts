@@ -156,7 +156,7 @@ the mods with the most conflicts).
 `;
 
 const PLACE_NEW_MODS = `---
-description: Sort mods into the mod list (separator and priority)
+description: Sort mods into the mod list and check what they replace or clash with
 argument-hint: "<mod names, each in double quotes>"
 ---
 The user asked you to sort these mods into the existing mod list (freshly installed, or
@@ -166,17 +166,41 @@ picked in the mod list): $ARGUMENTS
    the order around where the mods sit now.
 2. For each of these mods: \`mod_details\` (what it is, its plugins, notes, Nexus category)
    and \`file_conflicts\` (which installed mods share files with it).
-3. Decide where it belongs:
+3. Check whether a new mod **replaces** an installed one or is **incompatible** with one:
+   - Its Nexus page: when it has a Nexus id, \`nexus_mod_info\` with \`description=true\`
+     (\`refresh=true\` when \`cached\` is false). Look for what the author says about
+     incompatible mods, mods it replaces, includes or makes obsolete ("do not use with",
+     "replaces", "already included", "alternative to", "standalone version of"), and
+     about required patches.
+   - Look up every mod the page names among the installed mods: \`list_mods\` with
+     \`nexusId\` for a linked Nexus mod page (the number after \`/mods/\`), otherwise
+     \`search\` or \`list_mods\` with a text filter.
+   - Hints in the data: another installed mod with the same Nexus id (an older copy;
+     \`list_mods\` with the new mod's \`nexusId\`),
+     a mod whose files the new one overwrites almost completely (compare the shared
+     files in \`file_conflicts\` with that mod's \`files\` in \`list_mods\`), or plugins that
+     change the same records (\`record_conflicts\`) where the page warns about it.
+   Only report what these facts support; a shared file alone is a normal conflict, not
+   an incompatibility. When nothing is found, say so in one line.
+4. Decide where each mod belongs:
    - the separator that fits its kind (look at what the other mods under each
      separator are for; follow the user's existing scheme, do not invent a new one),
    - its priority from its conflicts: patches and fixes win over what they patch,
      more specific replacers over general ones, a mod's own patches right below it.
    A mod with no conflicts only needs the right separator.
-4. Propose all moves as one change set with \`propose_mod_order\` (\`intoSeparator\`,
+5. Propose all moves as one change set with \`propose_mod_order\` (\`intoSeparator\`,
    \`winsOver\`, \`losesTo\`), one short reason per move. Do not move other mods.
    When a mod already sits in the right place, leave it and say so.
-5. Call \`apply_change_set\` (the user approves it in the app) and report where each mod
-   went and why. Ask with \`ask_user\` when the right place is a matter of taste.
+6. Call \`apply_change_set\` (the user approves it in the app).
+7. For what step 3 found, report each finding with its source (quote the page, or name
+   the data). For a mod that is replaced or must not be used together with the new one,
+   propose disabling it as a separate change set (\`propose_change_set\` with
+   \`enableMods\`, \`enabled: false\`, the reason quoting the source) and call
+   \`apply_change_set\`; never disable anything without that approval. When it is unclear
+   which of the two the user wants to keep, ask with \`ask_user\` first. Missing patches
+   or requirements: name them, the user installs them.
+8. Report where each mod went and why, and the result of the check. Ask with \`ask_user\`
+   when the right place is a matter of taste.
 `;
 
 const REVIEW_INSTALL_OPTIONS = `---

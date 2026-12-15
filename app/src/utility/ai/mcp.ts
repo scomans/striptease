@@ -39,6 +39,7 @@ import {
   type Whiteout,
 } from '../../shared/backend-api';
 import * as events from '../events';
+import { bbcodeToText } from './bbcode';
 import * as fomodSuggest from './fomod-suggest';
 import * as goals from './goals';
 import * as changes from './changes';
@@ -49,6 +50,9 @@ import * as toolRuns from '../tool-runs';
 import * as toolSetup from '../tool-setup';
 
 const flagNames = Object.keys(ModFlag) as ModFlagName[];
+
+/** Longest mod page text `nexus_mod_info` returns (long pages are mostly changelogs and credits). */
+const DESCRIPTION_MAX = 12_000;
 
 function namesOf(flags: number): ModFlagName[] {
   return flagNames.filter((n) => flags & ModFlag[n]);
@@ -122,26 +126,34 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       title: 'List mods',
       description:
         'Mods in priority order (separators left out), filtered by state flags (a mod matches if it has any of them) ' +
-        'and/or text (name, tags, notes, plugin names). Returns the total and one page.',
+        'and/or text (name, tags, notes, plugin names) and/or Nexus mod id (finds the installed copies of a Nexus ' +
+        'mod, e.g. one a mod page links to). Returns the total and one page.',
       inputSchema: {
         instanceDir,
         profile,
         states: z.array(z.enum(flagNames as [ModFlagName, ...ModFlagName[]])).optional(),
         text: z.string().optional(),
+        nexusId: z.number().int().positive().optional(),
         offset: z.number().int().min(0).default(0),
         limit: z.number().int().min(1).max(500).default(100),
       },
     },
-    tool(async ({ instanceDir, profile, states, text: q, offset, limit }) => {
+    tool(async ({ instanceDir, profile, states, text: q, nexusId, offset, limit }) => {
       const s = await open(instanceDir, profile);
       const flags = (states ?? []).reduce((acc, n) => acc | ModFlag[n], 0);
-      const page = native.queryMods(s.handle, q ?? '', flags, offset, limit);
+      let page = native.queryMods(s.handle, q ?? '', flags, offset, limit);
+      if (nexusId !== undefined) {
+        // Few mods share an id: filter the whole match, then page.
+        const all = native.queryMods(s.handle, q ?? '', flags, 0, page.total).rows.filter((r) => r.nexusId === nexusId);
+        page = { total: all.length, rows: all.slice(offset, offset + limit) };
+      }
       return text({
         total: page.total,
         offset,
         mods: page.rows.map((r) => ({
           priority: r.priority,
           name: r.name,
+          nexusId: r.nexusId ?? undefined,
           state: r.state,
           version: r.version || undefined,
           newestVersion: r.updateAvailable ? r.newestVersion : undefined,
@@ -983,10 +995,18 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       title: 'Nexus page data of a mod',
       description:
         'Cached Nexus data of an installed mod: summary, author, files with versions and categories, changelogs. ' +
-        'refresh=true fetches it again (three API requests).',
-      inputSchema: { instanceDir, profile, name: z.string(), refresh: z.boolean().default(false) },
+        'description=true adds the mod page text (as plain text, links kept): where authors list requirements, ' +
+        'incompatible mods and what the mod replaces. cached=false means nothing is stored yet: refresh=true ' +
+        'fetches it (three API requests).',
+      inputSchema: {
+        instanceDir,
+        profile,
+        name: z.string(),
+        refresh: z.boolean().default(false),
+        description: z.boolean().default(false).describe('Include the mod page text (long)'),
+      },
     },
-    tool(async ({ instanceDir, profile, name, refresh }) => {
+    tool(async ({ instanceDir, profile, name, refresh, description }) => {
       const { s, index } = await modIndex(instanceDir, profile, name);
       const r = (await native.nexusMod(s.handle, index, refresh)) as {
         modId: number;
@@ -994,6 +1014,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         cache: { info?: Record<string, unknown>; files?: { files?: NexusFile[] }; changelog?: Record<string, string[]> } | null;
       };
       const info = r.cache?.info;
+      const page = description && typeof info?.description === 'string' ? bbcodeToText(info.description, DESCRIPTION_MAX) : null;
       return text({
         modId: r.modId,
         url: r.url,
@@ -1006,6 +1027,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
           updated: info.updatedTimestamp,
           status: info.status,
           available: info.available,
+          description: page?.text,
+          descriptionTruncated: page?.truncated || undefined,
         },
         files: r.cache?.files?.files?.map((f) => ({
           fileId: f.fileId,

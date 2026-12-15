@@ -216,10 +216,10 @@ const CLAUDE_PLACE_KEY = 'striptease.install.claudePlace';
       @if (effectiveMode() === 'new' && cliFound()) {
         <label
           class="check"
-          title="After installing, Claude Code opens in the terminal and proposes where the mod belongs (separator and priority by its file conflicts) as a change set. You approve it on the Changes page."
+          title="After installing, Claude Code opens in the terminal, proposes where the mod belongs (separator and priority by its file conflicts) and checks its Nexus page and conflicts for installed mods it replaces or is incompatible with. Moves and disabling come as change sets you approve on the Changes page."
         >
           <input type="checkbox" [checked]="claudePlace()" (change)="claudePlace.set($any($event.target).checked)" />
-          <span>Let <span class="st-claude">Claude</span> sort it into the mod list</span>
+          <span>Let <span class="st-claude">Claude</span> sort it in and check for clashes</span>
         </label>
       }
       <div class="buttons">
