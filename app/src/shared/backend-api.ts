@@ -402,7 +402,7 @@ export interface MasterlistStatus {
 }
 
 /** AI CLIs the app can start in its terminal panel (PLAN 4.6.8). */
-export type AgentId = 'claude' | 'codex';
+export type AgentId = 'claude' | 'codex' | 'gemini' | 'opencode';
 
 /** Is an AI CLI installed? The app never installs, updates or configures it. */
 export interface AgentStatus {
@@ -411,6 +411,8 @@ export interface AgentStatus {
   displayName: string;
   /** 'Claude', for button labels */
   shortName: string;
+  /** Who makes it: 'Anthropic', 'OpenAI', … */
+  vendor: string;
   found: boolean;
   path: string | null;
   installUrl: string;

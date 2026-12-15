@@ -3,9 +3,12 @@ import type { AgentId, AgentLaunch, AgentStatus, Agents, TaskCall } from '../../
 import { writeProjectFiles } from '../project-files';
 import { readAiSettings, updateAiSettings } from '../settings';
 import { claude } from './claude';
+import { codex } from './codex';
+import { gemini } from './gemini';
+import { opencode } from './opencode';
 import type { AgentAdapter } from './types';
 
-const ADAPTERS: readonly AgentAdapter[] = [claude];
+const ADAPTERS: readonly AgentAdapter[] = [claude, codex, gemini, opencode];
 
 function selected(): AgentAdapter {
   const id = readAiSettings().agent;
@@ -14,7 +17,8 @@ function selected(): AgentAdapter {
 
 function status(a: AgentAdapter): AgentStatus {
   const path = a.find();
-  return { id: a.id, displayName: a.displayName, shortName: a.shortName, found: !!path, path, installUrl: a.installUrl };
+  const { id, displayName, shortName, vendor, installUrl } = a;
+  return { id, displayName, shortName, vendor, found: !!path, path, installUrl };
 }
 
 export function agents(): Agents {

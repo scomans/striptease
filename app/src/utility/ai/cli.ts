@@ -1,6 +1,7 @@
 // Finds an installed AI CLI. The app only starts it; it never installs, updates, logs in
 // or configures the CLI itself (PLAN 4.6.8).
 import { accessSync, constants, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 function executable(path: string): boolean {
@@ -40,4 +41,15 @@ export function shellPath(path: string): string {
 export function shellArg(arg: string): string {
   if (process.platform === 'win32') return `'${arg.replaceAll("'", "''")}'`;
   return `'${arg.replaceAll("'", "'\\''")}'`;
+}
+
+/** Where npm, Homebrew and user installers put executables that may not be on PATH. */
+export function userBinDirs(): string[] {
+  if (process.platform === 'win32') return [join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'npm')];
+  return [join(homedir(), '.local', 'bin'), join(homedir(), '.npm-global', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+}
+
+/** A TOML string: a literal string where possible (no escapes, also for Windows paths). */
+export function tomlString(s: string): string {
+  return /['\n\r]/.test(s) ? JSON.stringify(s) : `'${s}'`;
 }

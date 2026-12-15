@@ -11,7 +11,7 @@ with an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
 - Reads and writes the MO2 instance format: existing instances work without migration.
 - Windows: usvfs. Linux: hardlink staging + overlayfs in a user namespace, launched through
   Proton via a Steam compatibility tool.
-- Claude is a first-class user: every analysis and every change is available over MCP, and
+- AI CLIs are first-class users: every analysis and every change is available over MCP, and
   changes go through reviewable change sets with undo.
 
 ## Features
@@ -24,8 +24,9 @@ with an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
   load order watch, per-mod findings.
 - **Tools**: adapters for xEdit, Pandora, xLODGen and others, run in their own overlay with
   record conflict and log evaluation; Mutagen helper for field-level record diffs.
-- **AI**: change sets proposed by Claude and approved by you, mod summaries, categories and
-  tags, FOMOD choices, crash and log analysis, an embedded terminal with Claude Code.
+- **AI**: change sets proposed by the AI and approved by you, mod summaries, categories and
+  tags, FOMOD choices, crash and log analysis, an embedded terminal with your own AI CLI
+  (Claude Code by default; Codex, Gemini CLI and opencode also work).
 
 ## Screenshots
 
@@ -148,7 +149,7 @@ code before you rely on it, and report anything that looks wrong.
 
 - **Back up your instance** (`mods/`, `profiles/`, `ModOrganizer.ini`, `plugins.txt`) before
   pointing S.T.R.I.P.T.E.A.S.E. at it. The tool writes MO2 files in place.
-- The AI features (Claude over MCP) only act through change sets that you approve, with undo
+- The AI features (an AI CLI over MCP) only act through change sets that you approve, with undo
   and backups. Still, read a proposal before you apply it: AI suggestions can be wrong.
 - The software is provided as is, without warranty, see the [license](LICENSE).
 

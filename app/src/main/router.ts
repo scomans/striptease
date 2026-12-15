@@ -64,6 +64,7 @@ export function createRouter(deps: RouterDeps) {
         'code.claude.com',
         'github.com',
         'loot.github.io',
+        'opencode.ai',
         'www.nexusmods.com',
         'stepmodifications.org',
       ];

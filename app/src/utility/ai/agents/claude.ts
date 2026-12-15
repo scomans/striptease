@@ -36,6 +36,7 @@ export const claude: AgentAdapter = {
   id: 'claude',
   displayName: 'Claude Code',
   shortName: 'Claude',
+  vendor: 'Anthropic',
   installUrl: 'https://docs.anthropic.com/en/docs/claude-code/setup',
   // Default locations of the native installer and the npm-local install.
   find: () => findExecutable('claude', [join(homedir(), '.local', 'bin'), join(homedir(), '.claude', 'local')]),

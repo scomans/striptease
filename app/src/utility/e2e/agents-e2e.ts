@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { agentLaunch, agents, setAgent } from '../ai/agents';
+import { agentLaunch, agentRunning, agents, setAgent } from '../ai/agents';
 import { claude } from '../ai/agents/claude';
 import { writeProjectFiles } from '../ai/project-files';
 
@@ -120,10 +120,59 @@ function selection() {
   equal(settings.agent, 'claude');
 }
 
+/** Codex, Gemini CLI and opencode: rules file, task files, MCP entry, launch, process test. */
+function taskFileAgents() {
+  const dir = instance('task-files');
+  const codexCli = fakeCli('codex');
+  const geminiCli = fakeCli('gemini');
+  const opencodeCli = fakeCli('opencode');
+  const call = { task: 'place-new-mods' as const, args: ['A B', "Bob's"] };
+  const line = 'Do the task in .striptease/agent-tasks/place-new-mods.md. Arguments: "A B" "Bob\'s"';
+  const quoted = `'Do the task in .striptease/agent-tasks/place-new-mods.md. Arguments: "A B" "Bob'\\''s"'`;
+
+  setAgent('codex');
+  deepStrictEqual(agentLaunch(dir, bridge, call), {
+    command: `${codexCli} -c 'mcp_servers.striptease={command='\\''/opt/bridge'\\'', args=[], env={STRIPTEASE_INSTANCE='\\''${dir}'\\''}}' ${quoted}`,
+    prompt: line,
+  });
+  const rules = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
+  ok(rules.includes('(`.striptease/agent-tasks/pick-installer-options.md`)'), 'task references name the task file');
+  ok(rules.includes('Reading the files in `.striptease/agent-tasks/` is fine'), 'rules allow reading the task files');
+  const task = readFileSync(join(dir, '.striptease', 'agent-tasks', 'check-load-order.md'), 'utf8');
+  ok(task.startsWith('# Check plugins and load order for problems\n\n'), task.slice(0, 80));
+  ok(task.includes('(`.striptease/agent-tasks/sort-plugins.md`)'));
+  ok(!existsSync(join(dir, '.codex')), 'nothing for Codex outside AGENTS.md and .striptease');
+
+  setAgent('gemini');
+  deepStrictEqual(agentLaunch(dir, bridge, call), { command: `${geminiCli} -i ${quoted}`, prompt: line });
+  const gemini = JSON.parse(readFileSync(join(dir, '.gemini', 'settings.json'), 'utf8')) as { mcpServers: Record<string, unknown> };
+  deepStrictEqual(gemini.mcpServers['striptease'], { command: bridge, args: [], env: { STRIPTEASE_INSTANCE: dir } });
+  ok(existsSync(join(dir, 'GEMINI.md')));
+
+  setAgent('opencode');
+  deepStrictEqual(agentLaunch(dir, bridge, null), { command: opencodeCli, prompt: null });
+  deepStrictEqual(agentLaunch(dir, bridge, call), { command: `${opencodeCli} --prompt ${quoted}`, prompt: line });
+  const oc = JSON.parse(readFileSync(join(dir, 'opencode.json'), 'utf8')) as { mcp: { servers: Record<string, unknown> } };
+  deepStrictEqual(oc.mcp.servers['striptease'], { type: 'local', command: [bridge], environment: { STRIPTEASE_INSTANCE: dir } });
+
+  // Process detection: the npm launchers and the native binaries.
+  const running = (id: 'codex' | 'gemini' | 'opencode', argv: string[]) => {
+    setAgent(id);
+    return agentRunning(argv);
+  };
+  ok(running('codex', ['node', '/usr/lib/node_modules/@openai/codex/bin/codex.js']));
+  ok(running('codex', ['/home/u/.codex/packages/standalone/current/bin/codex', 'Do the task']));
+  ok(running('gemini', ['node', '/usr/lib/node_modules/@google/gemini-cli/bundle/gemini.js']));
+  ok(running('opencode', ['/home/u/.opencode/bin/opencode']));
+  ok(!running('codex', ['/usr/bin/fish']));
+  setAgent('claude');
+}
+
 const tests: [string, () => void][] = [
   ['Claude Code project files', claudeFiles],
   ['Claude Code launch', claudeLaunch],
   ['agent selection', selection],
+  ['task-file agents', taskFileAgents],
 ];
 let failed = 0;
 for (const [name, run] of tests) {

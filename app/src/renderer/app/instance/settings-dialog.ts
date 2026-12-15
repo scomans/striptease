@@ -123,35 +123,66 @@ const ACCENTS: { color: string; name: string }[] = [
           @case ('ai') {
             <section>
               <div class="field">
-                <span class="label">AI CLI</span>
-                <select class="st-input" (change)="ws.setAgent($any($event.target).value)">
-                  @for (a of ws.agents()?.all ?? []; track a.id) {
-                    <option [value]="a.id" [disabled]="!a.found" [selected]="a.id === ws.agents()?.selected">
-                      {{ a.displayName }}{{ a.found ? '' : ' (not installed)' }}
-                    </option>
-                  }
-                </select>
-                <span class="muted hint"
-                  >The terminal starts this CLI for every "… with AI" action. The app writes its project files into the instance folder
-                  only; it never installs, signs in or changes the CLI's own settings.</span
-                >
+                <div class="row">
+                  <span class="label grow">AI assistant</span>
+                  <button class="st-button ghost" title="Look for installed CLIs again" (click)="ws.loadAgents()">Check again</button>
+                </div>
+                <span class="muted hint">The CLI that the terminal starts for every AI action. Only installed CLIs can be picked.</span>
               </div>
-              @for (a of ws.agents()?.all ?? []; track a.id) {
-                @if (!a.found) {
-                  <div class="field">
-                    <span class="label">{{ a.displayName }}</span>
-                    <span>
-                      Not installed.
-                      <button class="st-button" (click)="openExternal(a.installUrl)">Installation guide</button>
-                    </span>
-                  </div>
-                } @else {
-                  <div class="field">
-                    <span class="label">{{ a.displayName }}</span>
-                    <span class="mono small">{{ a.path }}</span>
-                  </div>
+              <div class="agents" role="radiogroup" aria-label="AI assistant">
+                @for (a of ws.agents()?.all ?? []; track a.id) {
+                  @let selected = a.id === ws.agents()?.selected;
+                  @if (a.found) {
+                    <button
+                      class="agent"
+                      role="radio"
+                      [attr.data-agent]="a.id"
+                      [attr.aria-checked]="selected"
+                      [class.active]="selected"
+                      (click)="ws.setAgent(a.id)"
+                    >
+                      <span class="logo st-ai" aria-hidden="true"></span>
+                      <span class="info">
+                        <span class="name"
+                          ><strong>{{ a.displayName }}</strong>
+                          @if (selected) {
+                            <span class="tag">In use</span>
+                          }
+                        </span>
+                        <span class="muted small">{{ a.vendor }}</span>
+                        <span class="mono path" [title]="a.path">{{ a.path }}</span>
+                      </span>
+                    </button>
+                  } @else {
+                    <div class="agent missing" [attr.data-agent]="a.id">
+                      <span class="logo st-ai" aria-hidden="true"></span>
+                      <span class="info">
+                        <span class="name"
+                          ><strong>{{ a.displayName }}</strong> <span class="tag muted-tag">Not installed</span></span
+                        >
+                        <span class="muted small">{{ a.vendor }}</span>
+                        <button class="st-button link" (click)="openExternal(a.installUrl)">Installation guide ↗</button>
+                      </span>
+                    </div>
+                  }
+                } @empty {
+                  <span class="muted">Looking for installed CLIs…</span>
                 }
-              }
+              </div>
+              <ul class="how">
+                <li>
+                  <strong>Your own CLI.</strong> It runs in the terminal panel in the instance folder, with your login and your
+                  subscription. The app never installs it, signs in or changes its own settings.
+                </li>
+                <li>
+                  <strong>Project files.</strong> Before a start the app writes rules, ready-made tasks and the connection to its MCP server
+                  into the instance folder. Files you edited there are left alone.
+                </li>
+                <li>
+                  <strong>You decide.</strong> The AI changes nothing directly: it proposes change sets that you approve on the Changes
+                  page, and every applied change set can be undone.
+                </li>
+              </ul>
             </section>
           }
           @case ('goals') {
@@ -399,6 +430,107 @@ const ACCENTS: { color: string; name: string }[] = [
     .theme.active {
       border-color: var(--st-color-accent);
       background: var(--st-color-selection);
+    }
+    .agents {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: var(--st-space-2);
+    }
+    .agent {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--st-space-3);
+      min-width: 0;
+      padding: var(--st-space-3);
+      border: 1px solid var(--st-color-border);
+      border-radius: var(--st-radius);
+      background: var(--st-color-surface-2);
+      color: var(--st-color-fg);
+      font: inherit;
+      text-align: left;
+    }
+    button.agent {
+      cursor: pointer;
+    }
+    button.agent:hover {
+      border-color: var(--st-color-fg-muted);
+    }
+    .agent.active {
+      border-color: var(--st-color-accent);
+      background: var(--st-color-selection);
+      box-shadow: inset 0 0 0 1px var(--st-color-accent);
+    }
+    .agent.missing {
+      border-style: dashed;
+      background: transparent;
+    }
+    .agent.missing .logo {
+      opacity: 0.5;
+    }
+    .agent .logo {
+      font-size: 32px;
+      line-height: 1;
+    }
+    .agent .logo::before {
+      margin: 0;
+      vertical-align: top;
+    }
+    .agent .info {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      min-width: 0;
+    }
+    .agent .name {
+      display: flex;
+      align-items: center;
+      gap: var(--st-space-2);
+    }
+    .agent .path {
+      max-width: 100%;
+      overflow: hidden;
+      color: var(--st-color-fg-muted);
+      font-size: var(--st-font-size-small);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .agent .tag {
+      padding: 0 var(--st-space-2);
+      border-radius: 8px;
+      background: var(--st-color-accent);
+      color: var(--st-color-accent-fg);
+      font-size: var(--st-font-size-small);
+    }
+    .agent .muted-tag {
+      background: var(--st-color-surface);
+      color: var(--st-color-fg-muted);
+    }
+    .agent .link {
+      height: auto;
+      margin-top: var(--st-space-1);
+      padding: 0;
+      border: none;
+      background: none;
+      color: var(--st-color-accent);
+    }
+    .agent .link:hover {
+      text-decoration: underline;
+    }
+    .how {
+      display: flex;
+      flex-direction: column;
+      gap: var(--st-space-2);
+      margin: 0;
+      padding: var(--st-space-3) var(--st-space-3) var(--st-space-3) calc(var(--st-space-3) + 1.2em);
+      border-radius: var(--st-radius);
+      background: var(--st-color-surface-2);
+      color: var(--st-color-fg-muted);
+      font-size: var(--st-font-size-small);
+    }
+    .how strong {
+      color: var(--st-color-fg);
     }
     .accents {
       display: flex;

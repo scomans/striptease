@@ -16,6 +16,8 @@ export interface AgentAdapter {
   displayName: string;
   /** 'Claude', 'Codex', … (button labels) */
   shortName: string;
+  /** 'Anthropic', 'OpenAI', … */
+  vendor: string;
   installUrl: string;
   /** Path of the installed executable, or null. */
   find(): string | null;
