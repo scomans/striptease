@@ -1,14 +1,16 @@
 // tRPC router for Electron-specific, low-traffic calls (renderer ↔ main): dialogs,
 // app settings, instance list and themes. Backend work goes through the MessagePort RPC.
 import { initTRPC } from '@trpc/server';
+import { observable } from '@trpc/server/observable';
 import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { BrowserWindow, type OpenDialogOptions, app, dialog, shell } from 'electron';
 import { z } from 'zod';
 
-import type { StartMode, UiPrefs } from '../shared/app-api';
+import type { StartMode, UiPrefs, UpdateEvent } from '../shared/app-api';
 import type { Themes } from './protocols';
 import type { InstanceStore, SettingsStore } from './store';
+import type { Updater } from './updater';
 
 const t = initTRPC.create({ isServer: true });
 
@@ -18,6 +20,7 @@ export interface RouterDeps {
   instances: InstanceStore;
   settings: SettingsStore;
   themes: Themes;
+  updater: Updater;
   onReport(kind: 'selftest' | 'bench', report: unknown): Promise<void>;
 }
 
@@ -122,6 +125,20 @@ export function createRouter(deps: RouterDeps) {
 
     themes: t.router({
       list: t.procedure.query(() => deps.themes.list()),
+    }),
+
+    /** App updates from the GitHub releases: check, download (with progress), install and restart. */
+    updates: t.router({
+      check: t.procedure.mutation(() => deps.updater.check()),
+      download: t.procedure.subscription(() =>
+        observable<UpdateEvent>((emit) =>
+          deps.updater.download((event) => {
+            emit.next(event);
+            if (event.type !== 'progress') emit.complete();
+          }),
+        ),
+      ),
+      install: t.procedure.mutation(() => deps.updater.install()),
     }),
 
     report: t.procedure

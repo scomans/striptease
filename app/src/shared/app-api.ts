@@ -59,3 +59,6 @@ export interface ThemeInfo {
 
 /** Special start modes, selected by command-line flags. */
 export type StartMode = 'normal' | 'selftest' | 'bench';
+
+/** Progress of an app update download (`updates.download` subscription). */
+export type UpdateEvent = { type: 'progress'; percent: number } | { type: 'downloaded' } | { type: 'error'; message: string };

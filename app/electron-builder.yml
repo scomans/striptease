@@ -17,12 +17,21 @@ files:
   - '!node_modules'
 asarUnpack:
   - native/**
+# Update feed, written into app-update.yml: electron-updater reads latest.yml (Windows) and
+# latest-linux.yml straight from the newest GitHub release (see src/main/updater.ts).
+# The release workflow uploads them next to the installers.
+publish:
+  provider: github
+  owner: scomans
+  repo: striptease
 protocols:
   - name: Nexus Mods download link
     schemes:
       - nxm
 linux:
   icon: assets/icon.png
+  # No spaces: GitHub renames such assets, and the names in latest-linux.yml would no longer match.
+  artifactName: striptease-${version}-${arch}.${ext}
   category: Utility
   target:
     - AppImage
@@ -38,5 +47,6 @@ win:
   target:
     - nsis
 nsis:
+  artifactName: striptease-${version}-setup.${ext}
   oneClick: false
   allowToChangeInstallationDirectory: true

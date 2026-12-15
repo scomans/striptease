@@ -18,6 +18,7 @@ import type { McpInfo } from '../shared/backend-api';
 import { APP_SCHEME, Themes, handleProtocols, registerSchemes } from './protocols';
 import { createRouter } from './router';
 import { InstanceStore, SettingsStore, configDir } from './store';
+import { Updater } from './updater';
 
 const mode: StartMode = process.argv.includes('--selftest') ? 'selftest' : process.argv.includes('--bench') ? 'bench' : 'normal';
 const headless = mode !== 'normal';
@@ -59,7 +60,9 @@ if (firstNxm) pendingNxm.push(firstNxm);
 function nxmCommand(): string[] {
   // A packaged app is its own executable; in development Electron runs the app folder.
   // `process.defaultApp` marks the latter (`app.isPackaged` is true there too in Electron 45).
-  const base = process.defaultApp ? [process.execPath, app.getAppPath()] : [process.execPath];
+  // An AppImage runs from a temporary mount; the link must start the AppImage file itself.
+  const exe = process.env.APPIMAGE || process.execPath;
+  const base = process.defaultApp ? [process.execPath, app.getAppPath()] : [exe];
   return process.platform === 'linux' ? [...base, '--ozone-platform=x11'] : base;
 }
 
@@ -143,6 +146,8 @@ async function createWindow() {
       instances: new InstanceStore(),
       settings,
       themes,
+      // Development runs Electron on the app folder (`process.defaultApp`), which has no feed.
+      updater: new Updater(mode === 'normal' && !process.defaultApp),
       onReport: async (kind, report) => {
         const r = report as { instance?: string };
         const mcp =

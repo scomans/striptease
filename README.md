@@ -27,6 +27,20 @@ with an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
 - **AI**: change sets proposed by Claude and approved by you, mod summaries, categories and
   tags, FOMOD choices, crash and log analysis, an embedded terminal with Claude Code.
 
+## Install
+
+Linux (any distro, x86_64, glibc 2.39 or newer; no root needed): installs the AppImage of the
+latest release to `~/.local/share/striptease` and adds a launcher entry.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/scomans/striptease/main/install-linux.sh | bash
+```
+
+Uninstall with `… | bash -s -- --uninstall`; `--version <x.y.z>` installs a specific release.
+A `.deb` and the Windows installer are attached to each
+[release](https://github.com/scomans/striptease/releases). The app checks GitHub for new
+releases at start and offers to update itself.
+
 ## Layout
 
 | Path                                                      | Content                                                                             |

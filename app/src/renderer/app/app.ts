@@ -19,6 +19,7 @@ import {
 import type { StartMode } from '../../shared/app-api';
 import type { Executable, LaunchInfo, OpenResult } from '../../shared/backend-api';
 import { AiQuestions } from './changes/ai-questions';
+import { AppUpdate } from './shell/app-update';
 import { type BenchResult, BenchPage } from './shell/bench-page';
 import { ContextMenu, type MenuEntry } from './shell/context-menu';
 import { Dialogs } from './shell/dialogs';
@@ -172,6 +173,32 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
     @if (error()) {
       <div class="st-banner error">
         {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
+      </div>
+    }
+    @if (appUpdate.state(); as u) {
+      <div class="st-banner app-update" [class.offer]="u.kind !== 'failed'">
+        @switch (u.kind) {
+          @case ('available') {
+            Version {{ u.version }} is available.
+          }
+          @case ('downloading') {
+            Downloading version {{ u.version }}… {{ (u.percent * 100).toFixed(0) }} %
+          }
+          @case ('failed') {
+            Update to {{ u.version }} failed: {{ u.message }}
+          }
+        }
+        <span class="st-spacer"></span>
+        @if (u.kind !== 'downloading') {
+          <button
+            class="st-button primary"
+            title="Download the update, close the app and start the new version"
+            (click)="appUpdate.install()"
+          >
+            {{ u.kind === 'failed' ? 'Try again' : 'Update and restart' }}
+          </button>
+          <button class="st-button ghost" (click)="appUpdate.dismiss()">Later</button>
+        }
       </div>
     }
     @if (session() && ws.writeStatus()?.readOnly) {
@@ -330,6 +357,12 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
     .readonly {
       background: color-mix(in srgb, var(--st-color-warning) 22%, transparent);
     }
+    .app-update {
+      margin: var(--st-space-2);
+    }
+    .app-update.offer {
+      background: color-mix(in srgb, var(--st-color-accent) 22%, transparent);
+    }
     main {
       flex: 1;
       min-height: 0;
@@ -414,6 +447,7 @@ export class App {
   private readonly shortcuts = inject(Shortcuts);
   /** Polls the download queue and NXM link results (links from the browser). */
   readonly nexus = inject(Nexus);
+  readonly appUpdate = inject(AppUpdate);
   readonly mode = signal<StartMode | null>(null);
   readonly session = this.ws.session;
   readonly opening = signal('');
@@ -562,6 +596,7 @@ export class App {
   private async init() {
     const [info] = await Promise.all([this.trpc.appInfo.query(), this.themes.init()]);
     this.mode.set(info.mode);
+    if (info.mode === 'normal') void this.appUpdate.check();
     if (info.mode === 'selftest') await this.runSelftest(info.defaultInstance);
   }
 
