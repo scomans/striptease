@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>S.T.R.I.P.T.E.A.S.E. title card</title>
+<style>
+  :root {
+    --bg: #0b0b10;
+    --card: rgba(22, 20, 32, 0.78);
+    --line: rgba(190, 150, 255, 0.22);
+    --accent: #b98aff;
+    --accent2: #e3c8ff;
+    --text: #ece9f2;
+    --muted: #a7a2b5;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); }
+  body { font-family: "Noto Sans", sans-serif; color: var(--text); position: relative; }
+
+  .hero {
+    position: absolute; inset: 0 0 auto 0; height: 470px;
+    background: url(banner.jpg) center 42% / 1920px auto no-repeat;
+  }
+  .hero::after {
+    content: ""; position: absolute; inset: 0;
+    background:
+      linear-gradient(to bottom, rgba(11,11,16,0) 55%, var(--bg) 100%),
+      radial-gradient(ellipse at 50% 45%, rgba(11,11,16,0) 40%, rgba(11,11,16,0.55) 100%);
+  }
+  .glow {
+    position: absolute; left: 50%; top: 520px; width: 1500px; height: 700px; transform: translateX(-50%);
+    background: radial-gradient(ellipse at center, rgba(150, 90, 255, 0.16), rgba(0,0,0,0) 65%);
+  }
+
+  .tagline {
+    position: absolute; top: 452px; left: 0; right: 0; text-align: center;
+    font-family: "Noto Serif", serif; font-size: 25px; letter-spacing: 1.5px; color: var(--accent2);
+  }
+  .tagline b { color: #fff; font-weight: 700; }
+  .sub {
+    position: absolute; top: 494px; left: 0; right: 0; text-align: center;
+    font-size: 19px; color: var(--muted); letter-spacing: 0.5px;
+  }
+  .sub span { color: var(--accent); margin: 0 12px; }
+
+  .content { position: absolute; top: 556px; left: 64px; right: 64px; bottom: 76px; display: flex; gap: 48px; }
+
+  .features { flex: 0 0 900px; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 18px; }
+  .f {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 15px 18px 14px 18px; position: relative; overflow: hidden;
+  }
+  .f::before {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+    background: linear-gradient(to bottom, var(--accent), rgba(185,138,255,0.15));
+  }
+  .f h3 { font-size: 21px; font-weight: 700; display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .f h3 svg { width: 22px; height: 22px; stroke: var(--accent); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .f p { font-size: 16px; line-height: 1.5; color: var(--muted); }
+  .f p em { font-style: normal; color: var(--text); }
+
+  .shots { flex: 1; position: relative; }
+  .shot {
+    position: absolute; width: 760px; border-radius: 10px; overflow: hidden;
+    border: 1px solid rgba(200,170,255,0.35);
+    box-shadow: 0 30px 70px rgba(0,0,0,0.75), 0 0 0 1px rgba(0,0,0,0.6), 0 0 40px rgba(150,90,255,0.18);
+  }
+  .shot img { display: block; width: 100%; }
+  .shot .label {
+    position: absolute; left: 10px; top: 10px; font-size: 14px; font-weight: 700; letter-spacing: 0.5px;
+    background: rgba(11,11,16,0.85); border: 1px solid var(--line); color: var(--accent2);
+    padding: 4px 10px; border-radius: 6px;
+  }
+  .shot { width: 548px; }
+  .s1 { left: 0;     top: 0; }
+  .s2 { left: 148px; top: 53px; }
+  .s3 { left: 296px; top: 106px; }
+  .s1 img { filter: brightness(0.7); }
+  .s2 img { filter: brightness(0.85); }
+
+  .footer {
+    position: absolute; left: 64px; right: 64px; bottom: 24px; height: 36px;
+    display: flex; justify-content: center; align-items: center; gap: 14px;
+  }
+  .chip {
+    font-size: 15px; padding: 6px 14px; border-radius: 999px;
+    background: rgba(185,138,255,0.1); border: 1px solid var(--line); color: var(--accent2);
+  }
+
+  /* Compact variant (#compact): laid out at 1424x890, rendered at 75 % zoom to 1068x668. */
+  html.compact, html.compact body { width: 1424px; height: 890px; }
+  .compact .hero { height: 360px; background-size: 1424px auto; background-position: center 38%; }
+  .compact .glow { top: 400px; width: 1100px; height: 520px; }
+  .compact .tagline { top: 334px; font-size: 24px; }
+  .compact .sub { top: 372px; font-size: 17px; }
+  .compact .content { top: 418px; left: 40px; right: 40px; bottom: 60px; gap: 32px; }
+  .compact .features { flex-basis: 680px; gap: 12px; }
+  .compact .f { padding: 12px 16px; }
+  .compact .f h3 { font-size: 19px; margin-bottom: 4px; }
+  .compact .f p { font-size: 15px; line-height: 1.42; }
+  .compact .shot { width: 440px; }
+  .compact .s2 { left: 96px; top: 68px; }
+  .compact .s3 { left: 192px; top: 136px; }
+  .compact .shot .label { font-size: 13px; }
+  .compact .footer { left: 40px; right: 40px; bottom: 14px; gap: 10px; }
+  .compact .chip { font-size: 14px; padding: 5px 12px; }
+</style>
+</head>
+<body>
+  <script>if (location.hash === '#compact') document.documentElement.classList.add('compact');</script>
+  <div class="hero"></div>
+  <div class="glow"></div>
+
+  <div class="tagline">The <b>AI-assisted</b> mod manager for Skyrim</div>
+  <div class="sub">Skyrim SE / AE &amp; VR<span>✦</span>Windows &amp; Linux<span>✦</span>Uses your existing MO2 instances, no migration</div>
+
+  <div class="content">
+    <div class="features">
+      <div class="f">
+        <h3><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Mods &amp; plugins</h3>
+        <p>Profiles, separators, <em>conflict tree</em>, overwrite rules, <em>LOOT</em> sorting, ESL doctor, pinned plugins.</p>
+      </div>
+      <div class="f">
+        <h3><svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6c0 2.5 1.5 3.8 2.5 5h7c1-1.2 2.5-2.5 2.5-5a6 6 0 0 0-6-6zM9 18h6M10 21h4"/></svg>AI that asks first</h3>
+        <p>Your AI CLI proposes <em>change sets</em>, you approve, <em>undo</em> any time. Claude Code, Codex, Gemini, opencode.</p>
+      </div>
+      <div class="f">
+        <h3><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Installer &amp; Nexus</h3>
+        <p><em>FOMOD wizard</em>, BAIN, NXM links, download queue, update checks rated by risk, endorsements.</p>
+      </div>
+      <div class="f">
+        <h3><svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg>Analysis</h3>
+        <p><em>SKSE compatibility</em>, crash &amp; freeze reports, broken NIF/DDS, missing masters, per-mod findings.</p>
+      </div>
+      <div class="f">
+        <h3><svg viewBox="0 0 24 24"><path d="M3 7l6-3 6 3 6-3v13l-6 3-6-3-6 3z"/><path d="M9 4v13M15 7v13"/></svg>World heatmap</h3>
+        <p>See <em>how many mods touch each cell</em>, browse saves, BSAs and the virtual data tree.</p>
+      </div>
+      <div class="f">
+        <h3><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg>Tools in their own overlay</h3>
+        <p>xEdit, Pandora, xLODGen, Synthesis, BodySlide, with <em>record diffs</em> and log evaluation.</p>
+      </div>
+    </div>
+
+    <div class="shots">
+      <div class="shot s1"><img src="../screenshots/overview.png"><div class="label">Overview</div></div>
+      <div class="shot s2"><img src="../screenshots/plugins.png"><div class="label">Plugins</div></div>
+      <div class="shot s3"><img src="../screenshots/world.png"><div class="label">World</div></div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span class="chip">Everything over MCP</span>
+    <span class="chip">Reviewable change sets with undo</span>
+    <span class="chip">usvfs on Windows · overlayfs + Proton on Linux</span>
+    <span class="chip">Tested on 1,400 mods · 175,000 files</span>
+  </div>
+</body>
+</html>

@@ -1,0 +1,132 @@
+[center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/assets/title-card.png[/img]
+
+[size=4][color=#e3c8ff][b]S[/b]kyrim [b]T[/b]ool for [b]R[/b]esolving [b]I[/b]ncompatibilities, [b]P[/b]lugins, [b]T[/b]idying, [b]E[/b]nhancing & [b]A[/b]utomatically [b]S[/b]orting [b]E[/b]verything[/color][/size]
+
+[size=3]An [b]AI-assisted mod manager[/b] for [b]Skyrim SE / AE[/b] and [b]Skyrim VR[/b], for [b]Windows and Linux[/b].
+It opens your [b]existing Mod Organizer 2 instances[/b] as they are: no migration, no import.[/size]
+
+[url=https://github.com/scomans/striptease][b]GitHub[/b][/url]  ✦  [url=https://github.com/scomans/striptease/releases][b]Releases[/b][/url]  ✦  [url=https://github.com/scomans/striptease/issues][b]Report a bug[/b][/url][/center]
+
+[center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/nexus/header-about.png[/img][/center]
+
+S.T.R.I.P.T.E.A.S.E. is a mod manager in the spirit of Mod Organizer 2, with an Electron UI and a Rust backend. It reads and writes the MO2 instance format, so your mods, profiles, separators and load order stay where they are, and you can switch back to MO2 at any time.
+
+It is built for large setups: it was developed and measured on a real load order with about [b]1,400 active mods, 1,380 plugins and 175,000 files[/b]. A profile with that many mods opens in about a third of a second.
+
+[list]
+[*][b]Windows[/b]: the virtual file system is usvfs, as in MO2.
+[*][b]Linux[/b]: hardlink staging plus an overlayfs mount in a user namespace, started through Proton via a Steam compatibility tool. No root needed.
+[/list]
+
+[center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/nexus/header-features.png[/img][/center]
+
+[size=3][color=#b98aff][b]✦ Mods and plugins[/b][/color][/size]
+[list]
+[*]Editable mod and plugin lists, profiles, nested separators
+[*]Conflict tree with winning and losing files, overwrite rules
+[*][b]LOOT[/b] sorting and user rules, pinned plugins
+[*]ESL doctor: which plugins can be flagged light, ESL slot counter
+[*]Missing and late masters, with a warning before the game would crash
+[/list]
+
+[size=3][color=#b98aff][b]✦ Installer and Nexus Mods[/b][/color][/size]
+[list]
+[*]Archive and [b]FOMOD[/b] installation with a wizard, BAIN detection
+[*]NXM links ("Mod Manager Download"), download queue and downloads panel
+[*]Update checks for Nexus and GitHub, [b]rated by risk[/b]
+[*]Endorsements, tool installs
+[/list]
+
+[size=3][color=#b98aff][b]✦ Analysis[/b][/color][/size]
+[list]
+[*][b]SKSE plugin compatibility[/b]: which DLLs will not load on your game version, and why
+[*]Crash log and freeze reports
+[*]Damaged NIF and DDS files
+[*]Load order watch and per-mod findings
+[*][b]World heatmap[/b]: how many mods change each cell of the map
+[*]Save games with missing mods, BSA/BA2 archives with searchable contents
+[/list]
+
+[size=3][color=#b98aff][b]✦ Tools[/b][/color][/size]
+[list]
+[*]Adapters for xEdit, Pandora, xLODGen, Synthesis, BodySlide and others
+[*]Every tool runs in its own overlay, with its output captured into a mod
+[*]Record conflicts and tool logs are evaluated for you
+[*]Field-level record diffs through a Mutagen helper
+[/list]
+
+[center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/nexus/divider.png[/img][/center]
+
+[center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/nexus/header-ai.png[/img][/center]
+
+The AI features are [b]optional[/b]. The manager works fully without them.
+
+If you have an AI command line tool installed, S.T.R.I.P.T.E.A.S.E. runs it in an embedded terminal and gives it access to your setup over [b]MCP[/b]. Supported are [b]Claude Code[/b] (the default), [b]Codex[/b], [b]Gemini CLI[/b] and [b]opencode[/b]. You use your own account with them; the manager itself does not call any AI service.
+
+[list]
+[*][b]The AI asks first.[/b] Every change it wants to make arrives as a [b]change set[/b] that you review and approve. Every applied change set can be undone.
+[*]Sort new mods into the right separator, and check them for mods they replace or conflict with
+[*]Summaries, categories and tags for your mods
+[*]Help with FOMOD choices
+[*]Crash log and tool log analysis in plain language
+[/list]
+
+[center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/nexus/header-screenshots.png[/img][/center]
+
+[center][size=2]More in the Images tab. Click an image for full size.[/size]
+
+[url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/overview.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/overview.png[/img][/url]
+[b]Overview[/b]: what needs attention, with counts that link to the pages
+
+[url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/mods.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/mods.png[/img][/url]
+[b]Mods[/b]: conflict arrows, FOMOD marks, categories, details of the selected mod
+
+[url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/plugins.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/plugins.png[/img][/url]
+[b]Plugins[/b]: load order, record conflicts, ESL slots, missing masters, LOOT
+
+[url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/skse.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/skse.png[/img][/url]
+[b]SKSE[/b]: which SKSE plugins will not load on the installed game, and why
+
+[url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/world.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/world.png[/img][/url]
+[b]World[/b]: heatmap of how many mods change each cell[/center]
+
+[center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/nexus/header-installation.png[/img][/center]
+
+[size=3][color=#b98aff][b]✦ Windows[/b][/color][/size]
+Download the installer from the Files tab (or from [url=https://github.com/scomans/striptease/releases]GitHub Releases[/url]) and run it.
+
+[size=3][color=#b98aff][b]✦ Linux[/b][/color][/size]
+Any distribution, x86_64, glibc 2.39 or newer. No root needed. In a terminal:
+[code]curl -fsSL https://raw.githubusercontent.com/scomans/striptease/main/install-linux.sh | bash[/code]
+This installs the AppImage to ~/.local/share/striptease and adds a launcher entry. A .deb package is also available in the Files tab.
+Uninstall with [b]… | bash -s -- --uninstall[/b].
+
+[size=3][color=#b98aff][b]✦ First start[/b][/color][/size]
+[list=1]
+[*]Choose your MO2 instance folder (the one with ModOrganizer.ini).
+[*]Optional: enter your personal Nexus API key for update checks and downloads.
+[*]Optional: install an AI CLI (Claude Code, Codex, Gemini CLI or opencode) to use the AI features.
+[/list]
+
+The app checks for new versions at start and offers to update itself.
+
+[center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/nexus/header-before-you-start.png[/img][/center]
+
+[list]
+[*][color=#ff9f7a][b]Back up your instance[/b][/color] (mods/, profiles/, ModOrganizer.ini, plugins.txt) before you open it. S.T.R.I.P.T.E.A.S.E. writes the MO2 files in place.
+[*]Read AI proposals before you apply them. AI suggestions can be wrong, even though every change can be undone.
+[*]This project was developed with the help of an AI coding assistant (Claude Code). Please report anything that looks wrong.
+[*]The software is provided as is, without warranty. License: [url=https://github.com/scomans/striptease/blob/main/LICENSE]GPL-3.0-or-later[/url], source code on [url=https://github.com/scomans/striptease]GitHub[/url].
+[/list]
+
+[center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/nexus/header-credits.png[/img][/center]
+
+[list]
+[*][b]PapaQuillish[/b]: [url=https://www.nexusmods.com/skyrimspecialedition/mods/201313]MO2 Improved – Overall AIO QOL Plugin[/url] inspired many of the quality-of-life features (nested separators, mod groups, focus mode, hover cards, download tags, SKSE log viewer and more). Only ideas are reused, no code or assets.
+[*]The [b]Mod Organizer 2[/b] team and contributors: instance format, usvfs, overall design.
+[*][b]LOOT[/b] for the masterlist and sorting.
+[*][b]MO2-LINT[/b]: model for the Steam compatibility tool.
+[/list]
+
+[center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/nexus/divider.png[/img]
+[size=2][color=#a7a2b5]Not affiliated with Mod Organizer 2, Bethesda or Nexus Mods.[/color][/size][/center]

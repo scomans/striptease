@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nexus page images</title>
+<!--
+  Source of the section headers and dividers of the Nexus mod page.
+  Every element with data-out is rendered to docs/nexus/<data-out>.png on a transparent background.
+-->
+<style>
+  :root { --accent: #b98aff; --accent2: #e3c8ff; --line: rgba(190, 150, 255, 0.55); }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; width: 1000px; }
+  body { font-family: "Noto Sans", sans-serif; }
+
+  .header {
+    width: 1000px; height: 110px; position: relative;
+    display: flex; align-items: center; justify-content: center; gap: 26px;
+  }
+  .header::before {
+    content: ""; position: absolute; left: 120px; right: 120px; top: 14px; bottom: 14px;
+    background: radial-gradient(ellipse at center, rgba(150, 90, 255, 0.28), rgba(150, 90, 255, 0) 70%);
+  }
+  .header .rule { flex: 1; height: 2px; position: relative; }
+  .header .rule.l { background: linear-gradient(to right, rgba(185,138,255,0), var(--line)); margin-left: 40px; }
+  .header .rule.r { background: linear-gradient(to left, rgba(185,138,255,0), var(--line)); margin-right: 40px; }
+  .header .rule::after {
+    content: ""; position: absolute; top: -5px; width: 10px; height: 10px; transform: rotate(45deg);
+    border: 2px solid var(--accent); background: #15111f;
+  }
+  .header .rule.l::after { right: -6px; }
+  .header .rule.r::after { left: -6px; }
+  .header h2 {
+    position: relative; font-family: "Noto Serif", serif; font-weight: 700; font-size: 40px;
+    letter-spacing: 9px; text-transform: uppercase; padding-left: 9px;
+    background: linear-gradient(to bottom, #ffffff 15%, #cdb6f0 60%, #8f6cc4);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(0 2px 2px rgba(0,0,0,0.9)) drop-shadow(0 0 14px rgba(160, 100, 255, 0.45));
+  }
+
+  .divider { width: 1000px; height: 40px; display: flex; align-items: center; justify-content: center; gap: 14px; }
+  .divider .rule { width: 380px; height: 1px; }
+  .divider .rule.l { background: linear-gradient(to right, rgba(185,138,255,0), var(--line)); }
+  .divider .rule.r { background: linear-gradient(to left, rgba(185,138,255,0), var(--line)); }
+  .divider .gem { width: 12px; height: 12px; transform: rotate(45deg); background: var(--accent); box-shadow: 0 0 12px rgba(185,138,255,0.9); }
+  .divider .dot { width: 6px; height: 6px; transform: rotate(45deg); border: 1px solid var(--accent); }
+
+  .stack > * + * { margin-top: 20px; }
+</style>
+</head>
+<body>
+  <div class="stack">
+    <div class="header" data-out="header-about"><div class="rule l"></div><h2>About</h2><div class="rule r"></div></div>
+    <div class="header" data-out="header-features"><div class="rule l"></div><h2>Features</h2><div class="rule r"></div></div>
+    <div class="header" data-out="header-ai"><div class="rule l"></div><h2>AI Assistant</h2><div class="rule r"></div></div>
+    <div class="header" data-out="header-screenshots"><div class="rule l"></div><h2>Screenshots</h2><div class="rule r"></div></div>
+    <div class="header" data-out="header-installation"><div class="rule l"></div><h2>Installation</h2><div class="rule r"></div></div>
+    <div class="header" data-out="header-before-you-start"><div class="rule l"></div><h2>Before you start</h2><div class="rule r"></div></div>
+    <div class="header" data-out="header-credits"><div class="rule l"></div><h2>Credits</h2><div class="rule r"></div></div>
+    <div class="divider" data-out="divider"><div class="rule l"></div><div class="dot"></div><div class="gem"></div><div class="dot"></div><div class="rule r"></div></div>
+  </div>
+</body>
+</html>
