@@ -67,6 +67,8 @@ export interface InstallDialogData {
   names: string[];
   /** Reinstall: the mod's name, fixed mode `replace`. */
   reinstall?: string;
+  /** The user chose the list position (dropped at a spot): Claude sorting starts off. */
+  placed?: boolean;
 }
 
 export interface InstallChoice {
@@ -343,7 +345,7 @@ export class InstallDialog {
   readonly enable = signal(localStorage.getItem(ENABLE_KEY) === '1');
   readonly plugins = signal(localStorage.getItem(PLUGINS_KEY) === '1');
   readonly lootPlace = signal(localStorage.getItem(LOOT_PLACE_KEY) !== '0');
-  readonly claudePlace = signal(localStorage.getItem(CLAUDE_PLACE_KEY) === '1');
+  readonly claudePlace = signal(!this.data.placed && localStorage.getItem(CLAUDE_PLACE_KEY) === '1');
   /** Claude Code is installed (not known yet counts as installed; the terminal says otherwise). */
   readonly cliFound = computed(() => this.ws.cli()?.found !== false);
   /** New unless the name exists; then replace or merge. */
@@ -384,7 +386,8 @@ export class InstallDialog {
     const mode = this.effectiveMode();
     const claudeShown = mode === 'new' && this.cliFound();
     if (mode === 'new') localStorage.setItem(ENABLE_KEY, this.enable() ? '1' : '0');
-    if (claudeShown) localStorage.setItem(CLAUDE_PLACE_KEY, this.claudePlace() ? '1' : '0');
+    // A placed install's choice is not the default for unplaced ones.
+    if (claudeShown && !this.data.placed) localStorage.setItem(CLAUDE_PLACE_KEY, this.claudePlace() ? '1' : '0');
     const pluginsShown = mode !== 'new' || this.enable();
     if (pluginsShown) {
       localStorage.setItem(PLUGINS_KEY, this.plugins() ? '1' : '0');
@@ -1423,7 +1426,12 @@ export class Installer {
       return undefined;
     }
     const names = await api.modNames(h);
-    const choice = await this.dialogs.open<InstallChoice, InstallDialogData>(InstallDialog, { info, names, reinstall });
+    const choice = await this.dialogs.open<InstallChoice, InstallDialogData>(InstallDialog, {
+      info,
+      names,
+      reinstall,
+      placed: place.target !== undefined || place.into !== undefined,
+    });
     if (!choice) return undefined;
     // Download tags linked to a separator place new mods there (and may enable them).
     let tagEnable = false;
