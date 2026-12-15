@@ -10,16 +10,13 @@
 //   as the instance is writable again (PLAN 4.4).
 // - Questions (`ask_user`) and decisions are delivered to MCP tool calls that wait for
 //   them; the UI learns about news through a long poll (`waitEvents`, see events.ts).
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-
 import type { AiState, Autonomy, ChangeSet, LootRules, OpenResult, Question } from '../../shared/backend-api';
 import { editSeqOf, instanceKey as key, markEdited, publish, seq } from '../events';
 import { masterlistFiles } from '../masterlist';
 import { fetchUpdates } from '../nexus';
 import { native } from '../native';
-import { configDir, writeAtomic } from '../paths';
 import { edited, isVr, mcpSession } from '../sessions';
+import { readAiSettings, updateAiSettings } from './settings';
 
 const DEFAULT_AUTONOMY: Autonomy = { level: 'propose', maxSize: 5 };
 /** The stdio bridge gives up on a request after 600 s; waiting tools stay below. */
@@ -67,31 +64,18 @@ export function cancelApply(dir: string, id: number): boolean {
 
 // ----- autonomy ----------------------------------------------------------------------------
 
-const settingsFile = () => join(configDir(), 'ai.json');
-
-function readSettings(): { instances: Record<string, Autonomy> } {
-  try {
-    const v = JSON.parse(readFileSync(settingsFile(), 'utf8')) as { instances?: Record<string, Autonomy> };
-    return { instances: v.instances ?? {} };
-  } catch {
-    return { instances: {} };
-  }
-}
-
 export function autonomy(dir: string): Autonomy {
-  const a = readSettings().instances[key(dir)];
+  const a = readAiSettings().instances[key(dir)];
   if (!a || (a.level !== 'propose' && a.level !== 'small')) return { ...DEFAULT_AUTONOMY };
   return { level: a.level, maxSize: Math.min(Math.max(Math.round(a.maxSize) || 1, 1), 50) };
 }
 
 export function setAutonomy(dir: string, value: Autonomy): Autonomy {
-  const s = readSettings();
   const clean: Autonomy = {
     level: value.level === 'small' ? 'small' : 'propose',
     maxSize: Math.min(Math.max(Math.round(value.maxSize) || 1, 1), 50),
   };
-  s.instances[key(dir)] = clean;
-  writeAtomic(settingsFile(), JSON.stringify(s, null, 2) + '\n');
+  updateAiSettings((s) => (s.instances[key(dir)] = clean));
   publish();
   return clean;
 }

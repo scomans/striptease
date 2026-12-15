@@ -1,7 +1,7 @@
 // Mod updates from Nexus (PLAN Phase 6, 4.6.9): check, the deterministic assessment per
 // mod (candidate file, changelog since the installed version, warning signs, risk, the
 // link to the SKSE analysis), ignore / fix versions, and updating selected mods as one
-// change set (downloads first, old folders to the trash, undoable). "Plan with Claude"
+// change set (downloads first, old folders to the trash, undoable). "Plan with <AI CLI>"
 // hands the judgement to the AI CLI (/update-mods), which proposes a change set.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 
@@ -70,7 +70,9 @@ const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check 
       </button>
       <span class="muted small">{{ summary() }}</span>
       <span class="st-spacer"></span>
-      <button class="st-button st-claude" [disabled]="!mods().length" (click)="ws.runInTerminal('/update-mods')">Plan with Claude</button>
+      <button class="st-button st-ai" [disabled]="!mods().length" (click)="ws.runInTerminal({ task: 'update-mods' })">
+        Plan with {{ ws.agentName() }}
+      </button>
       <button class="st-button primary" [disabled]="!selected().size || readOnly() || busy()" (click)="updateSelected()">
         Update {{ selected().size || '' }} selected
       </button>

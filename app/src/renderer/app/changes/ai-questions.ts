@@ -31,8 +31,8 @@ interface QuestionData {
   selector: 'st-question-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <form class="st-dialog question" role="dialog" aria-label="Claude asks" (submit)="$event.preventDefault(); send(text())">
-      <span class="who st-claude">Claude asks</span>
+    <form class="st-dialog question" role="dialog" [attr.aria-label]="name() + ' asks'" (submit)="$event.preventDefault(); send(text())">
+      <span class="who st-ai">{{ name() }} asks</span>
       <p class="text">{{ q.question }}</p>
       @if (q.context) {
         <p class="muted small">{{ q.context }}</p>
@@ -60,7 +60,13 @@ interface QuestionData {
         </div>
       }
       <div class="buttons">
-        <button type="button" class="st-button ghost" title="Tell Claude you will not answer" [disabled]="sending()" (click)="send(null)">
+        <button
+          type="button"
+          class="st-button ghost"
+          [title]="'Tell ' + name() + ' you will not answer'"
+          [disabled]="sending()"
+          (click)="send(null)"
+        >
           Don't answer
         </button>
         <span class="st-spacer"></span>
@@ -119,6 +125,8 @@ export class QuestionDialog {
   readonly ref = inject<DialogRef<'answered' | 'later'>>(DialogRef);
   private readonly data = inject<QuestionData>(DIALOG_DATA);
   readonly q = this.data.question;
+  /** The selected AI CLI's short name. */
+  readonly name = inject(Workspace).agentName;
   readonly text = signal('');
   readonly sending = signal(false);
   private readonly field = viewChild<ElementRef<HTMLInputElement>>('field');
@@ -146,7 +154,7 @@ export class QuestionDialog {
   template: `
     @for (q of later(); track q.id) {
       <div class="st-banner ask">
-        <strong class="who st-claude">Claude asks</strong>
+        <strong class="who st-ai">{{ ws.agentName() }} asks</strong>
         <span class="text" [title]="q.question">{{ q.question }}</span>
         <button class="st-button primary" (click)="show(q)">Answer…</button>
       </div>
@@ -174,7 +182,7 @@ export class QuestionDialog {
   `,
 })
 export class AiQuestions {
-  private readonly ws = inject(Workspace);
+  readonly ws = inject(Workspace);
   private readonly backend = inject(Backend);
   private readonly dialog = inject(Dialog);
   readonly questions = computed(() => (this.ws.ai()?.questions ?? []).filter((q) => q.status === 'open'));

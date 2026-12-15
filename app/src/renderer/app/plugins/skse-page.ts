@@ -49,10 +49,10 @@ const STATE_ORDER: SkseState[] = [
         ><input type="checkbox" [checked]="problemsOnly()" (change)="problemsOnly.set($any($event.target).checked)" /> Only problems</label
       >
       <button
-        class="st-button primary st-claude"
-        (click)="ws.runInTerminal('/check-after-update' + (target() === 'next' || target() === 'none' ? '' : ' ' + target()))"
+        class="st-button primary st-ai"
+        (click)="ws.runInTerminal({ task: 'check-after-update', args: target() === 'next' || target() === 'none' ? [] : [target()] })"
       >
-        Check with Claude
+        Check with {{ ws.agentName() }}
       </button>
     </div>
     @if (error()) {

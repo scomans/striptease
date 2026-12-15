@@ -158,11 +158,13 @@ interface MenuState {
       <span class="muted count">{{ visibleLabel() }}</span>
       <span class="st-spacer"></span>
       <button
-        class="st-button ghost st-claude"
-        title="Opens the terminal: Claude Code proposes a better mod priority as a change set (/sort-mods). You approve it on the Changes page."
-        (click)="ws.runInTerminal('/sort-mods')"
+        class="st-button ghost st-ai"
+        [title]="
+          'Opens the terminal: ' + ws.agentName() + ' proposes a better mod priority as a change set. You approve it on the Changes page.'
+        "
+        (click)="ws.runInTerminal({ task: 'sort-mods' })"
       >
-        Sort with Claude
+        Sort with {{ ws.agentName() }}
       </button>
       <button
         class="st-button"
@@ -1064,16 +1066,16 @@ export class ModListPage implements AfterViewInit {
       .map((r) => r.name);
   }
 
-  /** Lets Claude Code sort the selected mods into the list (one change set). */
-  claudePlace(indices: number[]) {
+  /** Lets the AI CLI sort the selected mods into the list (one change set). */
+  aiPlace(indices: number[]) {
     const names = this.placeable(indices);
-    if (names.length) void this.ws.runInTerminal('/place-new-mods ' + names.map((n) => `"${n}"`).join(' '));
+    if (names.length) void this.ws.runInTerminal({ task: 'place-new-mods', args: names });
   }
 
-  /** Lets Claude Code suggest categories and tags for the selected mods (one change set). */
-  claudeLabel(indices: number[]) {
+  /** Lets the AI CLI suggest categories and tags for the selected mods (one change set). */
+  aiLabel(indices: number[]) {
     const names = this.placeable(indices);
-    if (names.length) void this.ws.runInTerminal('/label-mods ' + names.map((n) => `"${n}"`).join(' '));
+    if (names.length) void this.ws.runInTerminal({ task: 'label-mods', args: names });
   }
 
   async remove(indices: number[]) {
@@ -1334,6 +1336,7 @@ export class ModListPage implements AfterViewInit {
   menuEntries(m: MenuState): MenuEntry[] {
     const n = m.indices.length;
     const many = n > 1 ? ` (${n})` : '';
+    const ai = this.ws.agentName();
     const ro = this.readOnly();
     const row = m.row;
     const mod = !row.separator && row.state !== 'Unmanaged';
@@ -1352,19 +1355,17 @@ export class ModListPage implements AfterViewInit {
       e('info', 'Information…', () => this.openInfo(row), { kbd: k('info'), hidden: row.separator || n !== 1 }),
       e('categories', `Categories…${many}`, () => this.openCategories(m.indices), { disabled: ro, hidden: !mod && n === 1 }),
       e('move', 'Move to…', () => this.moveTo(m.indices), { disabled: ro || !this.canMove(), kbd: 'separator, group, priority' }),
-      e('claudePlace', `Sort in with Claude${many}`, () => this.claudePlace(m.indices), {
-        claude: true,
-        disabled: ro || this.ws.cli()?.found === false,
+      e('claudePlace', `Sort in with ${ai}${many}`, () => this.aiPlace(m.indices), {
+        ai: true,
+        disabled: ro || this.ws.agent()?.found === false,
         hidden: !this.placeable(m.indices).length,
-        title:
-          'Opens the terminal: Claude Code proposes the separator and priority for these mods (by their file conflicts) and checks whether they replace or clash with installed mods (Nexus page, conflicts), as one change set (/place-new-mods). You approve it on the Changes page.',
+        title: `Opens the terminal: ${ai} proposes the separator and priority for these mods (by their file conflicts) and checks whether they replace or clash with installed mods (Nexus page, conflicts), as one change set. You approve it on the Changes page.`,
       }),
-      e('claudeLabel', `Label with Claude${many}`, () => this.claudeLabel(m.indices), {
-        claude: true,
-        disabled: ro || this.ws.cli()?.found === false,
+      e('claudeLabel', `Label with ${ai}${many}`, () => this.aiLabel(m.indices), {
+        ai: true,
+        disabled: ro || this.ws.agent()?.found === false,
         hidden: !this.placeable(m.indices).length,
-        title:
-          'Opens the terminal: Claude Code suggests categories and tags for these mods as a change set (/label-mods). It only adds; you approve it on the Changes page.',
+        title: `Opens the terminal: ${ai} suggests categories and tags for these mods as a change set. It only adds; you approve it on the Changes page.`,
       }),
       e('pin', row.pinned ? 'Unpin' : 'Pin', () => this.togglePin(row), { kbd: k('pin') }),
       e('focus', 'Focus on selection', () => this.focusOn(m.indices), { kbd: k('focus') }),

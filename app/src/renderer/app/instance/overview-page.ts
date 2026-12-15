@@ -1,6 +1,6 @@
 // Dashboard of the opened profile (PLAN 4.6.10): a summary strip, a "needs attention" list
 // that turns the analysis into next steps, mod states with counts (click → filtered mod
-// list), then the detail cards (plugins, SKSE, LOOT, overwrite, system, Claude Code).
+// list), then the detail cards (plugins, SKSE, LOOT, overwrite, system, AI CLI).
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
 import { type MasterlistStatus, ModFlag, type SystemStatus, type Whiteout, flagCount } from '../../../shared/backend-api';
@@ -39,8 +39,8 @@ const TILES: StateTile[] = [
   { flag: ModFlag.Unused, label: 'Unused', hint: 'Active, but no file wins', tone: 'muted' },
   { flag: ModFlag.HasNotes, label: 'With notes', hint: 'Notes in MO2 or here', tone: 'muted' },
   { flag: ModFlag.HasTags, label: 'With tags', hint: 'Tagged in the knowledge base', tone: 'muted' },
-  { flag: ModFlag.NoSummary, label: 'No summary', hint: 'Ask Claude: /summarize-mods', tone: 'muted' },
-  { flag: ModFlag.NoCategory, label: 'No category', hint: 'Ask Claude: /label-mods', tone: 'muted' },
+  { flag: ModFlag.NoSummary, label: 'No summary', hint: 'Ask the AI CLI: summarize-mods', tone: 'muted' },
+  { flag: ModFlag.NoCategory, label: 'No category', hint: 'Ask the AI CLI: label-mods', tone: 'muted' },
 ];
 
 const EXPLORE: { page: Page; label: string; hint: string }[] = [
@@ -181,7 +181,9 @@ const EXPLORE: { page: Page; label: string; hint: string }[] = [
             </dl>
             <div class="actions">
               <button class="st-button" (click)="ws.page.set('plugins')">Plugin list</button>
-              <button class="st-button st-claude" (click)="ws.runInTerminal('/check-load-order')">Check with Claude</button>
+              <button class="st-button st-ai" (click)="ws.runInTerminal({ task: 'check-load-order' })">
+                Check with {{ ws.agentName() }}
+              </button>
             </div>
           </div>
 
@@ -227,8 +229,8 @@ const EXPLORE: { page: Page; label: string; hint: string }[] = [
               @if (a.skse.updatePending) {
                 <button
                   class="st-button primary"
-                  title="Steam has a game update waiting. Opens the terminal and runs /check-after-update in Claude Code"
-                  (click)="ws.runInTerminal('/check-after-update')"
+                  [title]="'Steam has a game update waiting. Opens the terminal and has ' + ws.agentName() + ' check the SKSE plugins'"
+                  (click)="ws.runInTerminal({ task: 'check-after-update' })"
                 >
                   Check before the Skyrim update
                 </button>
@@ -313,24 +315,26 @@ const EXPLORE: { page: Page; label: string; hint: string }[] = [
           }
 
           <div class="st-card card">
-            <h2 class="st-claude">Claude Code</h2>
-            @if (ws.cli(); as cli) {
+            <h2 class="st-ai">{{ ws.agent()?.displayName ?? 'AI CLI' }}</h2>
+            @if (ws.agent(); as cli) {
               @if (cli.found) {
                 <p class="muted small">
                   Found: <span class="mono">{{ cli.path }}</span>
                 </p>
                 <p class="small">
-                  The terminal starts in the instance folder. <span class="mono">.mcp.json</span> and
-                  <span class="mono">.claude/</span> there connect Claude Code to this app (read-only tools in this version).
+                  The terminal starts in the instance folder. The project files the app writes there connect
+                  {{ cli.displayName }} to this app. Pick another AI CLI in the settings.
                 </p>
               } @else {
-                <p>Claude Code is not installed. The app only starts an installed CLI; it never installs or signs in.</p>
+                <p>{{ cli.displayName }} is not installed. The app only starts an installed CLI; it never installs or signs in.</p>
                 <button class="st-button" (click)="openExternal(cli.installUrl)">Installation guide</button>
               }
             }
             <div class="actions">
               <button class="st-button" (click)="ws.runInTerminal()">Open terminal</button>
-              <button class="st-button st-claude" [disabled]="!ws.cli()?.found" (click)="ws.runInTerminal('')">Start Claude Code</button>
+              <button class="st-button st-ai" [disabled]="!ws.agent()?.found" (click)="ws.runInTerminal(null)">
+                Start {{ ws.agent()?.displayName ?? 'the AI CLI' }}
+              </button>
             </div>
           </div>
         </section>
@@ -709,8 +713,8 @@ export class OverviewPage {
         tone: 'warning',
         title: 'Skyrim update waiting in Steam',
         detail: 'Check the SKSE plugins before the game updates.',
-        action: 'Check with Claude',
-        run: () => this.ws.runInTerminal('/check-after-update'),
+        action: `Check with ${this.ws.agentName()}`,
+        run: () => this.ws.runInTerminal({ task: 'check-after-update' }),
       });
     }
     if (a.loot.ok && (a.loot.errors || a.loot.dirty)) {
@@ -736,7 +740,7 @@ export class OverviewPage {
     if (open) {
       out.push({
         tone: 'info',
-        title: `${open} open proposal(s) from Claude`,
+        title: `${open} open proposal(s) from ${this.ws.agentName()}`,
         detail: 'Change sets waiting for your decision.',
         action: 'Changes',
         run: go('changes'),
@@ -790,10 +794,10 @@ export class OverviewPage {
 
   private async load(handle: number, analyzed: boolean) {
     const b = await this.backend.ready;
-    const [masterlist, system, cli] = await Promise.all([b.masterlistStatus(this.vr()), b.systemStatus(), b.cliStatus()]);
+    const [masterlist, system, agents] = await Promise.all([b.masterlistStatus(this.vr()), b.systemStatus(), b.agents()]);
     this.masterlist.set(masterlist);
     this.system.set(system);
-    this.ws.cli.set(cli);
+    this.ws.agents.set(agents);
     if (analyzed) this.whiteouts.set(await b.whiteouts(handle));
   }
 

@@ -61,25 +61,25 @@ const KIND: Record<string, string> = {
         </div>
         <span class="st-spacer"></span>
         <button
-          class="st-button st-claude"
-          title="Opens the terminal and starts Claude Code in the instance folder"
-          (click)="ws.runInTerminal('')"
+          class="st-button st-ai"
+          [title]="'Opens the terminal and starts ' + (ws.agent()?.displayName ?? 'the AI CLI') + ' in the instance folder'"
+          (click)="ws.runInTerminal(null)"
         >
-          Start Claude Code
+          Start {{ ws.agent()?.displayName ?? 'the AI CLI' }}
         </button>
         <button
-          class="st-button st-claude"
-          title="Claude proposes LOOT rules for the plugin order (/sort-plugins)"
-          (click)="ws.runInTerminal('/sort-plugins')"
+          class="st-button st-ai"
+          [title]="ws.agentName() + ' proposes LOOT rules for the plugin order'"
+          (click)="ws.runInTerminal({ task: 'sort-plugins' })"
         >
-          Sort plugins with Claude
+          Sort plugins with {{ ws.agentName() }}
         </button>
         <button
-          class="st-button st-claude"
-          title="Claude proposes a better mod priority (/sort-mods)"
-          (click)="ws.runInTerminal('/sort-mods')"
+          class="st-button st-ai"
+          [title]="ws.agentName() + ' proposes a better mod priority'"
+          (click)="ws.runInTerminal({ task: 'sort-mods' })"
         >
-          Sort mods with Claude
+          Sort mods with {{ ws.agentName() }}
         </button>
       </section>
 
@@ -106,7 +106,8 @@ const KIND: Record<string, string> = {
             />
           } @empty {
             <p class="muted">
-              Nothing to approve. Change sets appear here when Claude proposes changes (or you ask it to, e.g. with the buttons above).
+              Nothing to approve. Change sets appear here when {{ ws.agentName() }} proposes changes (or you ask it to, e.g. with the
+              buttons above).
             </p>
           }
         </section>
@@ -147,7 +148,7 @@ const KIND: Record<string, string> = {
                 </tbody>
               </table>
             } @else {
-              <p class="muted">No user rules. Claude adds them with a reason when it sorts plugins.</p>
+              <p class="muted">No user rules. {{ ws.agentName() }} adds them with a reason when it sorts plugins.</p>
             }
             @if (r.groupsError) {
               <p class="muted small">LOOT groups: {{ r.groupsError }}</p>

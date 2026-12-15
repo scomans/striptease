@@ -83,11 +83,15 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
           {{ sorting() ? 'Sorting…' : 'LOOT' }}
         </button>
         <button
-          class="st-button st-claude"
-          title="Opens the terminal: Claude Code looks at the load order and proposes LOOT rules with reasons (/sort-plugins). You approve them on the Changes page."
-          (click)="ws.runInTerminal('/sort-plugins')"
+          class="st-button st-ai"
+          [title]="
+            'Opens the terminal: ' +
+            ws.agentName() +
+            ' looks at the load order and proposes LOOT rules with reasons. You approve them on the Changes page.'
+          "
+          (click)="ws.runInTerminal({ task: 'sort-plugins' })"
         >
-          Claude
+          {{ ws.agentName() }}
         </button>
       </span>
     </div>

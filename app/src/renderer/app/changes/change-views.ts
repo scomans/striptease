@@ -384,16 +384,20 @@ const STATUS: Record<ChangeSet['status'], string> = {
                 <div class="choices-all">
                   <span class="attn small">
                     {{ choicesLeft().length === 1 ? '1 update needs' : choicesLeft().length + ' updates need' }} installer choices{{
-                      suggestedCount() ? ' · Claude picked options for ' + suggestedCount() : ''
+                      suggestedCount() ? ' · ' + ws.agentName() + ' picked options for ' + suggestedCount() : ''
                     }}.
                   </span>
                   <span class="st-spacer"></span>
                   <button
-                    class="st-button st-claude"
-                    title="Opens the terminal: Claude reads each installer and picks the options that fit your setup (it installs nothing; you confirm in the installer)"
-                    (click)="ws.runInTerminal('/pick-installer-options ' + c.id)"
+                    class="st-button st-ai"
+                    [title]="
+                      'Opens the terminal: ' +
+                      ws.agentName() +
+                      ' reads each installer and picks the options that fit your setup (it installs nothing; you confirm in the installer)'
+                    "
+                    (click)="ws.runInTerminal({ task: 'pick-installer-options', args: ['' + c.id] })"
                   >
-                    Let Claude pick the options
+                    Let {{ ws.agentName() }} pick the options
                   </button>
                   @if (choicesLeft().length > 1) {
                     <button class="st-button primary" [disabled]="!!installing()" (click)="installAll()">
@@ -422,7 +426,7 @@ const STATUS: Record<ChangeSet['status'], string> = {
                           <button class="st-button" [disabled]="!!installing()" (click)="installByHand(u)">Install with choices…</button>
                         }
                         @if (suggested()[u.mod]?.file === u.file) {
-                          <span class="tag ai st-claude" [title]="suggested()[u.mod]?.summary ?? ''">Claude picked</span>
+                          <span class="tag ai st-ai" [title]="suggested()[u.mod]?.summary ?? ''">{{ ws.agentName() }} picked</span>
                         }
                         needs installer choices: {{ u.needsChoices }}
                       } @else if (u.byHand) {
@@ -719,7 +723,7 @@ export class ChangeSetCard {
   private readonly installer = inject(Installer);
   private readonly backend = inject(Backend);
   readonly ws = inject(Workspace);
-  /** Installer choices Claude suggested in this instance, by mod. */
+  /** Installer choices the AI CLI suggested in this instance, by mod. */
   readonly suggested = signal<Record<string, FomodSuggestion>>({});
   readonly suggestedCount = computed(() => {
     const sg = this.suggested();

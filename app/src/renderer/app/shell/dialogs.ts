@@ -153,7 +153,7 @@ export class Dialogs {
       disableClose: true,
     });
     // Escape and a click on the backdrop close it, but not Escape in the terminal, which
-    // stays usable below dialogs (Claude Code takes Escape to interrupt).
+    // stays usable below dialogs (AI CLIs take Escape to interrupt).
     ref.keydownEvents.subscribe((e) => {
       if (e.key === 'Escape' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !inTerminal(e.target)) {
         e.preventDefault();

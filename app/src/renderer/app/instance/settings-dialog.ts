@@ -1,6 +1,6 @@
 // Application settings: appearance (theme, accent color), the interface (tabs, shortcuts,
 // context menus; see InterfaceSettings), the goals of the open
-// instance's setup (read by Claude) and Nexus Mods (API key, account, rate limits,
+// instance's setup (read by the AI CLI) and Nexus Mods (API key, account, rate limits,
 // downloads, nxm:// handler). Changes apply immediately and are
 // saved right away, so the dialog has no Save button.
 import { DialogRef } from '@angular/cdk/dialog';
@@ -11,12 +11,13 @@ import { Nexus } from '../downloads/nexus-service';
 import { Backend, Themes, Trpc } from '../shell/services';
 import { Workspace } from '../shell/workspace';
 
-type SettingsTab = 'appearance' | 'interface' | 'shortcuts' | 'menus' | 'goals' | 'nexus';
+type SettingsTab = 'appearance' | 'interface' | 'shortcuts' | 'menus' | 'ai' | 'goals' | 'nexus';
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: 'appearance', label: 'Appearance' },
   { id: 'interface', label: 'Interface' },
   { id: 'shortcuts', label: 'Shortcuts' },
   { id: 'menus', label: 'Context menus' },
+  { id: 'ai', label: 'AI assistant' },
   { id: 'goals', label: 'Goals' },
   { id: 'nexus', label: 'Nexus Mods' },
 ];
@@ -119,12 +120,46 @@ const ACCENTS: { color: string; name: string }[] = [
           @case ('menus') {
             <st-interface-settings part="menus" />
           }
+          @case ('ai') {
+            <section>
+              <div class="field">
+                <span class="label">AI CLI</span>
+                <select class="st-input" (change)="ws.setAgent($any($event.target).value)">
+                  @for (a of ws.agents()?.all ?? []; track a.id) {
+                    <option [value]="a.id" [disabled]="!a.found" [selected]="a.id === ws.agents()?.selected">
+                      {{ a.displayName }}{{ a.found ? '' : ' (not installed)' }}
+                    </option>
+                  }
+                </select>
+                <span class="muted hint"
+                  >The terminal starts this CLI for every "… with AI" action. The app writes its project files into the instance folder
+                  only; it never installs, signs in or changes the CLI's own settings.</span
+                >
+              </div>
+              @for (a of ws.agents()?.all ?? []; track a.id) {
+                @if (!a.found) {
+                  <div class="field">
+                    <span class="label">{{ a.displayName }}</span>
+                    <span>
+                      Not installed.
+                      <button class="st-button" (click)="openExternal(a.installUrl)">Installation guide</button>
+                    </span>
+                  </div>
+                } @else {
+                  <div class="field">
+                    <span class="label">{{ a.displayName }}</span>
+                    <span class="mono small">{{ a.path }}</span>
+                  </div>
+                }
+              }
+            </section>
+          }
           @case ('goals') {
             @if (ws.session(); as ses) {
               <section>
                 <label class="goals">
                   <span class="muted hint"
-                    >What should the mod setup of {{ ses.instanceDir }} be? Style, focus, what to avoid, hardware limits. Claude follows
+                    >What should the mod setup of {{ ses.instanceDir }} be? Style, focus, what to avoid, hardware limits. The AI CLI follows
                     this when it suggests updates, installer options or an order.</span
                   >
                   <textarea
@@ -466,6 +501,7 @@ export class SettingsDialog {
   readonly tabs = computed(() => TABS.filter((t) => t.id !== 'goals' || !!this.ws.session()));
 
   constructor() {
+    void this.ws.loadAgents();
     void this.loadGoals();
     inject(DestroyRef).onDestroy(() => void this.saveGoals());
     this.nexus.start();
@@ -497,6 +533,10 @@ export class SettingsDialog {
     } catch (e) {
       this.goalsState.set(`Not saved: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  openExternal(url: string) {
+    void this.trpc.openExternal.mutate(url);
   }
 
   async saveKey() {

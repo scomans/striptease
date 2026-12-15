@@ -50,11 +50,11 @@ const THUMBS = 60;
         <button class="tab" [class.active]="tab() === 'fomod'" [disabled]="!isFomod(sel)" (click)="show('fomod')">FOMOD</button>
       </nav>
       <button
-        class="st-button ghost st-claude"
-        title="Opens the terminal: Claude Code explains what this mod does and how it fits into the list (/explain-mod)"
-        (click)="ws.runInTerminal('/explain-mod ' + sel.name)"
+        class="st-button ghost st-ai"
+        [title]="'Opens the terminal: ' + ws.agentName() + ' explains what this mod does and how it fits into the list'"
+        (click)="ws.runInTerminal({ task: 'explain-mod', args: [sel.name] })"
       >
-        Explain with Claude
+        Explain with {{ ws.agentName() }}
       </button>
       <span class="st-spacer"></span>
       @if (!large()) {
@@ -295,7 +295,7 @@ const THUMBS = 60;
           <h3>
             Summary
             @if (d.summary?.by === 'ai') {
-              <span class="st-claude small" title="Written by Claude; edit it to make it yours">Claude</span>
+              <span class="st-ai small" title="Written by the AI CLI; edit it to make it yours">AI</span>
             }
           </h3>
           <textarea

@@ -40,9 +40,9 @@ import { Workspace } from '../shell/workspace';
       </button>
       <span class="muted mono">{{ cwd() }}</span>
       <span class="st-spacer"></span>
-      @if (ws.cli(); as cli) {
+      @if (ws.agent(); as cli) {
         @if (!cli.found) {
-          <span class="warn">Claude Code is not installed.</span>
+          <span class="warn">{{ cli.displayName }} is not installed.</span>
           <button class="st-button" (click)="$event.stopPropagation(); openInstallPage(cli.installUrl)">Installation guide</button>
         }
       }
@@ -50,12 +50,12 @@ import { Workspace } from '../shell/workspace';
         <button class="st-button" (click)="$event.stopPropagation(); restart()">New shell</button>
       }
       <button
-        class="st-button ghost st-claude"
+        class="st-button ghost st-ai"
         type="button"
-        title="Starts Claude Code in the terminal (or goes to it, when it already runs)"
-        (click)="$event.stopPropagation(); ws.runInTerminal('')"
+        [title]="'Starts ' + (ws.agent()?.displayName ?? 'the AI CLI') + ' in the terminal (or goes to it, when it already runs)'"
+        (click)="$event.stopPropagation(); ws.runInTerminal(null)"
       >
-        Claude
+        {{ ws.agentName() }}
       </button>
     </div>
     <div class="term" #host></div>
@@ -162,11 +162,11 @@ export class TerminalPanel {
           if (req && req.seq !== this.lastSeq) {
             this.lastSeq = req.seq;
             const t = await this.terminals.ready;
-            if (req.claude !== undefined && this.id !== undefined && (await t.claudeRunning(this.id))) {
-              // Claude Code is open: the command goes to its prompt (Enter separately, so it
+            if (req.command !== undefined && this.id !== undefined && (await t.agentRunning(this.id))) {
+              // The AI CLI is open: the task goes to its prompt (Enter separately, so it
               // is not taken as part of a paste).
-              if (req.claude) {
-                await this.send(req.claude);
+              if (req.prompt) {
+                await this.send(req.prompt);
                 await new Promise((r) => setTimeout(r, 150));
                 await this.send('\r');
               }
@@ -178,7 +178,7 @@ export class TerminalPanel {
     });
     effect(() => resize.observe(this.host().nativeElement));
     // Dialogs leave the open terminal free (the overlay ends above it; styles.css), so
-    // the user can work with Claude in it while an installer stays open.
+    // the user can work with the AI CLI in it while an installer stays open.
     const root = document.documentElement.style;
     const panel = new ResizeObserver(([e]) => root.setProperty('--st-terminal-h', `${e?.borderBoxSize[0]?.blockSize ?? 0}px`));
     panel.observe(inject<ElementRef<HTMLElement>>(ElementRef).nativeElement);
@@ -209,7 +209,7 @@ export class TerminalPanel {
       cursorBlink: true,
       scrollback: 5000,
       theme: { background: '#0e0f12' },
-      // OSC 8 links (Claude Code prints them) open in the system browser, not in a new
+      // OSC 8 links (AI CLIs print them) open in the system browser, not in a new
       // Electron window and without xterm's confirm dialog.
       linkHandler: { activate: (_event, uri) => this.openLink(uri), allowNonHttpProtocols: false },
     });

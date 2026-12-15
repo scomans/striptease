@@ -60,12 +60,11 @@ import * as fomodSuggest from './ai/fomod-suggest';
 import * as goals from './ai/goals';
 import * as changes from './ai/changes';
 import * as events from './events';
-import { findClaude } from './ai/cli';
+import { agentLaunch, agents, setAgent } from './ai/agents';
 import { masterlistFiles, masterlistStatus, updateMasterlist } from './masterlist';
 import { startMcpServer } from './ai/mcp';
 import { native } from './native';
 import { bundledBin, installHelper, installedBin } from './paths';
-import { writeProjectFiles } from './ai/project-files';
 import { launch, launches } from './launch';
 import { initNexus, nxmCommand, nxmEvents, nxmLink, refreshNxmHandler } from './nexus';
 import { addPlugins, analyze, closeSession, edited, editedInstance, isVr, lootSort, openUiSession, sessionInfo } from './sessions';
@@ -156,8 +155,9 @@ const api: BackendApi = {
   updateMasterlist: (vr) => updateMasterlist(vr),
 
   treeStats: async (dir, profile) => (await native.treeStats(dir, profile)) as TreeStats,
-  cliStatus: () => findClaude(),
-  writeProjectFiles: (dir) => writeProjectFiles(dir, bridge),
+  agents: () => agents(),
+  setAgent: (id) => setAgent(id),
+  agentLaunch: (dir, task) => agentLaunch(dir, bridge, task),
 
   writeStatus: (h) => native.writeStatus(h),
   setModsEnabled: edit(native.setModsEnabled),

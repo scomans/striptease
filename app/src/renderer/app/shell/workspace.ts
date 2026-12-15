@@ -1,16 +1,19 @@
 // State of the opened profile shared by the pages: session, analysis summary, current
 // page, cross-page requests (open the mod list with a filter, run a command in the
 // terminal).
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 
 import type {
+  AgentId,
+  AgentStatus,
+  Agents,
   AiState,
   AnalysisSummary,
-  CliStatus,
   EditResult,
   OpenResult,
   ToolRun,
   ToolRunRequest,
+  TaskCall,
   WriteStatus,
 } from '../../../shared/backend-api';
 import { Backend } from './services';
@@ -52,10 +55,10 @@ export const PAGES: { id: Page; label: string }[] = [
 /** A command for the terminal panel; `seq` makes repeated requests distinct. */
 export interface TerminalRequest {
   seq: number;
-  /** Typed into the shell. */
+  /** Typed into the shell: the command line that starts the AI CLI. */
   command?: string;
-  /** With Claude Code already running in the terminal: typed into it instead (may be empty). */
-  claude?: string;
+  /** With the AI CLI already running in the terminal: typed into it instead (if any). */
+  prompt?: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -75,7 +78,15 @@ export class Workspace {
   readonly modFocus = signal<{ name: string } | null>(null);
   readonly terminalOpen = signal(false);
   readonly terminalRequest = signal<TerminalRequest | null>(null);
-  readonly cli = signal<CliStatus | null>(null);
+  /** The AI CLIs and the selected one (PLAN 4.6.8); null until first loaded. */
+  readonly agents = signal<Agents | null>(null);
+  /** The selected AI CLI. */
+  readonly agent = computed<AgentStatus | null>(() => {
+    const a = this.agents();
+    return a?.all.find((x) => x.id === a.selected) ?? null;
+  });
+  /** Name of the selected AI CLI for labels ('Claude'). */
+  readonly agentName = computed(() => this.agent()?.shortName ?? 'AI');
   /** Read-only state of the instance (MO2 or another app has it open). */
   readonly writeStatus = signal<WriteStatus | null>(null);
   /** Increases after every edit of the session (pages reload their rows). */
@@ -241,27 +252,31 @@ export class Workspace {
     this.page.set('mods');
   }
 
+  async loadAgents(): Promise<void> {
+    this.agents.set(await (await this.backend.ready).agents());
+  }
+
+  async setAgent(id: AgentId): Promise<void> {
+    this.agents.set(await (await this.backend.ready).setAgent(id));
+  }
+
   /**
-   * Opens the terminal in the instance folder. With `claudeCommand` (e.g.
-   * `/check-after-update`), writes the project files first and starts Claude Code with it.
+   * Opens the terminal in the instance folder. With a task (or `null` for none), writes
+   * the project files first and starts the selected AI CLI with it; `undefined` opens a
+   * plain shell.
    */
-  async runInTerminal(claudeCommand?: string): Promise<void> {
+  async runInTerminal(task?: TaskCall | null): Promise<void> {
     const s = this.session();
     if (!s) return;
-    const backend = await this.backend.ready;
-    let command: string | undefined;
-    if (claudeCommand !== undefined) {
-      const cli = await backend.cliStatus();
-      this.cli.set(cli);
-      if (!cli.found || !cli.path) {
-        this.terminalOpen.set(true);
-        return;
-      }
-      await backend.writeProjectFiles(s.instanceDir);
-      command = shellQuote(cli.path) + (claudeCommand ? ` ${shellArg(claudeCommand)}` : '');
+    let launch: { command?: string; prompt?: string } = {};
+    if (task !== undefined) {
+      const backend = await this.backend.ready;
+      const [agents, started] = await Promise.all([backend.agents(), backend.agentLaunch(s.instanceDir, task)]);
+      this.agents.set(agents);
+      if (started) launch = { command: started.command, prompt: started.prompt ?? undefined };
     }
     this.terminalOpen.set(true);
-    this.terminalRequest.set({ seq: ++this.seq, command, claude: claudeCommand });
+    this.terminalRequest.set({ seq: ++this.seq, ...launch });
   }
 
   reset(): void {
@@ -277,16 +292,4 @@ export class Workspace {
     this.modFlagRequest.set(null);
     this.modFocus.set(null);
   }
-}
-
-/** One argument, without expansion of `$`, backticks and the like. */
-function shellArg(arg: string): string {
-  if (navigator.userAgent.includes('Windows')) return `'${arg.replaceAll("'", "''")}'`;
-  return `'${arg.replaceAll("'", "'\\''")}'`;
-}
-
-function shellQuote(path: string): string {
-  // PowerShell needs the call operator for quoted paths.
-  if (navigator.userAgent.includes('Windows')) return `& "${path}"`;
-  return /^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
 }

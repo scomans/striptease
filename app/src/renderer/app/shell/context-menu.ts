@@ -17,8 +17,8 @@ export interface MenuEntry {
   title?: string;
   disabled?: boolean;
   danger?: boolean;
-  /** Claude Code task: the Claude mark before the label. */
-  claude?: boolean;
+  /** AI CLI task: the AI CLI's mark before the label. */
+  ai?: boolean;
   /** Left out entirely (does not apply to the clicked row). */
   hidden?: boolean;
   run?: () => void;
@@ -108,7 +108,7 @@ export function layoutMenu(entries: MenuEntry[], pref: MenuPref | undefined): No
             <button
               role="menuitem"
               [class.danger]="e.danger"
-              [class.st-claude]="e.claude"
+              [class.st-ai]="e.ai"
               [disabled]="e.disabled"
               [title]="e.title ?? ''"
               (mouseenter)="open.set('')"
@@ -137,7 +137,7 @@ export function layoutMenu(entries: MenuEntry[], pref: MenuPref | undefined): No
                     <button
                       role="menuitem"
                       [class.danger]="e.danger"
-                      [class.st-claude]="e.claude"
+                      [class.st-ai]="e.ai"
                       [disabled]="e.disabled"
                       [title]="e.title ?? ''"
                       (click)="run(e)"
@@ -208,13 +208,13 @@ export function layoutMenu(entries: MenuEntry[], pref: MenuPref | undefined): No
     button.danger:not(:disabled) {
       color: var(--st-color-danger);
     }
-    button.st-claude {
+    button.st-ai {
       gap: var(--st-space-2);
     }
-    button.st-claude::before {
+    button.st-ai::before {
       margin-right: 0;
     }
-    button.st-claude:disabled::before {
+    button.st-ai:disabled::before {
       opacity: 0.45;
     }
     kbd,

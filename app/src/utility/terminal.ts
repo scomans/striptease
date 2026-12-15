@@ -4,10 +4,8 @@ import { homedir } from 'node:os';
 
 import type { TerminalApi, TerminalMessage } from '../shared/backend-api';
 import { type Endpoint, serve } from '../shared/rpc';
+import { agentRunning } from './ai/agents';
 import { native } from './native';
-
-/** Claude Code's command line or executable (native install, npm package, Windows). */
-const CLAUDE = /(^|[\\/])claude(\.exe|\.cmd)?$|[\\/]claude[\\/]versions[\\/]|claude-code/i;
 
 function shell(): { file: string; args: string[] } {
   if (process.platform === 'win32') return { file: 'powershell.exe', args: ['-NoLogo'] };
@@ -40,7 +38,7 @@ export function serveTerminal(endpoint: Endpoint, onClose: (cb: () => void) => v
     write: (id, data) => native.ptyWrite(id, data),
     resize: (id, cols, rows) => native.ptyResize(id, cols, rows),
     kill: (id) => native.ptyKill(id),
-    claudeRunning: (id) => native.ptyForeground(id).some((a) => CLAUDE.test(a)),
+    agentRunning: (id) => agentRunning(native.ptyForeground(id)),
   };
   serve(endpoint, api);
   // Page reload or window close: end the shells of that page.

@@ -67,7 +67,7 @@ export interface InstallDialogData {
   names: string[];
   /** Reinstall: the mod's name, fixed mode `replace`. */
   reinstall?: string;
-  /** The user chose the list position (dropped at a spot): Claude sorting starts off. */
+  /** The user chose the list position (dropped at a spot): AI sorting starts off. */
   placed?: boolean;
 }
 
@@ -83,14 +83,15 @@ export interface InstallChoice {
   plugins: boolean;
   /** Move the activated plugins where LOOT sorts them. */
   lootPlace: boolean;
-  /** After installing, let Claude Code sort the new mod into the list (/place-new-mods). */
-  claudePlace: boolean;
+  /** After installing, let the AI CLI sort the new mod into the list (task place-new-mods). */
+  aiPlace: boolean;
 }
 
 const ENABLE_KEY = 'striptease.install.enable';
 const PLUGINS_KEY = 'striptease.install.plugins';
 const LOOT_PLACE_KEY = 'striptease.install.lootPlace';
-const CLAUDE_PLACE_KEY = 'striptease.install.claudePlace';
+// The key keeps its old name, so the stored choice survives.
+const AI_PLACE_KEY = 'striptease.install.claudePlace';
 
 @Component({
   selector: 'st-install-dialog',
@@ -213,13 +214,19 @@ const CLAUDE_PLACE_KEY = 'striptease.install.claudePlace';
           Put them where LOOT sorts them
         </label>
       }
-      @if (effectiveMode() === 'new' && cliFound()) {
+      @if (effectiveMode() === 'new' && agentFound()) {
         <label
           class="check"
-          title="After installing, Claude Code opens in the terminal, proposes where the mod belongs (separator and priority by its file conflicts) and checks its Nexus page and conflicts for installed mods it replaces or is incompatible with. Moves and disabling come as one change set you approve on the Changes page."
+          [title]="
+            'After installing, ' +
+            ws.agentName() +
+            ' opens in the terminal, proposes where the mod belongs (separator and priority by its file conflicts) and checks its Nexus page and conflicts for installed mods it replaces or is incompatible with. Moves and disabling come as one change set you approve on the Changes page.'
+          "
         >
-          <input type="checkbox" [checked]="claudePlace()" (change)="claudePlace.set($any($event.target).checked)" />
-          <span>Let <span class="st-claude">Claude</span> sort it in and check for clashes</span>
+          <input type="checkbox" [checked]="aiPlace()" (change)="aiPlace.set($any($event.target).checked)" />
+          <span
+            >Let <span class="st-ai">{{ ws.agentName() }}</span> sort it in and check for clashes</span
+          >
         </label>
       }
       <div class="buttons">
@@ -318,7 +325,7 @@ export class InstallDialog {
   readonly ref = inject<DialogRef<InstallChoice>>(DialogRef);
   readonly data = inject<InstallDialogData>(DIALOG_DATA);
   readonly info = this.data.info;
-  private readonly ws = inject(Workspace);
+  readonly ws = inject(Workspace);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly name = signal(this.data.reinstall ?? this.info.suggested);
   private readonly lower = new Set(this.data.names.map((n) => n.toLowerCase()));
@@ -345,9 +352,9 @@ export class InstallDialog {
   readonly enable = signal(localStorage.getItem(ENABLE_KEY) === '1');
   readonly plugins = signal(localStorage.getItem(PLUGINS_KEY) === '1');
   readonly lootPlace = signal(localStorage.getItem(LOOT_PLACE_KEY) !== '0');
-  readonly claudePlace = signal(!this.data.placed && localStorage.getItem(CLAUDE_PLACE_KEY) === '1');
-  /** Claude Code is installed (not known yet counts as installed; the terminal says otherwise). */
-  readonly cliFound = computed(() => this.ws.cli()?.found !== false);
+  readonly aiPlace = signal(!this.data.placed && localStorage.getItem(AI_PLACE_KEY) === '1');
+  /** The AI CLI is installed (not known yet counts as installed; the terminal says otherwise). */
+  readonly agentFound = computed(() => this.ws.agent()?.found !== false);
   /** New unless the name exists; then replace or merge. */
   readonly effectiveMode = computed<InstallMode>(() => (this.exists() ? (this.mode() === 'new' ? 'replace' : this.mode()) : 'new'));
   readonly wizard = computed(() => this.info.kind === 'fomod' && !this.plain());
@@ -384,10 +391,10 @@ export class InstallDialog {
   ok() {
     if (this.nameError()) return;
     const mode = this.effectiveMode();
-    const claudeShown = mode === 'new' && this.cliFound();
+    const aiShown = mode === 'new' && this.agentFound();
     if (mode === 'new') localStorage.setItem(ENABLE_KEY, this.enable() ? '1' : '0');
     // A placed install's choice is not the default for unplaced ones.
-    if (claudeShown && !this.data.placed) localStorage.setItem(CLAUDE_PLACE_KEY, this.claudePlace() ? '1' : '0');
+    if (aiShown && !this.data.placed) localStorage.setItem(AI_PLACE_KEY, this.aiPlace() ? '1' : '0');
     const pluginsShown = mode !== 'new' || this.enable();
     if (pluginsShown) {
       localStorage.setItem(PLUGINS_KEY, this.plugins() ? '1' : '0');
@@ -402,7 +409,7 @@ export class InstallDialog {
       enable: mode === 'new' && this.enable(),
       plugins: pluginsShown && this.plugins(),
       lootPlace: this.lootPlace(),
-      claudePlace: claudeShown && this.claudePlace(),
+      aiPlace: aiShown && this.aiPlace(),
     });
   }
 }
@@ -413,10 +420,10 @@ export interface WizardData {
   view: FomodView;
   /** Reinstall of an existing mod: allow storing the choices without installing. */
   canSaveOnly: boolean;
-  /** Choices Claude suggested for this archive: preselected, with a reason per option. */
+  /** Choices the AI CLI suggested for this archive: preselected, with a reason per option. */
   suggestion?: FomodSuggestion | null;
-  /** Instance, mod name and archive Claude can be asked to pick the options for. */
-  claude?: { dir: string; mod: string; file: string };
+  /** Instance, mod name and archive the AI CLI can be asked to pick the options for. */
+  ai?: { dir: string; mod: string; file: string };
 }
 
 export interface WizardResult {
@@ -449,28 +456,30 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
             <button class="st-button" type="button" [title]="previousTitle()" (click)="usePrevious()">Use previous choices</button>
           }
         }
-        @if (!suggestion() && data.claude) {
+        @if (!suggestion() && data.ai) {
           <button
-            class="st-button st-claude"
+            class="st-button st-ai"
             type="button"
             [disabled]="asking()"
             [title]="
               asking()
-                ? 'Claude works in the terminal below; its choices appear here when it is done'
-                : 'Opens the terminal: Claude reads this installer and picks the options that fit your setup (it installs nothing). Its choices are preselected here.'
+                ? ws.agentName() + ' works in the terminal below; its choices appear here when it is done'
+                : 'Opens the terminal: ' +
+                  ws.agentName() +
+                  ' reads this installer and picks the options that fit your setup (it installs nothing). Its choices are preselected here.'
             "
-            (click)="askClaude()"
+            (click)="askAgent()"
           >
-            {{ asking() ? 'Claude is picking…' : 'Let Claude pick the options' }}
+            {{ asking() ? ws.agentName() + ' is picking…' : 'Let ' + ws.agentName() + ' pick the options' }}
           </button>
         }
       </header>
       @if (suggestion(); as sg) {
         <div class="ai">
-          <strong class="st-claude">Claude's choices are preselected.</strong>
+          <strong class="st-ai">{{ ws.agentName() }}'s choices are preselected.</strong>
           <span>{{ sg.summary }}</span>
           <span class="st-spacer"></span>
-          <button class="st-button ghost" type="button" (click)="useSuggestion()">Use Claude's choices again</button>
+          <button class="st-button ghost" type="button" (click)="useSuggestion()">Use {{ ws.agentName() }}'s choices again</button>
         </div>
       }
       @if (view.previous && !view.previous.sameInstaller && view.previous.hasChoices) {
@@ -525,7 +534,7 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
                     <span class="mark" [class.prev]="prev === 1" [class.changed]="prev !== -1 && (prev === 1) !== on"></span>
                     <span class="pname">{{ p.name }}</span>
                     @if (note(si.step, gi, pi)) {
-                      <span class="type ai-tag st-claude" [title]="note(si.step, gi, pi)">Claude</span>
+                      <span class="type ai-tag st-ai" [title]="note(si.step, gi, pi)">{{ ws.agentName() }}</span>
                     }
                     @if (typeHint(type); as t) {
                       <span class="type" [class]="'type ' + type">{{ t }}</span>
@@ -543,7 +552,9 @@ const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
             }
             <h2>{{ p.name }}</h2>
             @if (hoverNote(); as n) {
-              <p class="ai-note"><strong class="st-claude">Claude:</strong> {{ n }}</p>
+              <p class="ai-note">
+                <strong class="st-ai">{{ ws.agentName() }}:</strong> {{ n }}
+              </p>
             }
             <p class="desc">{{ p.description }}</p>
           } @else {
@@ -745,11 +756,11 @@ export class FomodWizardDialog {
   readonly ref = inject<DialogRef<WizardResult>>(DialogRef);
   readonly data = inject<WizardData>(DIALOG_DATA);
   private readonly backend = inject(Backend);
-  private readonly ws = inject(Workspace);
+  readonly ws = inject(Workspace);
   readonly view = this.data.view;
-  /** Claude's choices for this archive (preselected), also when they arrive while open. */
+  /** The AI CLI's choices for this archive (preselected), also when they arrive while open. */
   readonly suggestion = signal(this.data.suggestion ?? null);
-  /** Claude was asked in the terminal and its choices have not arrived yet. */
+  /** The AI CLI was asked in the terminal and its choices have not arrived yet. */
   readonly asking = signal(false);
   /** Explicit choices by `step:group` (groups without one get the installer's defaults). */
   private readonly explicit = signal(new Map<string, number[]>());
@@ -801,7 +812,7 @@ export class FomodWizardDialog {
     });
     // Stored suggestions announce themselves through the AI state's change counter.
     effect(() => {
-      const c = this.data.claude;
+      const c = this.data.ai;
       if (!this.asking() || !c) return;
       this.ws.ai();
       void untracked(async () => {
@@ -823,23 +834,23 @@ export class FomodWizardDialog {
     else void this.evaluate();
   }
 
-  /** Claude's reason for an option it chose (empty: none). */
+  /** The AI CLI's reason for an option it chose (empty: none). */
   note(s: number, g: number, p: number): string {
     return this.suggestion()?.notes[`${s}:${g}:${p}`] ?? '';
   }
 
-  /** Claude's reason for the option under the mouse. */
+  /** The AI CLI's reason for the option under the mouse. */
   readonly hoverNote = computed(() => {
     const h = this.hover();
     return h ? this.note(h.step, h.group, h.plugin) : '';
   });
 
-  /** Has Claude pick the options in the terminal; they are preselected when stored. */
-  askClaude() {
-    const c = this.data.claude;
+  /** Has the AI CLI pick the options in the terminal; they are preselected when stored. */
+  askAgent() {
+    const c = this.data.ai;
     if (!c) return;
     this.asking.set(true);
-    void this.ws.runInTerminal(`/pick-installer-options ${c.mod} (archive: ${c.file})`);
+    void this.ws.runInTerminal({ task: 'pick-installer-options', args: [`${c.mod} (archive: ${c.file})`] });
   }
 
   useSuggestion() {
@@ -1019,11 +1030,11 @@ const REVIEW_LABEL: Record<ReviewKind, string> = {
       <div class="buttons">
         @if (entries().length) {
           <button
-            class="st-button st-claude"
-            title="Opens the terminal: Claude Code goes through these options and recommends what to do (/review-install-options)"
-            (click)="askClaude()"
+            class="st-button st-ai"
+            [title]="'Opens the terminal: ' + ws.agentName() + ' goes through these options and recommends what to do'"
+            (click)="askAgent()"
           >
-            Ask Claude
+            Ask {{ ws.agentName() }}
           </button>
         }
         <button class="st-button primary" (click)="ref.close()">Close</button>
@@ -1088,11 +1099,11 @@ export class FomodReviewDialog {
   readonly ref = inject<DialogRef<ReviewEntry>>(DialogRef);
   readonly data = inject<{ entries: ReviewEntry[]; dismiss: (e: ReviewEntry) => Promise<void> }>(DIALOG_DATA);
   readonly entries = signal(this.data.entries);
-  private readonly ws = inject(Workspace);
+  readonly ws = inject(Workspace);
 
-  askClaude() {
+  askAgent() {
     this.ref.close();
-    void this.ws.runInTerminal('/review-install-options');
+    void this.ws.runInTerminal({ task: 'review-install-options' });
   }
 
   label(k: ReviewKind): string {
@@ -1284,7 +1295,7 @@ export interface Placement {
 @Injectable({ providedIn: 'root' })
 export class Installer {
   private readonly backend = inject(Backend);
-  private readonly ws = inject(Workspace);
+  readonly ws = inject(Workspace);
   private readonly dialogs = inject(Dialogs);
 
   /** Installer options to review (re-evaluation after installs and removals). */
@@ -1294,7 +1305,7 @@ export class Installer {
   readonly busy = signal('');
   /** Increases when downloads change (installed markers). */
   readonly downloadsSeq = signal(0);
-  /** Mods installed in the current run that Claude should sort into the list. */
+  /** Mods installed in the current run that the AI CLI should sort into the list. */
   private toPlace: string[] = [];
 
   private async api(): Promise<Client<BackendApi>> {
@@ -1356,10 +1367,10 @@ export class Installer {
       this.busy.set('');
     }
     if (last) void this.refreshReview();
-    // One Claude Code run for all mods of this run that should be sorted in.
+    // One AI CLI run for all mods of this run that should be sorted in.
     const placeNames = this.toPlace;
     this.toPlace = [];
-    if (placeNames.length) void this.ws.runInTerminal('/place-new-mods ' + placeNames.map((n) => `"${n}"`).join(' '));
+    if (placeNames.length) void this.ws.runInTerminal({ task: 'place-new-mods', args: placeNames });
     return last;
   }
 
@@ -1452,7 +1463,7 @@ export class Installer {
         view,
         canSaveOnly: choice.mode !== 'new',
         suggestion: suggestion?.file === file ? suggestion : null,
-        claude: dir && !/[\\/]/.test(file) ? { dir, mod: choice.name, file } : undefined,
+        ai: dir && !/[\\/]/.test(file) ? { dir, mod: choice.name, file } : undefined,
       });
       if (!res) {
         api.fomodClose(view.id);
@@ -1485,7 +1496,7 @@ export class Installer {
     this.ws.afterEdit(r.edit);
     this.downloadsSeq.update((n) => n + 1);
     if (choice.plugins && r.plugins.length) await this.activatePlugins(r.name, r.plugins, choice.lootPlace);
-    if (choice.claudePlace && !reinstall && !saveOnly) this.toPlace.push(r.name);
+    if (choice.aiPlace && !reinstall && !saveOnly) this.toPlace.push(r.name);
     return r;
   }
 }

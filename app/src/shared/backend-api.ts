@@ -401,19 +401,57 @@ export interface MasterlistStatus {
   source: string;
 }
 
-/** Is an AI CLI installed (PLAN 4.6.8)? The app never installs or configures it. */
-export interface CliStatus {
+/** AI CLIs the app can start in its terminal panel (PLAN 4.6.8). */
+export type AgentId = 'claude' | 'codex';
+
+/** Is an AI CLI installed? The app never installs, updates or configures it. */
+export interface AgentStatus {
+  id: AgentId;
+  /** 'Claude Code' */
+  displayName: string;
+  /** 'Claude', for button labels */
+  shortName: string;
   found: boolean;
   path: string | null;
   installUrl: string;
 }
 
-/** Result of writing `.mcp.json` and `.claude/` into an instance folder. */
-export interface ProjectFilesResult {
-  written: string[];
-  unchanged: string[];
-  /** Files the user changed; they are left alone. */
-  skipped: string[];
+/** The AI CLIs and the one the user picked. */
+export interface Agents {
+  selected: AgentId;
+  all: AgentStatus[];
+}
+
+/** Ready-made jobs for the AI CLI (the task catalogue in `utility/ai/tasks.ts`). */
+export type TaskId =
+  | 'check-after-update'
+  | 'check-load-order'
+  | 'sort-plugins'
+  | 'sort-mods'
+  | 'place-new-mods'
+  | 'review-install-options'
+  | 'pick-installer-options'
+  | 'update-mods'
+  | 'explain-mod'
+  | 'summarize-mods'
+  | 'clean-plugins'
+  | 'analyze-crash'
+  | 'analyze-freeze'
+  | 'label-mods'
+  | 'explain-log';
+
+/** A task with its arguments (names, a version, a log name, free text). */
+export interface TaskCall {
+  task: TaskId;
+  args?: string[];
+}
+
+/** How to start the selected AI CLI in the terminal. */
+export interface AgentLaunch {
+  /** Shell command line that starts the CLI, with the task if there is one. */
+  command: string;
+  /** What to type into a CLI that already runs; null without a task. */
+  prompt: string | null;
 }
 
 export interface McpInfo {
@@ -730,8 +768,8 @@ export type TerminalApi = {
   write(id: number, data: string): void;
   resize(id: number, cols: number, rows: number): void;
   kill(id: number): void;
-  /** Whether Claude Code runs in the foreground of the terminal (false where unknown). */
-  claudeRunning(id: number): boolean;
+  /** Whether the selected AI CLI runs in the foreground of the terminal (false where unknown). */
+  agentRunning(id: number): boolean;
 };
 
 /** Events on the terminal port: `{ t: 'pty', id, event }`. */
@@ -1309,8 +1347,13 @@ export type BackendApi = {
 
   // AI CLI integration (PLAN 4.6.8).
   treeStats(dir: string, profile?: string): Promise<TreeStats>;
-  cliStatus(): CliStatus;
-  writeProjectFiles(instanceDir: string): ProjectFilesResult;
+  agents(): Agents;
+  setAgent(id: AgentId): Agents;
+  /**
+   * Writes the project files of the selected AI CLI into the instance folder and returns
+   * how to start it with `task`; null when the CLI is not installed.
+   */
+  agentLaunch(instanceDir: string, task: TaskCall | null): AgentLaunch | null;
 
   // Editing the mod list (PLAN Phase 4, 4.10). Indices are full-list indices (ModRow.index).
   writeStatus(handle: number): N.WriteStatus;

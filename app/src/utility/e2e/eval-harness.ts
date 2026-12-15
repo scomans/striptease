@@ -10,8 +10,8 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { findClaude } from '../ai/cli';
 import { startMcpServer } from '../ai/mcp';
+import { claude } from '../ai/agents/claude';
 import { writeProjectFiles } from '../ai/project-files';
 import { bundledBin, mcpStateFile } from '../paths';
 
@@ -32,12 +32,12 @@ export function evalEnv(): EvalEnv {
     console.error('set STRIPTEASE_CONFIG_DIR and STRIPTEASE_MCP_STATE (the eval must not touch the real app state)');
     process.exit(2);
   }
-  const cli = findClaude();
-  if (!cli.found || !cli.path) {
+  const cli = claude.find();
+  if (!cli) {
     console.error('Claude Code CLI not found');
     process.exit(2);
   }
-  return { dir, cli: cli.path };
+  return { dir, cli };
 }
 
 export const evalRuns = () => Number(process.env.STRIPTEASE_EVAL_RUNS ?? 1);
@@ -94,7 +94,7 @@ export async function runClaude(env: EvalEnv, prompt: string, tools: string[]): 
     serverStarted = true;
   }
   const bridge = bundledBin('striptease-mcp');
-  writeProjectFiles(env.dir, bridge);
+  writeProjectFiles(env.dir, claude.projectFiles({ instanceDir: env.dir, bridge }));
   const mcpConfig = join(process.env.STRIPTEASE_CONFIG_DIR!, 'eval-mcp.json');
   writeFileSync(
     mcpConfig,

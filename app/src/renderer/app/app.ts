@@ -217,8 +217,8 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
       }
       <st-ai-questions />
       @if (ws.ai()?.requested?.length && ws.page() !== 'changes') {
-        <div class="st-banner waiting st-claude">
-          Claude is waiting for your approval of {{ ws.ai()?.requested?.length === 1 ? 'a change set' : 'change sets' }}.
+        <div class="st-banner waiting st-ai">
+          {{ ws.agentName() }} is waiting for your approval of {{ ws.ai()?.requested?.length === 1 ? 'a change set' : 'change sets' }}.
           <span class="st-spacer"></span>
           <button class="st-button primary" (click)="ws.page.set('changes')">Review</button>
         </div>
@@ -566,6 +566,12 @@ export class App {
       onCleanup(() => ro.disconnect());
     });
     this.nexus.start();
+    // The selected AI CLI: its name in labels, its mark (styles.css) before AI buttons.
+    void this.ws.loadAgents();
+    effect(() => {
+      const id = this.ws.agent()?.id;
+      if (id) document.documentElement.dataset['agent'] = id;
+    });
     effect(() => {
       const page = this.ws.page();
       const load = LAZY[page];

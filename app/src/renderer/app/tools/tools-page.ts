@@ -493,7 +493,7 @@ interface ToolState {
               <span class="dot" [class]="r.status"></span>
               <div class="entry-text">
                 <div>{{ describe(r) }}</div>
-                <div class="muted small">{{ ago(r.startedAt) }}{{ r.by === 'ai' ? ' · started by Claude' : '' }}</div>
+                <div class="muted small">{{ ago(r.startedAt) }}{{ r.by === 'ai' ? ' · started by ' + ws.agentName() : '' }}</div>
               </div>
               @if (r.status === 'finished') {
                 <button class="st-button primary" [disabled]="busy() || readOnly()" (click)="apply(r)">Apply</button>
