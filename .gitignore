@@ -36,10 +36,8 @@ app/native/bin/
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
 
-# Planning notes (local only)
-PLAN.md
-*PLAN*.md
-*.plan.md
+# Planning notes (local only) — any Markdown file with "plan" in its name, any case
+*[Pp][Ll][Aa][Nn]*.md
 /plans/
 .claude/plans/
 
