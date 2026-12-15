@@ -96,6 +96,8 @@ async function createWindow() {
     backgroundColor: '#15161a',
     title: 'S.T.R.I.P.T.E.A.S.E.',
     icon: join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    // The app has its own navigation; the default menu stays reachable with Alt for its shortcuts.
+    autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,
