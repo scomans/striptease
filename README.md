@@ -27,6 +27,56 @@ with an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
 - **AI**: change sets proposed by Claude and approved by you, mod summaries, categories and
   tags, FOMOD choices, crash and log analysis, an embedded terminal with Claude Code.
 
+## Screenshots
+
+A real setup with about 1,400 active mods, 1,380 plugins and 175,000 files. Click an image to
+see it in full size.
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/overview.png"><img src="docs/screenshots/overview.png" alt="Overview"></a><br>
+      <b>Overview</b>: what needs attention, with counts that link to the pages
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/mods.png"><img src="docs/screenshots/mods.png" alt="Mods"></a><br>
+      <b>Mods</b>: conflict arrows, FOMOD marks, categories; details of the selected mod
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/plugins.png"><img src="docs/screenshots/plugins.png" alt="Plugins"></a><br>
+      <b>Plugins</b>: load order, record conflicts, ESL slots, missing masters, LOOT
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/skse.png"><img src="docs/screenshots/skse.png" alt="SKSE"></a><br>
+      <b>SKSE</b>: which SKSE plugins will not load on the installed game, and why
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/world.png"><img src="docs/screenshots/world.png" alt="World"></a><br>
+      <b>World</b>: heatmap of how many mods change each cell
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/updates.png"><img src="docs/screenshots/updates.png" alt="Updates"></a><br>
+      <b>Updates</b>: newer versions on Nexus and GitHub, rated by risk
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/tools.png"><img src="docs/screenshots/tools.png" alt="Tools"></a><br>
+      <b>Tools</b>: Synthesis, LOD generation, BodySlide, each in its own overlay
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/run.png"><img src="docs/screenshots/run.png" alt="Run"></a><br>
+      <b>Run</b>: executables with arguments, output mod and CPU affinity
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/archives.png"><img src="docs/screenshots/archives.png" alt="Archives"></a><br>
+      <b>Archives</b>: every BSA with its load state and owning mod; searchable contents
+    </td>
+  </tr>
+</table>
+
 ## Install
 
 Linux (any distro, x86_64, glibc 2.39 or newer; no root needed): installs the AppImage of the
