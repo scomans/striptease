@@ -188,19 +188,21 @@ picked in the mod list): $ARGUMENTS
    - its priority from its conflicts: patches and fixes win over what they patch,
      more specific replacers over general ones, a mod's own patches right below it.
    A mod with no conflicts only needs the right separator.
-5. Propose all moves as one change set with \`propose_mod_order\` (\`intoSeparator\`,
-   \`winsOver\`, \`losesTo\`), one short reason per move. Do not move other mods.
-   When a mod already sits in the right place, leave it and say so.
-6. Call \`apply_change_set\` (the user approves it in the app).
-7. For what step 3 found, report each finding with its source (quote the page, or name
-   the data). For a mod that is replaced or must not be used together with the new one,
-   propose disabling it as a separate change set (\`propose_change_set\` with
-   \`enableMods\`, \`enabled: false\`, the reason quoting the source) and call
-   \`apply_change_set\`; never disable anything without that approval. When it is unclear
-   which of the two the user wants to keep, ask with \`ask_user\` first. Missing patches
-   or requirements: name them, the user installs them.
-8. Report where each mod went and why, and the result of the check. Ask with \`ask_user\`
-   when the right place is a matter of taste.
+5. For a mod that step 3 found replaced by a new one or not to be used together with
+   it, plan to disable it. When it is unclear which of the two the user wants to keep,
+   ask with \`ask_user\` before proposing anything. Never disable a mod outside the
+   change set the user approves.
+6. Propose everything as **one** change set with \`propose_change_set\`: a \`moveMods\`
+   operation per move (\`intoSeparator\`, \`winsOver\`, \`losesTo\`) and an
+   \`enableMods\` operation with \`enabled: false\` for the mods to disable, each with a
+   short reason (for disabling, quote the source). Do not move other mods. When a mod
+   already sits in the right place and nothing is to be disabled, propose nothing for it
+   and say so.
+7. Call \`apply_change_set\` (the user approves it in the app).
+8. Report where each mod went and why, and the result of the check: each finding with its
+   source (quote the page, or name the data), what is disabled, and missing patches or
+   requirements (the user installs them). Ask with \`ask_user\` when the right place is
+   a matter of taste.
 `;
 
 const REVIEW_INSTALL_OPTIONS = `---

@@ -1357,7 +1357,7 @@ export class ModListPage implements AfterViewInit {
         disabled: ro || this.ws.cli()?.found === false,
         hidden: !this.placeable(m.indices).length,
         title:
-          'Opens the terminal: Claude Code proposes the separator and priority for these mods (by their file conflicts) and checks whether they replace or clash with installed mods (Nexus page, conflicts), as change sets (/place-new-mods). You approve them on the Changes page.',
+          'Opens the terminal: Claude Code proposes the separator and priority for these mods (by their file conflicts) and checks whether they replace or clash with installed mods (Nexus page, conflicts), as one change set (/place-new-mods). You approve it on the Changes page.',
       }),
       e('claudeLabel', `Label with Claude${many}`, () => this.claudeLabel(m.indices), {
         claude: true,
