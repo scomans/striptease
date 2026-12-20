@@ -45,11 +45,10 @@
   font-size: var(--st-font-size-small);
 }
 .logo {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  background: var(--st-image-logo, none), var(--st-color-accent);
-  background-size: cover;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  background: var(--st-image-logo) center / contain no-repeat;
 }
 .brand {
   letter-spacing: 0.08em;

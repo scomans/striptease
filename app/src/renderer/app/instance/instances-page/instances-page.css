@@ -1,5 +1,19 @@
 :host {
+  position: relative;
   display: block;
+  height: 100%;
+}
+/* The logo as a faint watermark; it sits outside the scroller, so it stays put while the list scrolls. */
+:host::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--st-image-logo) center / min(70vmin, 640px) no-repeat;
+  opacity: 0.06;
+  pointer-events: none;
+}
+.scroller {
+  position: relative;
   height: 100%;
   overflow: auto;
 }
