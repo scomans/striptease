@@ -23,23 +23,23 @@ import { AppUpdate } from './shell/app-update';
 import { type BenchResult, BenchPage } from './shell/bench-page';
 import { ContextMenu, type MenuEntry } from './shell/context-menu';
 import { Dialogs } from './shell/dialogs';
-import { ExecutablesPage } from './tools/executables-page';
 import { InstancesPage } from './instance/instances-page';
 import { ModListPage } from './mods/mod-list-page';
 import { OverviewPage } from './instance/overview-page';
-import { OverwritePage } from './instance/overwrite-page';
-import { PluginsPage } from './plugins/plugins-page';
 import { Prefs } from './shell/prefs';
 import { ProfilesDialog, type ProfilesData } from './instance/profiles-dialog';
 import { Backend, Themes, Trpc } from './shell/services';
 import { Shortcuts, ShortcutsHelp } from './shell/shortcuts';
-import { SksePage } from './plugins/skse-page';
 import { Nexus } from './downloads/nexus-service';
 import { TerminalPanel } from './tools/terminal-panel';
 import { PAGES, type Page, Workspace } from './shell/workspace';
 
 /** Pages loaded on first use (keeps the start bundle small). */
 const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
+  plugins: () => import('./plugins/plugins-page').then((m) => m.PluginsPage),
+  skse: () => import('./plugins/skse-page').then((m) => m.SksePage),
+  executables: () => import('./tools/executables-page').then((m) => m.ExecutablesPage),
+  overwrite: () => import('./instance/overwrite-page').then((m) => m.OverwritePage),
   data: () => import('./data/data-page').then((m) => m.DataPage),
   archives: () => import('./data/archives-page').then((m) => m.ArchivesPage),
   saves: () => import('./data/saves-page').then((m) => m.SavesPage),
@@ -53,20 +53,7 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
 @Component({
   selector: 'st-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [
-    InstancesPage,
-    ModListPage,
-    BenchPage,
-    OverviewPage,
-    PluginsPage,
-    SksePage,
-    ExecutablesPage,
-    OverwritePage,
-    NgComponentOutlet,
-    AiQuestions,
-    TerminalPanel,
-    ContextMenu,
-  ],
+  imports: [InstancesPage, ModListPage, BenchPage, OverviewPage, NgComponentOutlet, AiQuestions, TerminalPanel, ContextMenu],
   template: `
     <header class="appbar">
       <div class="bar">
@@ -258,20 +245,6 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
             }
             @case ('mods') {
               <st-mod-list-page [session]="s" (firstRows)="onFirstRows()" />
-            }
-            @case ('plugins') {
-              <st-plugins-page />
-            }
-            @case ('skse') {
-              <st-skse-page />
-            }
-
-            @case ('executables') {
-              <st-executables-page />
-            }
-
-            @case ('overwrite') {
-              <st-overwrite-page />
             }
             @default {
               @if (lazyPages()[ws.page()]; as c) {
