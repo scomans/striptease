@@ -9,6 +9,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::Duration;
 
 use md5::{Digest, Md5};
 use ureq::Agent;
@@ -16,13 +18,63 @@ use ureq::Agent;
 use crate::api::check_secure;
 use crate::{NexusError, Result};
 
-/// Shared with the UI: bytes so far, expected size, and stop requests.
+/// One transfer as the queue sees it: [`fetch`] reports the bytes so far and the
+/// expected size, the queue reads them and may ask the transfer to stop.
 #[derive(Default, Debug)]
 pub struct Progress {
-    pub done: AtomicU64,
-    pub total: AtomicU64,
-    /// Stop and keep the partial file (pause).
-    pub stop: AtomicBool,
+    done: AtomicU64,
+    total: AtomicU64,
+    stop: AtomicBool,
+    /// Wakes [`Progress::wait_for`] whenever `done` changes.
+    moved: (Mutex<()>, Condvar),
+}
+
+impl Progress {
+    /// Bytes so far and the expected size (0 while unknown).
+    pub fn bytes(&self) -> (u64, u64) {
+        (
+            self.done.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Asks the transfer to stop at the next chunk; the partial file stays.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// The transfer starts at `done` bytes (a continued partial file) of `total`.
+    fn begin(&self, done: u64, total: Option<u64>) {
+        self.total.store(total.unwrap_or(0), Ordering::Relaxed);
+        self.advance(done);
+    }
+
+    /// The file is complete with `bytes`.
+    fn complete(&self, bytes: u64) {
+        self.total.store(bytes, Ordering::Relaxed);
+        self.advance(bytes);
+    }
+
+    /// Records the bytes so far and wakes everyone waiting for them.
+    fn advance(&self, bytes: u64) {
+        let _guard = self.moved.0.lock().unwrap_or_else(|p| p.into_inner());
+        self.done.store(bytes, Ordering::Relaxed);
+        self.moved.1.notify_all();
+    }
+
+    /// Waits until at least `bytes` arrived or the timeout passes. Returns the bytes so
+    /// far.
+    pub fn wait_for(&self, bytes: u64, timeout: Duration) -> u64 {
+        let guard = self.moved.0.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = self.moved.1.wait_timeout_while(guard, timeout, |_| {
+            self.done.load(Ordering::Relaxed) < bytes
+        });
+        self.done.load(Ordering::Relaxed)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,8 +170,7 @@ pub fn fetch(agent: &Agent, url: &str, part: &Path, progress: &Progress) -> Resu
             let total = header("content-range").and_then(|v| range_total(&v));
             if total.is_none_or(|t| t == have) {
                 hash_file(part, &mut h)?;
-                progress.done.store(have, Ordering::Relaxed);
-                progress.total.store(have, Ordering::Relaxed);
+                progress.complete(have);
                 return Ok(Fetched {
                     bytes: have,
                     md5: hex(&h.finalize()),
@@ -143,8 +194,7 @@ pub fn fetch(agent: &Agent, url: &str, part: &Path, progress: &Progress) -> Resu
             });
         }
     };
-    progress.done.store(start, Ordering::Relaxed);
-    progress.total.store(total.unwrap_or(0), Ordering::Relaxed);
+    progress.begin(start, total);
     if let Some(parent) = part.parent() {
         fs::create_dir_all(parent).map_err(NexusError::io(parent))?;
     }
@@ -160,7 +210,7 @@ pub fn fetch(agent: &Agent, url: &str, part: &Path, progress: &Progress) -> Resu
     let mut buf = vec![0u8; CHUNK];
     let mut n = start;
     loop {
-        if progress.stop.load(Ordering::Relaxed) {
+        if progress.stopped() {
             out.flush().map_err(NexusError::io(part))?;
             return Err(NexusError::Cancelled);
         }
@@ -173,7 +223,7 @@ pub fn fetch(agent: &Agent, url: &str, part: &Path, progress: &Progress) -> Resu
         out.write_all(&buf[..k]).map_err(NexusError::io(part))?;
         h.update(&buf[..k]);
         n += k as u64;
-        progress.done.store(n, Ordering::Relaxed);
+        progress.advance(n);
     }
     let file = out
         .into_inner()
@@ -186,7 +236,7 @@ pub fn fetch(agent: &Agent, url: &str, part: &Path, progress: &Progress) -> Resu
             "the connection ended after {n} of {t} bytes"
         )));
     }
-    progress.total.store(n, Ordering::Relaxed);
+    progress.complete(n);
     Ok(Fetched {
         bytes: n,
         md5: hex(&h.finalize()),

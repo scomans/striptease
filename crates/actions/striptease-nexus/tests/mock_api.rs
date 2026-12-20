@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{Shutdown, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -33,8 +34,8 @@ struct Mock {
     base: String,
     seen: Arc<Mutex<Vec<Seen>>>,
     premium: Arc<AtomicBool>,
-    /// Bytes per chunk and delay for the CDN (slow downloads for pause tests).
-    slow: Arc<AtomicBool>,
+    /// Where download links point instead of the mock's own CDN (see [`Mock::stall`]).
+    cdn: Arc<Mutex<Option<String>>>,
     hourly_left: Arc<AtomicUsize>,
 }
 
@@ -64,13 +65,13 @@ fn start() -> Mock {
     let base = format!("http://{}", server.server_addr().to_ip().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let premium = Arc::new(AtomicBool::new(true));
-    let slow = Arc::new(AtomicBool::new(false));
+    let cdn = Arc::new(Mutex::new(None::<String>));
     let hourly_left = Arc::new(AtomicUsize::new(400));
     let m = Mock {
         base: base.clone(),
         seen: seen.clone(),
         premium: premium.clone(),
-        slow: slow.clone(),
+        cdn: cdn.clone(),
         hourly_left: hourly_left.clone(),
     };
     let server = Arc::new(server);
@@ -78,7 +79,7 @@ fn start() -> Mock {
         let server = server.clone();
         let seen = seen.clone();
         let premium = premium.clone();
-        let slow = slow.clone();
+        let cdn = cdn.clone();
         let hourly_left = hourly_left.clone();
         let base = base.clone();
         thread::spawn(move || {
@@ -92,7 +93,7 @@ fn start() -> Mock {
                     range: header(&req, "Range"),
                 });
                 if url.starts_with("/cdn/") {
-                    serve_file(req, &slow);
+                    serve_file(req);
                     continue;
                 }
                 let h = hourly_left.load(Ordering::Relaxed);
@@ -142,10 +143,13 @@ fn start() -> Mock {
                         let ok = premium.load(Ordering::Relaxed)
                             || (query.contains("key=dlkey") && query.contains("expires="));
                         if ok {
+                            let uri = cdn.lock().unwrap().clone().unwrap_or_else(|| {
+                                format!("{base}/cdn/Test%20Mod-100-1-2.7z")
+                            });
                             (
                                 200,
                                 format!(
-                                    r#"[{{"name":"Nexus Global Content Delivery Network","short_name":"Nexus CDN","URI":"{base}/cdn/Test%20Mod-100-1-2.7z"}}]"#
+                                    r#"[{{"name":"Nexus Global Content Delivery Network","short_name":"Nexus CDN","URI":"{uri}"}}]"#
                                 ),
                             )
                         } else {
@@ -172,7 +176,7 @@ fn start() -> Mock {
     m
 }
 
-fn serve_file(req: Request, slow: &AtomicBool) {
+fn serve_file(req: Request) {
     let data = file_bytes();
     let (start, status) = match header(&req, "Range")
         .and_then(|r| r.strip_prefix("bytes=").map(str::to_string))
@@ -187,14 +191,7 @@ fn serve_file(req: Request, slow: &AtomicBool) {
         Some(s) => (s, 206),
         None => (0, 200),
     };
-    let body = data[start..].to_vec();
-    let len = body.len();
-    let reader: Box<dyn Read + Send> = if slow.load(Ordering::Relaxed) {
-        Box::new(SlowReader { data: body, pos: 0 })
-    } else {
-        Box::new(std::io::Cursor::new(body))
-    };
-    let mut resp = Response::new(status.into(), vec![], reader, Some(len), None);
+    let mut resp = Response::from_data(data[start..].to_vec()).with_status_code(status);
     if status == 206 {
         resp.add_header(
             Header::from_bytes(
@@ -207,18 +204,54 @@ fn serve_file(req: Request, slow: &AtomicBool) {
     let _ = req.respond(resp);
 }
 
-struct SlowReader {
-    data: Vec<u8>,
-    pos: usize,
+/// Bytes a stalled download gets before the CDN stops sending.
+const STALL_AT: usize = 32 * 1024;
+
+/// A download that is reliably in the middle of its transfer: the CDN sent the first
+/// [`STALL_AT`] bytes and holds the connection open until [`Stall::cut`].
+struct Stall {
+    cut: mpsc::Sender<()>,
+    cdn: thread::JoinHandle<()>,
 }
 
-impl Read for SlowReader {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        thread::sleep(Duration::from_millis(15));
-        let n = buf.len().min(4096).min(self.data.len() - self.pos);
-        buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
-        self.pos += n;
-        Ok(n)
+impl Mock {
+    /// Points the next download link to a CDN that stalls after [`STALL_AT`] bytes.
+    fn stall(&self) -> Stall {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        *self.cdn.lock().unwrap() = Some(format!("http://{addr}/stall/Test%20Mod-100-1-2.7z"));
+        let override_url = self.cdn.clone();
+        let (cut, cut_rx) = mpsc::channel();
+        let cdn = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while request.read_line(&mut line).unwrap() > 2 {
+                line.clear();
+            }
+            let data = file_bytes();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                data.len()
+            )
+            .unwrap();
+            stream.write_all(&data[..STALL_AT]).unwrap();
+            stream.flush().unwrap();
+            let _ = cut_rx.recv();
+            // Later links go to the normal CDN again.
+            *override_url.lock().unwrap() = None;
+            let _ = stream.shutdown(Shutdown::Both);
+        });
+        Stall { cut, cdn }
+    }
+}
+
+impl Stall {
+    /// Drops the connection, as a stalled CDN eventually does.
+    fn cut(self) {
+        let _ = self.cut.send(());
+        self.cdn.join().unwrap();
     }
 }
 
@@ -421,7 +454,7 @@ fn premium_download_with_meta_and_md5() {
 #[test]
 fn pause_resume_and_restart_continue_the_file() {
     let m = start();
-    m.slow.store(true, Ordering::Relaxed);
+    let stall = m.stall();
     let dir = tmp("resume");
     let state = dir.join("queue.json");
     let id;
@@ -432,22 +465,20 @@ fn pause_resume_and_restart_continue_the_file() {
             premium: true,
         })));
         id = q.add(request(&dir, None));
-        // Wait until some bytes arrived, then pause.
-        for _ in 0..200 {
-            if q.get(id).is_some_and(|v| v.item.bytes > 20_000) {
-                break;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
+        // Pause while the CDN stalls in the middle of the file.
+        let v = q
+            .wait_for_bytes(id, STALL_AT as u64, Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(v.item.bytes, STALL_AT as u64);
         q.pause(id).unwrap();
+        stall.cut();
         let v = q.wait(id, Duration::from_secs(10)).unwrap();
         assert_eq!(v.item.status, Status::Paused);
-        assert!(v.item.bytes > 0 && v.item.bytes < 300_000);
+        assert_eq!(v.item.bytes, STALL_AT as u64);
         let part = dir.join("Test Mod-100-1-2.7z.unfinished");
         assert!(part.is_file());
     }
     // "Restart": a new manager from the saved queue continues with a range request.
-    m.slow.store(false, Ordering::Relaxed);
     let q = Manager::new(Some(state.clone()), download_agent(&config(&m)));
     assert_eq!(q.get(id).unwrap().item.status, Status::Paused);
     q.set_resolver(Some(Arc::new(TestResolver {
@@ -523,7 +554,7 @@ fn free_account_waits_for_the_nxm_link() {
 #[test]
 fn cancel_deletes_the_partial_file() {
     let m = start();
-    m.slow.store(true, Ordering::Relaxed);
+    let stall = m.stall();
     let dir = tmp("cancel");
     let q = Manager::new(None, download_agent(&config(&m)));
     q.set_resolver(Some(Arc::new(TestResolver {
@@ -531,13 +562,11 @@ fn cancel_deletes_the_partial_file() {
         premium: true,
     })));
     let id = q.add(request(&dir, None));
-    for _ in 0..200 {
-        if q.get(id).is_some_and(|v| v.item.bytes > 0) {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    q.wait_for_bytes(id, STALL_AT as u64, Duration::from_secs(10))
+        .unwrap();
+    assert!(dir.join("Test Mod-100-1-2.7z.unfinished").exists());
     q.cancel(id).unwrap();
+    stall.cut();
     let v = q.wait(id, Duration::from_secs(10)).unwrap();
     assert_eq!(v.item.status, Status::Cancelled);
     assert!(!dir.join("Test Mod-100-1-2.7z.unfinished").exists());

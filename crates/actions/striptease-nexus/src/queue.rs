@@ -330,8 +330,9 @@ impl Manager {
         let mut item = s.item.clone();
         let mut speed = 0.0;
         if item.status == Status::Downloading {
-            item.bytes = s.progress.done.load(Ordering::Relaxed);
-            item.total = s.progress.total.load(Ordering::Relaxed).max(item.total);
+            let (bytes, total) = s.progress.bytes();
+            item.bytes = bytes;
+            item.total = total.max(item.total);
             if let Some((t0, b0)) = s.started {
                 let secs = t0.elapsed().as_secs_f64();
                 if secs > 0.2 {
@@ -362,7 +363,7 @@ impl Manager {
         match s.item.status {
             Status::Downloading => {
                 s.discard = discard;
-                s.progress.stop.store(true, Ordering::Relaxed);
+                s.progress.stop();
             }
             Status::Queued | Status::WaitingForNxm | Status::Paused | Status::Failed => {
                 if discard {
@@ -417,6 +418,19 @@ impl Manager {
             !(s.item.status.is_finished() && ids.is_none_or(|ids| ids.contains(&s.item.id)))
         });
         self.changed(&slots, true);
+    }
+
+    /// Waits until the item's current transfer has at least `bytes`, or the timeout
+    /// passes.
+    pub fn wait_for_bytes(&self, id: u64, bytes: u64, timeout: Duration) -> Option<ItemView> {
+        let progress = self
+            .slots()
+            .iter()
+            .find(|s| s.item.id == id)?
+            .progress
+            .clone();
+        progress.wait_for(bytes, timeout);
+        self.get(id)
     }
 
     /// Waits until the item is finished, waits for an NXM link or is paused, or the
@@ -568,13 +582,9 @@ impl Manager {
                 }
                 // Stopped by the user; a transfer that failed after the stop request
                 // (stalled connection) counts as stopped, too.
-                Err(e)
-                    if matches!(e, NexusError::Cancelled)
-                        || progress.stop.load(Ordering::Relaxed) =>
-                {
+                Err(e) if matches!(e, NexusError::Cancelled) || progress.stopped() => {
                     return self.finish(id, |s| {
-                        s.item.bytes = s.progress.done.load(Ordering::Relaxed);
-                        s.item.total = s.progress.total.load(Ordering::Relaxed);
+                        (s.item.bytes, s.item.total) = s.progress.bytes();
                         if s.discard {
                             let _ = fs::remove_file(&part);
                             s.item.status = Status::Cancelled;
@@ -594,7 +604,7 @@ impl Manager {
                 }
                 Err(e) => {
                     return self.finish(id, |s| {
-                        s.item.bytes = s.progress.done.load(Ordering::Relaxed);
+                        s.item.bytes = s.progress.bytes().0;
                         s.item.status = Status::Failed;
                         s.item.error = Some(e.to_string());
                     });
