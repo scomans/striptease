@@ -46,6 +46,21 @@
   .divider .dot { width: 6px; height: 6px; transform: rotate(45deg); border: 1px solid var(--accent); }
 
   .stack > * + * { margin-top: 20px; }
+
+  .download {
+    width: 640px; height: 116px; margin: 0 auto; border-radius: 16px; position: relative;
+    display: flex; align-items: center; gap: 24px; padding: 0 34px;
+    background: linear-gradient(135deg, #7b3fe4 0%, #5a2bb0 55%, #3d1d7a 100%);
+    border: 2px solid #c9a2ff;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), inset 0 -3px 0 rgba(0,0,0,0.3);
+  }
+  .download svg { width: 58px; height: 58px; flex: none; stroke: #fff; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round;
+    filter: drop-shadow(0 2px 3px rgba(0,0,0,0.5)); }
+  .download .t1 { font-family: "Noto Serif", serif; font-weight: 700; font-size: 34px; color: #fff; letter-spacing: 1px;
+    text-shadow: 0 2px 3px rgba(0,0,0,0.55); line-height: 1.1; }
+  .download .t2 { font-size: 17px; color: #eadcff; margin-top: 6px; letter-spacing: 0.3px; }
+  .download-frame { width: 680px; height: 156px; display: flex; align-items: center; justify-content: center; margin: 0 auto;
+    background: radial-gradient(ellipse at center, rgba(150, 90, 255, 0.35), rgba(150, 90, 255, 0) 70%); }
 </style>
 </head>
 <body>
@@ -58,6 +73,10 @@
     <div class="header" data-out="header-before-you-start"><div class="rule l"></div><h2>Before you start</h2><div class="rule r"></div></div>
     <div class="header" data-out="header-credits"><div class="rule l"></div><h2>Credits</h2><div class="rule r"></div></div>
     <div class="divider" data-out="divider"><div class="rule l"></div><div class="dot"></div><div class="gem"></div><div class="dot"></div><div class="rule r"></div></div>
+    <div class="download-frame" data-out="download-github"><div class="download">
+      <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>
+      <div><div class="t1">Download on GitHub</div><div class="t2">Windows installer  ·  Linux AppImage &amp; .deb</div></div>
+    </div></div>
   </div>
 </body>
 </html>
