@@ -256,13 +256,11 @@ fn real_archives_match_7zip() {
         let d = tmp("real");
         let a = Archive::open(p).unwrap();
         let files = plan::simple(&a, "");
-        let t = std::time::Instant::now();
         let targets: Vec<(usize, Vec<PathBuf>)> = files
             .iter()
             .map(|(dst, i)| (*i, vec![d.join("ours").join(dst)]))
             .collect();
         a.extract(&targets).unwrap();
-        eprintln!("{p}: {} files in {:?}", files.len(), t.elapsed());
         let st = std::process::Command::new("7z")
             .arg("x")
             .arg("-y")
