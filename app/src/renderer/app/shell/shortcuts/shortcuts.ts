@@ -22,6 +22,8 @@ export const SHORTCUTS: ShortcutDef[] = [
   { id: 'refresh', label: 'Reload the instance from disk', scope: 'Everywhere', default: 'F5' },
   { id: 'tab.prev', label: 'Previous tab', scope: 'Everywhere', default: 'Ctrl+PageUp' },
   { id: 'tab.next', label: 'Next tab', scope: 'Everywhere', default: 'Ctrl+PageDown' },
+  { id: 'back', label: 'Back to the previous page', scope: 'Everywhere', default: 'Alt+Left' },
+  { id: 'forward', label: 'Forward again', scope: 'Everywhere', default: 'Alt+Right' },
   { id: 'jump', label: 'Jump to mod', scope: 'Mod list', default: 'Ctrl+G' },
   { id: 'group', label: 'Group the selected mods', scope: 'Mod list', default: 'Ctrl+Shift+G' },
   { id: 'focus', label: 'Focus mode on the selection', scope: 'Mod list', default: 'Ctrl+Shift+Space' },

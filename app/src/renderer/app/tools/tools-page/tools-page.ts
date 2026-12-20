@@ -24,6 +24,7 @@ import { EndorseButton } from '../../downloads/endorse/endorse';
 import { Installer } from '../../downloads/installer';
 import { MenuAt } from '../../shell/context-menu/menu-at';
 import { Backend, Trpc } from '../../shell/services';
+import { Pages } from '../../shell/pages';
 import { Workspace } from '../../shell/workspace';
 
 /** The gear menu of an installed tool. */
@@ -64,6 +65,7 @@ interface ToolState {
 })
 export class ToolsPage {
   readonly ws = inject(Workspace);
+  readonly pages = inject(Pages);
   private readonly backend = inject(Backend);
   private readonly trpc = inject(Trpc).client;
   private readonly installer = inject(Installer);

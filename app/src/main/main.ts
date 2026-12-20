@@ -189,8 +189,7 @@ async function createWindow() {
     );
   }
 
-  const hash = mode === 'normal' ? '' : `#${mode}`;
-  await win.loadURL(`${APP_SCHEME}://bundle/index.html${hash}`);
+  await win.loadURL(`${APP_SCHEME}://bundle/index.html`);
 }
 
 if (!secondInstance) app.whenReady().then(createWindow);

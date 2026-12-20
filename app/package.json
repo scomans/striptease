@@ -51,6 +51,7 @@
     "@angular/compiler": "^22.3.2",
     "@angular/core": "^22.3.2",
     "@angular/platform-browser": "^22.3.2",
+    "@angular/router": "^22.3.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@tanstack/virtual-core": "^3.19.17",
     "@trpc/client": "^11.36.4",

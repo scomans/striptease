@@ -94,7 +94,7 @@
             <tr>
               <td [title]="d.file">{{ d.name }}</td>
               <td class="muted">
-                <button class="mod-link" title="Show this mod in the mod list" (click)="ws.showMod(d.mod)">{{ d.mod }}</button>
+                <button class="mod-link" title="Show this mod in the mod list" (click)="pages.showMod(d.mod)">{{ d.mod }}</button>
               </td>
               <td [class]="tone(d.state)" [title]="d.reason ?? ''">{{ label(d.state) }}</td>
               @if (r.target) {
@@ -123,7 +123,7 @@
             <ul class="mods">
               @for (m of r.brokenMods; track m.mod) {
                 <li>
-                  <button class="mod-link strong" title="Show this mod in the mod list" (click)="ws.showMod(m.mod)">{{ m.mod }}</button>
+                  <button class="mod-link strong" title="Show this mod in the mod list" (click)="pages.showMod(m.mod)">{{ m.mod }}</button>
                   <span class="muted mono">{{ m.dlls.join(', ') }}</span>
                   <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
                 </li>
@@ -135,7 +135,7 @@
             <ul class="mods">
               @for (m of r.breakingMods; track m.mod) {
                 <li>
-                  <button class="mod-link strong" title="Show this mod in the mod list" (click)="ws.showMod(m.mod)">{{ m.mod }}</button>
+                  <button class="mod-link strong" title="Show this mod in the mod list" (click)="pages.showMod(m.mod)">{{ m.mod }}</button>
                   <span class="muted mono">{{ m.dlls.join(', ') }}</span>
                   <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
                 </li>

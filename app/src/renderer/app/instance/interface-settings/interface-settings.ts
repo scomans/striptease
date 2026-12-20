@@ -9,7 +9,7 @@ import { MORE, type MenuCatalog } from '../../shell/context-menu/context-menu';
 import { MENU_CATALOGS } from '../../shell/context-menu/menu-catalogs';
 import { Prefs } from '../../shell/prefs';
 import { SHORTCUTS, Shortcuts, comboOf } from '../../shell/shortcuts/shortcuts';
-import { PAGES } from '../../shell/workspace';
+import { PAGES } from '../../shell/pages';
 
 const MENUS: MenuCatalog[] = MENU_CATALOGS;
 /** Tabs that cannot be hidden (the app needs them to be reachable). */

@@ -1,13 +1,11 @@
 // App shell: two-row header (instance and profile, then page tabs), instance selection, the pages of the opened profile
 // and the terminal panel.
-import { NgComponentOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
   type ElementRef,
   HostListener,
-  type Type,
   computed,
   effect,
   inject,
@@ -15,6 +13,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { RouterOutlet } from '@angular/router';
 
 import type { StartMode } from '../../shared/app-api';
 import type { Executable, LaunchInfo, OpenResult } from '../../shared/backend-api';
@@ -24,36 +23,20 @@ import { type BenchResult, BenchPage } from './shell/bench-page/bench-page';
 import { ContextMenu, type MenuEntry } from './shell/context-menu/context-menu';
 import { Dialogs } from './shell/dialogs';
 import { InstancesPage } from './instance/instances-page/instances-page';
-import { ModListPage } from './mods/mod-list-page/mod-list-page';
-import { OverviewPage } from './instance/overview-page/overview-page';
 import { Prefs } from './shell/prefs';
 import { ProfilesDialog, type ProfilesData } from './instance/profiles-dialog/profiles-dialog';
 import { Backend, Themes, Trpc } from './shell/services';
 import { Shortcuts, ShortcutsHelp } from './shell/shortcuts/shortcuts';
 import { Nexus } from './downloads/nexus-service';
 import { TerminalPanel } from './tools/terminal-panel/terminal-panel';
-import { PAGES, type Page, Workspace } from './shell/workspace';
-
-/** Pages loaded on first use (keeps the start bundle small). */
-const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
-  plugins: () => import('./plugins/plugins-page/plugins-page').then((m) => m.PluginsPage),
-  skse: () => import('./plugins/skse-page/skse-page').then((m) => m.SksePage),
-  executables: () => import('./tools/executables-page/executables-page').then((m) => m.ExecutablesPage),
-  overwrite: () => import('./instance/overwrite-page/overwrite-page').then((m) => m.OverwritePage),
-  data: () => import('./data/data-page/data-page').then((m) => m.DataPage),
-  archives: () => import('./data/archives-page/archives-page').then((m) => m.ArchivesPage),
-  saves: () => import('./data/saves-page/saves-page').then((m) => m.SavesPage),
-  world: () => import('./plugins/world-page/world-page').then((m) => m.WorldPage),
-  logs: () => import('./data/logs-page/logs-page').then((m) => m.LogsPage),
-  updates: () => import('./mods/updates-page/updates-page').then((m) => m.UpdatesPage),
-  tools: () => import('./tools/tools-page/tools-page').then((m) => m.ToolsPage),
-  changes: () => import('./changes/changes-page/changes-page').then((m) => m.ChangesPage),
-};
+import { PAGES, Pages, START_PAGE } from './shell/pages';
+import { SelftestProbe } from './shell/selftest-probe';
+import { Workspace } from './shell/workspace';
 
 @Component({
   selector: 'st-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [InstancesPage, ModListPage, BenchPage, OverviewPage, NgComponentOutlet, AiQuestions, TerminalPanel, ContextMenu],
+  imports: [InstancesPage, BenchPage, RouterOutlet, AiQuestions, TerminalPanel, ContextMenu],
   templateUrl: './app.html',
   styleUrl: './app.css',
 })
@@ -64,6 +47,8 @@ export class App {
   private readonly dialogs = inject(Dialogs);
 
   readonly ws = inject(Workspace);
+  readonly pages = inject(Pages);
+  private readonly probe = inject(SelftestProbe);
   readonly prefs = inject(Prefs);
   private readonly shortcuts = inject(Shortcuts);
   /** Polls the download queue and NXM link results (links from the browser). */
@@ -73,7 +58,6 @@ export class App {
   readonly session = this.ws.session;
   readonly opening = signal('');
   readonly error = signal('');
-  private readonly modList = viewChild(ModListPage);
 
   /** The default executable (first of the Run page) and its launch while it runs. */
   readonly defaultExe = signal<Executable | null>(null);
@@ -97,22 +81,18 @@ export class App {
     ].join('\n');
   });
 
-  private selftest?: { t0: number; resolveFirstRows: () => void };
-
-  /** Components of the pages in `LAZY` loaded so far. */
-  readonly lazyPages = signal<Partial<Record<Page, Type<unknown>>>>({});
   /** Entries in the overwrite folder (for the warning). */
   readonly overwriteCount = signal(0);
   readonly overwriteDismissed = signal(false);
   readonly overwriteWarning = computed(() =>
-    this.prefs.overwriteWarning() && !this.overwriteDismissed() && this.ws.page() !== 'overwrite' ? this.overwriteCount() : 0,
+    this.prefs.overwriteWarning() && !this.overwriteDismissed() && this.pages.current() !== 'overwrite' ? this.overwriteCount() : 0,
   );
   /** Mods with a known update (for hiding an idle Updates tab). */
   readonly updateCount = signal(0);
   /** Header tabs without the ones hidden in the settings (the open page stays visible). */
   readonly tabs = computed(() => {
     const hidden = this.prefs.hiddenTabs();
-    const page = this.ws.page();
+    const page = this.pages.current();
     return PAGES.filter((p) => {
       if (p.id === page) return true;
       if (hidden.has(p.id)) return false;
@@ -128,7 +108,7 @@ export class App {
   /** How many header tabs fit next to the start button; the rest are in the "⋯" menu. */
   readonly fitCount = signal(Number.POSITIVE_INFINITY);
   readonly overflowTabs = computed(() => this.tabs().slice(this.fitCount()));
-  readonly overflowActive = computed(() => this.overflowTabs().some((p) => p.id === this.ws.page()));
+  readonly overflowActive = computed(() => this.overflowTabs().some((p) => p.id === this.pages.current()));
   readonly overflowPending = computed(() => !!this.pendingCount() && this.overflowTabs().some((p) => p.id === 'changes'));
   readonly overflowLabels = computed(() =>
     this.overflowTabs()
@@ -140,8 +120,10 @@ export class App {
     this.overflowTabs().map((p) => ({
       id: p.id,
       label:
-        (p.id === this.ws.page() ? '✓ ' : '') + p.label + (p.id === 'changes' && this.pendingCount() ? ` (${this.pendingCount()})` : ''),
-      run: () => this.ws.page.set(p.id),
+        (p.id === this.pages.current() ? '✓ ' : '') +
+        p.label +
+        (p.id === 'changes' && this.pendingCount() ? ` (${this.pendingCount()})` : ''),
+      run: () => void this.pages.go(p.id),
     })),
   );
 
@@ -194,11 +176,6 @@ export class App {
       if (id) document.documentElement.dataset['agent'] = id;
     });
     effect(() => {
-      const page = this.ws.page();
-      const load = LAZY[page];
-      if (load && !untracked(this.lazyPages)[page]) void load().then((c) => this.lazyPages.update((m) => ({ ...m, [page]: c })));
-    });
-    effect(() => {
       const s = this.session();
       this.ws.editSeq();
       if (s && this.prefs.hideIdleUpdates()) untracked(() => void this.loadUpdateCount(s.handle));
@@ -206,7 +183,7 @@ export class App {
     effect(() => {
       const s = this.session();
       this.ws.editSeq();
-      this.ws.page();
+      this.pages.current();
       if (s && this.prefs.overwriteWarning()) untracked(() => void this.loadOverwriteCount(s.handle));
     });
     effect(() => {
@@ -235,13 +212,13 @@ export class App {
       const previous = this.session();
       const s = await backend.openSession(dir, profile);
       this.ws.reset();
+      // Measurements open the mod list directly and skip the analysis.
+      await this.pages.go(this.mode() === 'selftest' ? 'mods' : START_PAGE, true);
       this.session.set(s);
       this.ws.watchWriteStatus();
       this.ws.watchAi();
       if (previous) backend.closeSession(previous.handle);
-      // Measurements open the mod list directly and skip the analysis.
-      if (this.mode() === 'selftest') this.ws.page.set('mods');
-      else void this.ws.analyze();
+      if (this.mode() !== 'selftest') void this.ws.analyze();
       await this.trpc.instances.opened.mutate(dir);
     } catch (e) {
       this.error.set((e as Error).message);
@@ -305,10 +282,24 @@ export class App {
     } else if (sc.matches('tab.prev', e) || sc.matches('tab.next', e)) {
       e.preventDefault();
       const tabs = this.tabs();
-      const i = tabs.findIndex((t) => t.id === this.ws.page());
+      const i = tabs.findIndex((t) => t.id === this.pages.current());
       const next = tabs[(i + (sc.matches('tab.next', e) ? 1 : -1) + tabs.length) % tabs.length];
-      if (next) this.ws.page.set(next.id);
+      if (next) void this.pages.go(next.id);
+    } else if (sc.matches('back', e)) {
+      e.preventDefault();
+      this.pages.back();
+    } else if (sc.matches('forward', e)) {
+      e.preventDefault();
+      this.pages.forward();
     }
+  }
+
+  /** The back and forward buttons of the mouse. */
+  @HostListener('document:mouseup', ['$event'])
+  globalMouse(e: MouseEvent) {
+    if (!this.session() || document.querySelector('.cdk-overlay-container .st-dialog')) return;
+    if (e.button === 3) this.pages.back();
+    else if (e.button === 4) this.pages.forward();
   }
 
   /** F5: reload the profile from disk (changes made outside the app). */
@@ -380,10 +371,6 @@ export class App {
     if (s) (await this.backend.ready).closeSession(s.handle);
   }
 
-  onFirstRows() {
-    this.selftest?.resolveFirstRows();
-  }
-
   benchDone(results: BenchResult[]) {
     void this.trpc.report.mutate({ kind: 'bench', data: { results, rowHeight: this.themes.rowHeight() } });
   }
@@ -402,16 +389,16 @@ export class App {
       backend.closeSession(cold.handle);
       report['backendNoCacheMs'] = cold.stats.totalMs;
 
-      const firstRows = new Promise<void>((resolve) => (this.selftest = { t0: 0, resolveFirstRows: resolve }));
+      const firstRows = this.probe.firstRows();
       const t0 = performance.now();
       await this.open(instance);
       const s = this.session();
       if (!s) throw new Error(this.error() || 'open failed');
       report['backendStats'] = s.stats;
       report['openRoundtripMs'] = performance.now() - t0;
-      await firstRows;
+      const modList = await firstRows;
       report['firstRowsPaintedMs'] = performance.now() - t0;
-      await this.modList()?.scrollToEndAndWait();
+      await modList.scrollToEndAndWait();
       report['lastRowsLoadedMs'] = performance.now() - t0;
       report['mods'] = s.modCount;
       report['activeMods'] = s.activeCount;

@@ -16,6 +16,7 @@ import {
 } from '@angular/core';
 
 import type { HeatCell, HeatWorld, Heatmap } from '../../../../shared/backend-api';
+import { Pages } from '../../shell/pages';
 import { Workspace } from '../../shell/workspace';
 import { CELL_PX, boundsOf, heatColour, reliefImage } from '../world-relief';
 import { WorldData, type WorldViewState } from '../world-data';
@@ -48,6 +49,7 @@ const LEGEND = [1, 2, 3, 5, 8, 13].map((v) => heatColour(v, 13));
 })
 export class WorldPage {
   readonly ws = inject(Workspace);
+  readonly pages = inject(Pages);
   private readonly data = inject(WorldData);
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
   private readonly frame = viewChild.required<ElementRef<HTMLElement>>('frame');

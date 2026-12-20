@@ -1,6 +1,18 @@
 // Plugin list (PLAN 4.6.3/4.6.4): load order with flags, masters, record conflicts and
 // LOOT results. Filtering happens in the backend; the list fetches visible slices.
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  input,
+  linkedSignal,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 
 import type {
   LootSortResult,
@@ -46,6 +58,13 @@ const PLUGIN_COLUMNS: { key: PluginSortKey | null; label: string; cls: string }[
 })
 export class PluginsPage {
   readonly ws = inject(Workspace);
+  /** Query parameter from `Pages.showPlugins` (a single name comes as a string). */
+  readonly showPlugins = input<string | string[]>();
+  /** The plugins to jump to, until the jump is done. */
+  private readonly focus = linkedSignal(() => {
+    const names = this.showPlugins();
+    return names === undefined ? null : { names: [names].flat() };
+  });
   readonly themes = inject(Themes);
   private readonly backend = inject(Backend);
   private readonly destroyRef = inject(DestroyRef);
@@ -118,7 +137,7 @@ export class PluginsPage {
     });
     // A jump request (e.g. from the installer's plugin report) while the page is open.
     effect(() => {
-      if (this.ws.pluginFocus() && this.ws.analysis()) untracked(() => void this.apply(false));
+      if (this.focus() && this.ws.analysis()) untracked(() => void this.apply(false));
     });
     this.destroyRef.onDestroy(() => {
       clearInterval(this.autoScroll);
@@ -159,7 +178,7 @@ export class PluginsPage {
    * the rows of the fresh analysis get the jump too.
    */
   private async applyFocus() {
-    const f = this.ws.pluginFocus();
+    const f = this.focus();
     const s = this.ws.session();
     const first = f?.names[0];
     if (!f || !s || first === undefined) return;
@@ -173,7 +192,7 @@ export class PluginsPage {
       }
       return;
     }
-    if (!this.ws.analyzing()) this.ws.pluginFocus.set(null);
+    if (!this.ws.analyzing()) this.focus.set(null);
     this.list()?.scrollToIndex(Math.max(0, pos - 5));
     this.picked.set(new Set(f.names));
     this.anchor = pos;

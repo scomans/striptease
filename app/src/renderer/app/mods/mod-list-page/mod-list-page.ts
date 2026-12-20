@@ -18,7 +18,6 @@ import {
   effect,
   inject,
   input,
-  output,
   signal,
   untracked,
   viewChild,
@@ -62,6 +61,8 @@ import { Backend, Themes, Trpc } from '../../shell/services';
 import { Shortcuts } from '../../shell/shortcuts/shortcuts';
 import { VirtualList } from '../../shell/virtual-list/virtual-list';
 import type { Range } from '../../shell/virtual-list/virtual-list-base';
+import { Pages } from '../../shell/pages';
+import { type MeasuredList, SelftestProbe } from '../../shell/selftest-probe';
 import { Workspace } from '../../shell/workspace';
 
 interface ModColumn {
@@ -150,13 +151,15 @@ interface MenuState {
   templateUrl: './mod-list-page.html',
   styleUrl: './mod-list-page.css',
 })
-export class ModListPage implements AfterViewInit {
+export class ModListPage implements AfterViewInit, MeasuredList {
   readonly themes = inject(Themes);
   private readonly backend = inject(Backend);
   private readonly dialogs = inject(Dialogs);
   private readonly trpcClient = inject(Trpc).client;
   private readonly destroyRef = inject(DestroyRef);
   readonly ws = inject(Workspace);
+  private readonly pages = inject(Pages);
+  private readonly probe = inject(SelftestProbe);
   readonly installer = inject(Installer);
   readonly updater = inject(ModUpdates);
   private readonly nexus = inject(Nexus);
@@ -227,9 +230,11 @@ export class ModListPage implements AfterViewInit {
   readonly conflictTitles = CONFLICT_TITLE;
   readonly title = separatorTitle;
 
-  readonly session = input.required<OpenResult>();
-  /** Fires once the first rows are in the DOM (used for measurements). */
-  readonly firstRows = output<void>();
+  /** The opened profile: the pages are only routed while one is open (see `App`). */
+  readonly session = computed(() => this.ws.session() as OpenResult);
+  /** Query parameters from `Pages.showMods` and `Pages.showMod`. */
+  readonly showFlags = input<string>();
+  readonly showMod = input<string>();
 
   private readonly list = viewChild.required(VirtualList);
   readonly count = signal(0);
@@ -327,22 +332,17 @@ export class ModListPage implements AfterViewInit {
     });
     // Filter requests from the dashboard, and fresh flags after an analysis.
     effect(() => {
-      const req = this.ws.modFlagRequest();
-      if (!req) return;
+      const flags = this.showFlags();
+      if (flags === undefined) return;
       untracked(() => {
-        this.ws.modFlagRequest.set(null);
-        this.flags.set(req.flags);
+        this.flags.set(Number(flags));
         void this.applyFilter();
       });
     });
     // Jump requests from other pages (e.g. the SKSE report).
     effect(() => {
-      const req = this.ws.modFocus();
-      if (!req) return;
-      untracked(() => {
-        this.ws.modFocus.set(null);
-        void this.jumpToName(req.name);
-      });
+      const name = this.showMod();
+      if (name !== undefined) untracked(() => void this.jumpToName(name));
     });
     effect(() => {
       if (this.ws.analysis()) untracked(() => void this.applyFilter(false));
@@ -481,7 +481,7 @@ export class ModListPage implements AfterViewInit {
     );
     if (!this.firstRowsSent && this.rows()[range.start] !== undefined) {
       this.firstRowsSent = true;
-      requestAnimationFrame(() => requestAnimationFrame(() => this.firstRows.emit()));
+      requestAnimationFrame(() => requestAnimationFrame(() => this.probe.firstRowsPainted(this)));
     }
   }
 
@@ -913,7 +913,7 @@ export class ModListPage implements AfterViewInit {
     const problems = this.updater.error() || r.results.some((u) => u.skipped || u.needsChoices);
     if (r.notUpdatable.length)
       this.ws.editError.set(`No file on Nexus matches the installed one, update by hand on the Updates page: ${r.notUpdatable.join(', ')}`);
-    if (problems) this.ws.page.set('updates');
+    if (problems) void this.pages.go('updates');
   }
 
   async openNexus(modId: number) {

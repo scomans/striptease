@@ -9,6 +9,7 @@ import { InstallDialog, type InstallChoice, type InstallDialogData } from './ins
 import { PluginPlacementDialog, type PluginPlacementData } from './plugin-placement-dialog/plugin-placement-dialog';
 import { Dialogs } from '../shell/dialogs';
 import { Backend } from '../shell/services';
+import { Pages } from '../shell/pages';
 import { Workspace } from '../shell/workspace';
 
 export interface Placement {
@@ -21,6 +22,7 @@ export interface Placement {
 export class Installer {
   private readonly backend = inject(Backend);
   readonly ws = inject(Workspace);
+  private readonly pages = inject(Pages);
   private readonly dialogs = inject(Dialogs);
 
   /** Installer options to review (re-evaluation after installs and removals). */
@@ -145,8 +147,7 @@ export class Installer {
     if (res?.plugins?.length) {
       const show = await this.dialogs.open<'show', PluginPlacementData>(PluginPlacementDialog, { mod, result: res });
       if (show) {
-        this.ws.pluginFocus.set({ names: res.plugins.map((p) => p.name) });
-        this.ws.page.set('plugins');
+        this.pages.showPlugins(res.plugins.map((p) => p.name));
       }
     }
   }

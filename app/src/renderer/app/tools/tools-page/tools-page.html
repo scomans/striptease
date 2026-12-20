@@ -550,7 +550,7 @@
           <button class="st-button" (click)="open(t.def.url)">Get {{ t.def.name }}</button>
         }
         <button class="st-button" [disabled]="blocked()" (click)="installTool()">Install the download…</button>
-        <button class="st-button ghost" (click)="ws.page.set('executables')">Add the program…</button>
+        <button class="st-button ghost" (click)="pages.go('executables')">Add the program…</button>
       </div>
     </div>
   }

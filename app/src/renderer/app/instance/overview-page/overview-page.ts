@@ -5,7 +5,8 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 
 import { type MasterlistStatus, ModFlag, type SystemStatus, type Whiteout, flagCount } from '../../../../shared/backend-api';
 import { Backend, Trpc } from '../../shell/services';
-import { type Page, Workspace } from '../../shell/workspace';
+import { type Page, Pages } from '../../shell/pages';
+import { Workspace } from '../../shell/workspace';
 
 interface StateTile {
   flag: number;
@@ -64,6 +65,7 @@ const EXPLORE: { page: Page; label: string; hint: string }[] = [
 })
 export class OverviewPage {
   readonly ws = inject(Workspace);
+  readonly pages = inject(Pages);
   private readonly backend = inject(Backend);
   private readonly trpc = inject(Trpc).client;
   readonly tiles = TILES;
@@ -83,7 +85,7 @@ export class OverviewPage {
   readonly attention = computed<Attention[]>(() => {
     const a = this.ws.analysis();
     if (!a) return [];
-    const go = (page: Page) => () => this.ws.page.set(page);
+    const go = (page: Page) => () => void this.pages.go(page);
     const out: Attention[] = [];
     const broken = this.count(ModFlag.SkseBroken);
     if (broken || !a.skse.skseMatchesGame || !a.skse.addressLibraryPresent) {
@@ -106,7 +108,7 @@ export class OverviewPage {
         title: `${a.plugins.withProblems} plugin(s) with problems`,
         detail: 'Missing or late masters, unreadable files.',
         action: 'Show mods',
-        run: () => this.ws.showMods(ModFlag.PluginProblem),
+        run: () => this.pages.showMods(ModFlag.PluginProblem),
       });
     }
     if (a.skse.updatePending) {

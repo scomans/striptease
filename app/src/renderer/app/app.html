@@ -53,7 +53,7 @@
       </div>
       @for (p of tabs(); track p.id; let i = $index) {
         @if (i < fitCount()) {
-          <button class="tab" [class.active]="ws.page() === p.id" (click)="ws.page.set(p.id)">
+          <button class="tab" [class.active]="pages.current() === p.id" (click)="pages.go(p.id)">
             {{ p.label }}
             @if (p.id === 'changes' && pendingCount()) {
               <span class="st-badge pending" [title]="pendingCount() + ' change sets wait for approval'">{{ pendingCount() }}</span>
@@ -142,17 +142,17 @@
       {{ n.text }}
       <span class="st-spacer"></span>
       @if (n.showDownloads) {
-        <button class="st-button" (click)="ws.page.set('mods')">Show in Downloads</button>
+        <button class="st-button" (click)="pages.go('mods')">Show in Downloads</button>
       }
       <button class="st-button ghost" (click)="nexus.dismissNotice(n.at)">Dismiss</button>
     </div>
   }
   <st-ai-questions />
-  @if (ws.ai()?.requested?.length && ws.page() !== 'changes') {
+  @if (ws.ai()?.requested?.length && pages.current() !== 'changes') {
     <div class="st-banner waiting st-ai">
       {{ ws.agentName() }} is waiting for your approval of {{ ws.ai()?.requested?.length === 1 ? 'a change set' : 'change sets' }}.
       <span class="st-spacer"></span>
-      <button class="st-button primary" (click)="ws.page.set('changes')">Review</button>
+      <button class="st-button primary" (click)="pages.go('changes')">Review</button>
     </div>
   }
 }
@@ -161,7 +161,7 @@
     The overwrite folder has {{ n }} {{ n === 1 ? 'entry' : 'entries' }}: files that tools or the game wrote. Move them into a mod, so they
     do not override everything else.
     <span class="st-spacer"></span>
-    <button class="st-button" (click)="ws.page.set('overwrite')">Show</button>
+    <button class="st-button" (click)="pages.go('overwrite')">Show</button>
     <button class="st-button ghost" title="Until the next start" (click)="overwriteDismissed.set(true)">Dismiss</button>
     <button class="st-button ghost" title="Can be turned on again in the settings" (click)="prefs.update({ overwriteWarning: false })">
       Do not warn again
@@ -178,19 +178,8 @@
     <st-bench-page (done)="benchDone($event)" />
   } @else if (session(); as s) {
     <div class="pages">
-      @switch (ws.page()) {
-        @case ('overview') {
-          <st-overview-page />
-        }
-        @case ('mods') {
-          <st-mod-list-page [session]="s" (firstRows)="onFirstRows()" />
-        }
-        @default {
-          @if (lazyPages()[ws.page()]; as c) {
-            <ng-container *ngComponentOutlet="c" />
-          }
-        }
-      }
+      <!-- Shown only with a session open: the pages work on it. -->
+      <router-outlet />
     </div>
     <st-terminal-panel [cwd]="s.instanceDir" />
   } @else if (opening()) {

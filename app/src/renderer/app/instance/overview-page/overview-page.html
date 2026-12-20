@@ -12,27 +12,27 @@
           >
         </div>
         <div class="stats">
-          <button class="stat" (click)="ws.page.set('mods')" title="Open the mod list">
+          <button class="stat" (click)="pages.go('mods')" title="Open the mod list">
             <span class="n"
               >{{ s.activeCount }}<small> / {{ s.modCount }}</small></span
             >
             <span class="label">mods active</span>
           </button>
-          <button class="stat" (click)="ws.page.set('plugins')" title="Open the plugin list">
+          <button class="stat" (click)="pages.go('plugins')" title="Open the plugin list">
             <span class="n"
               >{{ a.plugins.stats.active }}<small> / {{ a.plugins.total }}</small></span
             >
             <span class="label">plugins active</span>
           </button>
-          <button class="stat" (click)="ws.page.set('data')" title="Open the virtual file tree">
+          <button class="stat" (click)="pages.go('data')" title="Open the virtual file tree">
             <span class="n">{{ s.stats.files.toLocaleString() }}</span>
             <span class="label">files in the tree</span>
           </button>
-          <button class="stat" (click)="ws.page.set('mods')" title="Open the mod list">
+          <button class="stat" (click)="pages.go('mods')" title="Open the mod list">
             <span class="n">{{ s.stats.conflictedFiles.toLocaleString() }}</span>
             <span class="label">conflicted files</span>
           </button>
-          <button class="stat" (click)="ws.page.set('overwrite')" title="Open overwrite">
+          <button class="stat" (click)="pages.go('overwrite')" title="Open overwrite">
             <span class="n" [class.zero]="!s.overwriteFiles">{{ s.overwriteFiles.toLocaleString() }}</span>
             <span class="label">files in overwrite</span>
           </button>
@@ -65,7 +65,7 @@
     <section class="tiles">
       @for (t of tiles; track t.flag) {
         @let n = count(t.flag);
-        <button [class]="'tile st-card ' + (n ? t.tone : 'zero')" [title]="t.hint" (click)="ws.showMods(t.flag)">
+        <button [class]="'tile st-card ' + (n ? t.tone : 'zero')" [title]="t.hint" (click)="pages.showMods(t.flag)">
           <span class="n">{{ n }}</span>
           <span class="label">{{ t.label }}</span>
         </button>
@@ -74,7 +74,7 @@
 
     <section class="explore">
       @for (e of explore; track e.page) {
-        <button class="link" (click)="ws.page.set(e.page)">
+        <button class="link" (click)="pages.go(e.page)">
           <b>{{ e.label }}</b>
           <span class="muted small">{{ e.hint }}</span>
         </button>
@@ -118,7 +118,7 @@
           <dd>{{ a.plugins.eslEligible }}</dd>
         </dl>
         <div class="actions">
-          <button class="st-button" (click)="ws.page.set('plugins')">Plugin list</button>
+          <button class="st-button" (click)="pages.go('plugins')">Plugin list</button>
           <button class="st-button st-ai" (click)="ws.runInTerminal({ task: 'check-load-order' })">Check with {{ ws.agentName() }}</button>
         </div>
       </div>
@@ -157,7 +157,7 @@
           </ul>
         }
         <div class="actions">
-          <button class="st-button" (click)="ws.page.set('skse')">SKSE report</button>
+          <button class="st-button" (click)="pages.go('skse')">SKSE report</button>
           @if (a.skse.updatePending) {
             <button
               class="st-button primary"
@@ -190,7 +190,7 @@
             {{ downloading() ? 'Downloading…' : masterlist()?.present ? 'Update masterlist' : 'Download masterlist' }}
           </button>
           @if (a.loot.ok) {
-            <button class="st-button" (click)="ws.page.set('plugins')">Show plugins</button>
+            <button class="st-button" (click)="pages.go('plugins')">Show plugins</button>
           }
         </div>
         @if (downloadError()) {
@@ -217,7 +217,7 @@
           <p class="muted">No overlay deletion markers.</p>
         }
         <div class="actions">
-          <button class="st-button" (click)="ws.page.set('overwrite')">Open overwrite</button>
+          <button class="st-button" (click)="pages.go('overwrite')">Open overwrite</button>
         </div>
       </div>
 

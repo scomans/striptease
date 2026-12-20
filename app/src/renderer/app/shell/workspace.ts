@@ -1,6 +1,5 @@
-// State of the opened profile shared by the pages: session, analysis summary, current
-// page, cross-page requests (open the mod list with a filter, run a command in the
-// terminal).
+// State of the opened profile shared by the pages: session, analysis summary, and
+// requests to the terminal panel (run a command in it).
 import { Injectable, computed, inject, signal } from '@angular/core';
 
 import type {
@@ -16,41 +15,8 @@ import type {
   TaskCall,
   WriteStatus,
 } from '../../../shared/backend-api';
+import { Pages } from './pages';
 import { Backend } from './services';
-
-export type Page =
-  | 'overview'
-  | 'mods'
-  | 'plugins'
-  | 'data'
-  | 'archives'
-  | 'saves'
-  | 'skse'
-  | 'world'
-  | 'logs'
-  | 'updates'
-  | 'executables'
-  | 'tools'
-  | 'overwrite'
-  | 'changes';
-
-/** Header tabs in their order. */
-export const PAGES: { id: Page; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'mods', label: 'Mods' },
-  { id: 'plugins', label: 'Plugins' },
-  { id: 'data', label: 'Data' },
-  { id: 'archives', label: 'Archives' },
-  { id: 'saves', label: 'Saves' },
-  { id: 'skse', label: 'SKSE' },
-  { id: 'world', label: 'World' },
-  { id: 'logs', label: 'Logs' },
-  { id: 'updates', label: 'Updates' },
-  { id: 'executables', label: 'Run' },
-  { id: 'tools', label: 'Tools' },
-  { id: 'overwrite', label: 'Overwrite' },
-  { id: 'changes', label: 'Changes' },
-];
 
 /** A command for the terminal panel; `seq` makes repeated requests distinct. */
 export interface TerminalRequest {
@@ -64,18 +30,12 @@ export interface TerminalRequest {
 @Injectable({ providedIn: 'root' })
 export class Workspace {
   private readonly backend = inject(Backend);
+  private readonly pages = inject(Pages);
 
   readonly session = signal<OpenResult | null>(null);
   readonly analysis = signal<AnalysisSummary | null>(null);
   readonly analyzing = signal(false);
   readonly analysisError = signal('');
-  readonly page = signal<Page>('overview');
-  /** Plugins the plugin page should scroll to and select when it is shown next. */
-  readonly pluginFocus = signal<{ names: string[] } | null>(null);
-  /** Flag mask the mod list should apply when it is shown next. */
-  readonly modFlagRequest = signal<{ flags: number } | null>(null);
-  /** Mod the mod list should scroll to and select when it is shown next. */
-  readonly modFocus = signal<{ name: string } | null>(null);
   readonly terminalOpen = signal(false);
   readonly terminalRequest = signal<TerminalRequest | null>(null);
   /** The AI CLIs and the selected one (PLAN 4.6.8); null until first loaded. */
@@ -135,7 +95,7 @@ export class Workspace {
     const run = await this.edit(async () => (await this.backend.ready).toolRun(s.instanceDir, s.profile, req));
     if (run) {
       this.toolSeq.update((n) => n + 1);
-      this.page.set('tools');
+      void this.pages.go('tools');
     }
     return run;
   }
@@ -241,17 +201,6 @@ export class Workspace {
     this.analysis.set({ ...a, flagCounts: counts });
   }
 
-  showMods(flags: number): void {
-    this.modFlagRequest.set({ flags });
-    this.page.set('mods');
-  }
-
-  /** Switches to the mod list with the named mod scrolled into view and selected. */
-  showMod(name: string): void {
-    this.modFocus.set({ name });
-    this.page.set('mods');
-  }
-
   async loadAgents(): Promise<void> {
     this.agents.set(await (await this.backend.ready).agents());
   }
@@ -288,8 +237,5 @@ export class Workspace {
     this.editError.set('');
     this.analysis.set(null);
     this.analysisError.set('');
-    this.page.set('overview');
-    this.modFlagRequest.set(null);
-    this.modFocus.set(null);
   }
 }

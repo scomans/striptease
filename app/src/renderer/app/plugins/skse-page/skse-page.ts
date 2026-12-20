@@ -4,6 +4,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 
 import type { SkseDll, SkseReport, SkseState } from '../../../../shared/backend-api';
 import { Backend } from '../../shell/services';
+import { Pages } from '../../shell/pages';
 import { Workspace } from '../../shell/workspace';
 
 const STATE_LABEL: Record<SkseState, string> = {
@@ -35,6 +36,7 @@ const STATE_ORDER: SkseState[] = [
 })
 export class SksePage {
   readonly ws = inject(Workspace);
+  readonly pages = inject(Pages);
   private readonly backend = inject(Backend);
 
   /** Target the user picked; until then the installed version, or the next update while

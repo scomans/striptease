@@ -77,7 +77,7 @@
             @if (m.id === 0) {
               <span class="muted">{{ m.name }}</span>
             } @else {
-              <button class="mod-link" title="Show this mod in the mod list" (click)="ws.showMod(m.name)">{{ m.name }}</button>
+              <button class="mod-link" title="Show this mod in the mod list" (click)="pages.showMod(m.name)">{{ m.name }}</button>
             }
             @if (m.land) {
               <span class="badge" title="This mod replaces the cell's landscape">landscape</span>
