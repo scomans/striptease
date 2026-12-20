@@ -83,6 +83,10 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # One checksum file for every asset, in the format `sha256sum -c` reads.
+      - name: Write SHA256SUMS
+        working-directory: dist
+        run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
       # The notes open with direct download links (--generate-notes appends the changelog).
       - name: Create the release
         env:
