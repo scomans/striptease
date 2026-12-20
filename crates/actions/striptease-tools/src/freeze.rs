@@ -227,10 +227,12 @@ mod tests {
     use super::*;
     use std::time::{Duration, SystemTime};
 
+    /// The report only compares log times with each other, so "now" is a fixed point.
     fn write_at(path: &Path, text: &str, secs_ago: u64) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
-        let t = SystemTime::now() - Duration::from_secs(secs_ago);
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let t = now - Duration::from_secs(secs_ago);
         fs::File::options()
             .write(true)
             .open(path)
