@@ -98,7 +98,13 @@
                   <span class="warn" [title]="'Also used by: ' + keys.clashes(s.id, combo).join(', ')">clash</span>
                 }
                 @if (combo !== s.default) {
-                  <button class="st-button ghost" [title]="'Back to ' + s.default" (click)="keys.set(s.id, null)">Reset</button>
+                  <button
+                    class="st-button ghost"
+                    [title]="s.default ? 'Back to ' + s.default : 'Back to no key'"
+                    (click)="keys.set(s.id, null)"
+                  >
+                    Reset
+                  </button>
                 }
               </div>
             </td>
