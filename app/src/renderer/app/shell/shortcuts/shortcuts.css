@@ -1,0 +1,40 @@
+.help {
+  width: min(560px, 92vw);
+}
+h1 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+td {
+  padding: 2px var(--st-space-3) 2px 0;
+}
+table {
+  border-collapse: collapse;
+}
+.combo {
+  white-space: nowrap;
+}
+/* Key caps: raised border at the bottom like a keyboard key. */
+kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 1px 6px;
+  border: 1px solid var(--st-color-border);
+  border-bottom-width: 3px;
+  border-radius: 5px;
+  background: var(--st-color-surface-2, var(--st-color-row-alt));
+  color: var(--st-color-fg);
+  font: inherit;
+  font-size: var(--st-font-size-small);
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
+}
+.plus {
+  margin: 0 3px;
+  color: var(--st-color-fg-muted);
+}
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+}

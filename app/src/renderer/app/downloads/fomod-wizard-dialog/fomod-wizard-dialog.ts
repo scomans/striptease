@@ -1,0 +1,277 @@
+// The FOMOD wizard (PLAN Phase 5) with recorded choices (green: chosen last time,
+// yellow: differs from last time) and the AI CLI's suggestions.
+import { DialogRef, DIALOG_DATA } from '@angular/cdk/dialog';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  afterRenderEffect,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
+
+import type { FomodEvaluation, FomodPluginType, FomodSuggestion, FomodView, GroupChoice } from '../../../../shared/backend-api';
+import { Backend } from '../../shell/services';
+import { Workspace } from '../../shell/workspace';
+
+export interface WizardData {
+  view: FomodView;
+  /** Reinstall of an existing mod: allow storing the choices without installing. */
+  canSaveOnly: boolean;
+  /** Choices the AI CLI suggested for this archive: preselected, with a reason per option. */
+  suggestion?: FomodSuggestion | null;
+  /** Instance, mod name and archive the AI CLI can be asked to pick the options for. */
+  ai?: { dir: string; mod: string; file: string };
+}
+
+export interface WizardResult {
+  choices: GroupChoice[];
+  saveOnly: boolean;
+}
+
+const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
+  Required: 'required',
+  Recommended: 'recommended',
+  NotUsable: 'not usable',
+  CouldBeUsable: 'could be usable',
+};
+
+@Component({
+  selector: 'st-fomod-wizard',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './fomod-wizard-dialog.html',
+  styleUrl: './fomod-wizard-dialog.css',
+})
+export class FomodWizardDialog {
+  readonly ref = inject<DialogRef<WizardResult>>(DialogRef);
+  readonly data = inject<WizardData>(DIALOG_DATA);
+  private readonly backend = inject(Backend);
+  readonly ws = inject(Workspace);
+  readonly view = this.data.view;
+  /** The AI CLI's choices for this archive (preselected), also when they arrive while open. */
+  readonly suggestion = signal(this.data.suggestion ?? null);
+  /** The AI CLI was asked in the terminal and its choices have not arrived yet. */
+  readonly asking = signal(false);
+  /** Explicit choices by `step:group` (groups without one get the installer's defaults). */
+  private readonly explicit = signal(new Map<string, number[]>());
+  readonly evaluation = signal<FomodEvaluation | null>(null);
+  readonly pos = signal(0);
+  readonly hover = signal<{ step: number; group: number; plugin: number } | null>(null);
+  readonly images = signal<Record<string, string | null>>({});
+  private readonly marks = new Map<string, number>();
+  private evalSeq = 0;
+
+  readonly visibleSteps = computed(() => {
+    const ev = this.evaluation();
+    return this.view.steps.map((_, i) => i).filter((i) => ev?.steps[i]?.visible ?? i === 0);
+  });
+  readonly current = computed(() => {
+    const steps = this.visibleSteps();
+    const step = steps[Math.min(this.pos(), steps.length - 1)];
+    return step === undefined ? null : { step };
+  });
+  readonly shown = computed(() => {
+    const h = this.hover();
+    const cur = this.current();
+    if (h && cur && h.step === cur.step) return this.view.steps[h.step]?.groups[h.group]?.plugins[h.plugin] ?? null;
+    if (!cur) return null;
+    // First selected option of the step.
+    const ev = this.evaluation()?.steps[cur.step];
+    for (const [gi, g] of (this.view.steps[cur.step]?.groups ?? []).entries()) {
+      const sel = ev?.groups[gi]?.selected[0];
+      if (sel !== undefined) return g.plugins[sel] ?? null;
+    }
+    return null;
+  });
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
+  constructor() {
+    // The boxes always show the evaluated selection. The browser toggles a box on click;
+    // a `[checked]` binding only writes when its value changes, so whenever the result
+    // differs from what the click did (rules of the group, required options), the boxes
+    // are set here after rendering. (Preventing the click instead let the browser undo
+    // the box afterwards, and an option could look unselected while it was selected.)
+    afterRenderEffect(() => {
+      this.evaluation();
+      this.current();
+      for (const box of this.host.nativeElement.querySelectorAll<HTMLInputElement>('input[data-on]')) {
+        const on = box.dataset['on'] === '1';
+        if (box.checked !== on) box.checked = on;
+      }
+    });
+    // Stored suggestions announce themselves through the AI state's change counter.
+    effect(() => {
+      const c = this.data.ai;
+      if (!this.asking() || !c) return;
+      this.ws.ai();
+      void untracked(async () => {
+        const sg = (await (await this.backend.ready).fomodSuggestions(c.dir))[c.mod];
+        if (sg?.file !== c.file || !this.asking()) return;
+        this.asking.set(false);
+        this.suggestion.set(sg);
+        this.useSuggestion();
+      });
+    });
+    // Images of the step being shown: also when moving to another step (Next, Back, the
+    // step list), not only after the selection was evaluated.
+    effect(() => {
+      this.current();
+      untracked(() => void this.loadImages());
+    });
+    for (const [s, g, p, on] of this.view.previous?.marks ?? []) this.marks.set(`${s}:${g}:${p}`, on);
+    if (this.suggestion()) this.useSuggestion();
+    else void this.evaluate();
+  }
+
+  /** The AI CLI's reason for an option it chose (empty: none). */
+  note(s: number, g: number, p: number): string {
+    return this.suggestion()?.notes[`${s}:${g}:${p}`] ?? '';
+  }
+
+  /** The AI CLI's reason for the option under the mouse. */
+  readonly hoverNote = computed(() => {
+    const h = this.hover();
+    return h ? this.note(h.step, h.group, h.plugin) : '';
+  });
+
+  /** Has the AI CLI pick the options in the terminal; they are preselected when stored. */
+  askAgent() {
+    const c = this.data.ai;
+    if (!c) return;
+    this.asking.set(true);
+    void this.ws.runInTerminal({ task: 'pick-installer-options', args: [`${c.mod} (archive: ${c.file})`] });
+  }
+
+  useSuggestion() {
+    const m = new Map<string, number[]>();
+    for (const c of this.suggestion()?.choices ?? []) m.set(`${c.step}:${c.group}`, c.plugins);
+    this.explicit.set(m);
+    void this.evaluate();
+  }
+
+  sourceLabel(s: string): string {
+    return (
+      {
+        installer: 'an earlier installation',
+        reconstructed: 'a reconstruction',
+        fomodPlus: 'FOMOD Plus',
+        mo2Improved: 'MO2 Improved',
+        rememberChoices: 'Remember Installation Choices',
+        manual: 'a manual mark',
+      }[s] ?? s
+    );
+  }
+
+  pct(c: number): string {
+    return `${Math.round(c * 100)} %`;
+  }
+
+  previousTitle(): string {
+    const p = this.view.previous;
+    if (!p) return '';
+    return `Choices from ${this.sourceLabel(p.source)}${p.confidence !== null ? `, ${this.pct(p.confidence)} certain` : ''}`;
+  }
+
+  /** 1 = chosen last time, 0 = not chosen, -1 = unknown group. */
+  mark(s: number, g: number, p: number): number {
+    return this.marks.get(`${s}:${g}:${p}`) ?? -1;
+  }
+
+  single(kind: string): boolean {
+    return kind === 'SelectExactlyOne' || kind === 'SelectAtMostOne';
+  }
+
+  kindHint(kind: string): string {
+    return (
+      {
+        SelectExactlyOne: 'choose one',
+        SelectAtMostOne: 'choose one or none',
+        SelectAtLeastOne: 'choose at least one',
+        SelectAll: 'all',
+        SelectAny: 'any',
+      }[kind] ?? ''
+    );
+  }
+
+  typeHint(t: FomodPluginType): string {
+    return TYPE_HINT[t] ?? '';
+  }
+
+  pick(step: number, group: number, plugin: number) {
+    const g = this.view.steps[step]?.groups[group];
+    const ge = this.evaluation()?.steps[step]?.groups[group];
+    if (!g || !ge) return this.resync();
+    const type = ge.types[plugin];
+    if (type === 'NotUsable' || type === 'Required' || g.kind === 'SelectAll') return this.resync();
+    const cur = ge.selected;
+    // Already selected in a choose-one group: the click checked the box again; done.
+    if (this.single(g.kind) && g.kind !== 'SelectAtMostOne' && cur.includes(plugin)) return;
+    let next: number[];
+    if (this.single(g.kind)) next = g.kind === 'SelectAtMostOne' && cur.includes(plugin) ? [] : [plugin];
+    else next = cur.includes(plugin) ? cur.filter((x) => x !== plugin) : [...cur, plugin].sort((a, b) => a - b);
+    const m = new Map(this.explicit());
+    m.set(`${step}:${group}`, next);
+    this.explicit.set(m);
+    void this.evaluate();
+  }
+
+  /** Puts the boxes back to the evaluated selection after a click that changed nothing. */
+  private resync() {
+    setTimeout(() => this.evaluation.update((e) => e && { ...e }));
+  }
+
+  usePrevious() {
+    const m = new Map<string, number[]>();
+    for (const c of this.view.previous?.choices ?? []) m.set(`${c.step}:${c.group}`, c.plugins);
+    this.explicit.set(m);
+    void this.evaluate();
+  }
+
+  private choices(): GroupChoice[] {
+    return [...this.explicit()].map(([k, plugins]) => {
+      const [step, group] = k.split(':').map(Number);
+      return { step: step ?? 0, group: group ?? 0, plugins };
+    });
+  }
+
+  private async evaluate() {
+    const seq = ++this.evalSeq;
+    const api = await this.backend.ready;
+    const ev = await api.fomodEvaluate(this.view.id, this.choices());
+    if (seq !== this.evalSeq) return;
+    this.evaluation.set(ev);
+    if (this.pos() >= this.visibleSteps().length) this.pos.set(Math.max(0, this.visibleSteps().length - 1));
+    void this.loadImages();
+  }
+
+  /** Images of the current step (and the module image), in one archive pass. */
+  private async loadImages() {
+    const cur = this.current();
+    const want = new Set<string>();
+    if (this.view.image) want.add(this.view.image);
+    if (cur) for (const g of this.view.steps[cur.step]?.groups ?? []) for (const p of g.plugins) if (p.image) want.add(p.image);
+    const have = this.images();
+    const missing = [...want].filter((p) => !(p in have));
+    if (!missing.length) return;
+    // Mark as requested so a second evaluation does not ask again.
+    this.images.set({ ...have, ...Object.fromEntries(missing.map((p) => [p, null])) });
+    const got = await (await this.backend.ready).fomodImages(this.view.id, missing);
+    this.images.update((m) => ({ ...m, ...got }));
+  }
+
+  /** The current (normalized) selection of every visible group. */
+  finish(saveOnly: boolean) {
+    const ev = this.evaluation();
+    if (!ev) return;
+    const out: GroupChoice[] = [];
+    ev.steps.forEach((s, si) => {
+      if (!s.visible) return;
+      s.groups.forEach((g, gi) => out.push({ step: si, group: gi, plugins: g.selected }));
+    });
+    this.ref.close({ choices: out, saveOnly });
+  }
+}

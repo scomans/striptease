@@ -1,0 +1,153 @@
+<div class="st-toolbar">
+  <span class="muted">What if the game is</span>
+  <select class="st-select" [value]="target()" (change)="setTarget($any($event.target).value)">
+    <option value="none">
+      the installed version{{ ws.analysis()?.skse?.gameRuntime ? ' (' + ws.analysis()?.skse?.gameRuntime + ')' : '' }}
+    </option>
+    <option value="next">the next update (unknown version)</option>
+    @for (v of report()?.candidateTargets ?? []; track v) {
+      @if (v !== 'next' && v !== 'none' && v !== ws.analysis()?.skse?.gameRuntime) {
+        <option [value]="v">{{ v }}</option>
+      }
+    }
+  </select>
+  <span class="st-spacer"></span>
+  <label class="muted"
+    ><input type="checkbox" [checked]="problemsOnly()" (change)="problemsOnly.set($any($event.target).checked)" /> Only problems</label
+  >
+  <button
+    class="st-button primary st-ai"
+    (click)="ws.runInTerminal({ task: 'check-after-update', args: target() === 'next' || target() === 'none' ? [] : [target()] })"
+  >
+    Check with {{ ws.agentName() }}
+  </button>
+</div>
+@if (error()) {
+  <div class="st-banner">{{ error() }}</div>
+}
+@if (report(); as r) {
+  <div class="page">
+    @if (!tableFull()) {
+      @if (r.notes.length) {
+        <section class="st-card notes">
+          <h3>Why plugins do not load</h3>
+          <ul>
+            @for (n of r.notes; track $index) {
+              <li>{{ n }}</li>
+            }
+          </ul>
+        </section>
+      }
+      <section class="summary">
+        <div class="st-card line">
+          <strong>Installed {{ r.gameRuntime ?? 'unknown' }}</strong>
+          <span [class.bad]="!r.skseMatchesGame"
+            >SKSE {{ r.skseRuntimes.join(', ') || 'missing' }}{{ r.skseMatchesGame ? '' : ' (does not match)' }}</span
+          >
+          <span [class.bad]="!r.addressLibraryPresent">Address Library {{ r.addressLibraryPresent ? 'present' : 'missing' }}</span>
+          @for (s of states(r.counts); track s.state) {
+            <span [class]="tone(s.state)">{{ s.count }} {{ label(s.state) }}</span>
+          }
+        </div>
+        @if (r.target; as t) {
+          <div class="st-card line">
+            <strong>{{ t.unknownFuture ? 'Next update (hypothetical)' : 'Target ' + t.runtime }}</strong>
+            <span [class.bad]="!t.skseInstalled">SKSE {{ t.skseInstalled ? 'installed' : 'not installed' }}</span>
+            <span [class.bad]="!t.addressLibraryPresent">Address Library {{ t.addressLibraryPresent ? 'present' : 'not installed' }}</span>
+            @for (s of states(r.targetCounts); track s.state) {
+              <span [class]="tone(s.state)">{{ s.count }} {{ label(s.state) }}</span>
+            }
+          </div>
+        }
+      </section>
+    }
+
+    <div class="table-head">
+      <h2>All SKSE plugins ({{ dlls().length }})</h2>
+      <span class="st-spacer"></span>
+      <button
+        class="st-button ghost"
+        [title]="tableFull() ? 'Show the summary again (Esc)' : 'Use the whole page for the table'"
+        (click)="tableFull.update((v) => !v)"
+      >
+        {{ tableFull() ? 'Exit full view' : 'Full view' }}
+      </button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            @for (c of columns(); track c.key) {
+              <th
+                class="sortable"
+                [attr.aria-sort]="sort().key === c.key ? (sort().desc ? 'descending' : 'ascending') : null"
+                title="Sort by this column"
+                (click)="sortBy(c.key)"
+              >
+                {{ c.label }}<span class="arrow">{{ sort().key === c.key ? (sort().desc ? '▼' : '▲') : '' }}</span>
+              </th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (d of dlls(); track d.mod + d.file) {
+            <tr>
+              <td [title]="d.file">{{ d.name }}</td>
+              <td class="muted">
+                <button class="mod-link" title="Show this mod in the mod list" (click)="ws.showMod(d.mod)">{{ d.mod }}</button>
+              </td>
+              <td [class]="tone(d.state)" [title]="d.reason ?? ''">{{ label(d.state) }}</td>
+              @if (r.target) {
+                <td [class]="d.targetState ? tone(d.targetState) : ''" [title]="d.targetReason ?? ''">
+                  {{ d.targetState ? label(d.targetState) : '' }}
+                </td>
+              }
+              <td class="muted" [title]="d.compatibleVersions.length ? 'Built for ' + d.compatibleVersions.join(', ') : ''">
+                {{ kind(d) }}
+              </td>
+              <td class="why-cell muted small" [title]="d.reason ?? d.targetReason ?? ''">{{ d.reason ?? d.targetReason ?? '' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    @if (!tableFull()) {
+      <details class="by-mod">
+        <summary>
+          By mod: {{ r.brokenMods.length }} broken now{{ r.target ? ' · ' + r.breakingMods.length + ' break on the target' : '' }}
+        </summary>
+        <div class="by-mod-body">
+          @if (r.brokenMods.length) {
+            <h3>Broken now ({{ r.brokenMods.length }} mods)</h3>
+            <ul class="mods">
+              @for (m of r.brokenMods; track m.mod) {
+                <li>
+                  <button class="mod-link strong" title="Show this mod in the mod list" (click)="ws.showMod(m.mod)">{{ m.mod }}</button>
+                  <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                  <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
+                </li>
+              }
+            </ul>
+          }
+          @if (r.target) {
+            <h3>Break on the target ({{ r.breakingMods.length }} more mods)</h3>
+            <ul class="mods">
+              @for (m of r.breakingMods; track m.mod) {
+                <li>
+                  <button class="mod-link strong" title="Show this mod in the mod list" (click)="ws.showMod(m.mod)">{{ m.mod }}</button>
+                  <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                  <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
+                </li>
+              } @empty {
+                <li class="muted">None of the currently working plugins lists fixed game versions.</li>
+              }
+            </ul>
+          }
+        </div>
+      </details>
+    }
+  </div>
+} @else if (!error()) {
+  <div class="center muted">{{ ws.analyzing() ? 'Analyzing…' : 'No analysis yet' }}</div>
+}

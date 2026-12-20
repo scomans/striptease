@@ -1,0 +1,13 @@
+<form class="st-dialog small" role="dialog" aria-label="Ignored conflicts" (submit)="$event.preventDefault(); ok()">
+  <h1>Ignored conflicts</h1>
+  <p class="muted">
+    Files matching one of these patterns still come from the winning mod, but they do not count as a conflict (markers, counts, conflict
+    lists). One pattern per line: <code>*.txt</code> and <code>readme*</code> match file names, <code>fomod/*</code> or
+    <code>textures/**/*.png</code> match paths inside Data. Files hidden with <code>.mohidden</code> never count.
+  </p>
+  <textarea #field class="st-input area" rows="8" [value]="text()" (input)="text.set($any($event.target).value)"></textarea>
+  <div class="buttons">
+    <button type="button" class="st-button ghost" (click)="ref.close()">Cancel</button>
+    <button type="submit" class="st-button primary">Save</button>
+  </div>
+</form>

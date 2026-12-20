@@ -1,0 +1,281 @@
+<div class="page">
+  @if (ws.analysisError()) {
+    <div class="st-banner">{{ ws.analysisError() }}</div>
+  }
+  @if (ws.analysis(); as a) {
+    @if (ws.session(); as s) {
+      <header class="hero st-card">
+        <div class="title">
+          <h1>{{ s.gameName }}</h1>
+          <span class="muted"
+            >Profile <b>{{ s.profile }}</b>{{ a.skse.vr ? ' · VR' : '' }}</span
+          >
+        </div>
+        <div class="stats">
+          <button class="stat" (click)="ws.page.set('mods')" title="Open the mod list">
+            <span class="n"
+              >{{ s.activeCount }}<small> / {{ s.modCount }}</small></span
+            >
+            <span class="label">mods active</span>
+          </button>
+          <button class="stat" (click)="ws.page.set('plugins')" title="Open the plugin list">
+            <span class="n"
+              >{{ a.plugins.stats.active }}<small> / {{ a.plugins.total }}</small></span
+            >
+            <span class="label">plugins active</span>
+          </button>
+          <button class="stat" (click)="ws.page.set('data')" title="Open the virtual file tree">
+            <span class="n">{{ s.stats.files.toLocaleString() }}</span>
+            <span class="label">files in the tree</span>
+          </button>
+          <button class="stat" (click)="ws.page.set('mods')" title="Open the mod list">
+            <span class="n">{{ s.stats.conflictedFiles.toLocaleString() }}</span>
+            <span class="label">conflicted files</span>
+          </button>
+          <button class="stat" (click)="ws.page.set('overwrite')" title="Open overwrite">
+            <span class="n" [class.zero]="!s.overwriteFiles">{{ s.overwriteFiles.toLocaleString() }}</span>
+            <span class="label">files in overwrite</span>
+          </button>
+        </div>
+        <div class="health" [class]="'health ' + health().tone">
+          <span class="dot"></span>
+          {{ health().text }}
+        </div>
+      </header>
+    }
+
+    <section class="attention st-card">
+      <h2>{{ attention().length ? 'Needs attention' : 'Everything in order' }}</h2>
+      @for (item of attention(); track item.title) {
+        <div [class]="'row ' + item.tone">
+          <span class="bar"></span>
+          <div class="text">
+            <b>{{ item.title }}</b>
+            <span class="muted small">{{ item.detail }}</span>
+          </div>
+          <button class="st-button" (click)="item.run()">{{ item.action }}</button>
+        </div>
+      } @empty {
+        <p class="muted">
+          No broken SKSE plugins, plugin problems, pending updates or open proposals. Mod states and the details are below.
+        </p>
+      }
+    </section>
+
+    <section class="tiles">
+      @for (t of tiles; track t.flag) {
+        @let n = count(t.flag);
+        <button [class]="'tile st-card ' + (n ? t.tone : 'zero')" [title]="t.hint" (click)="ws.showMods(t.flag)">
+          <span class="n">{{ n }}</span>
+          <span class="label">{{ t.label }}</span>
+        </button>
+      }
+    </section>
+
+    <section class="explore">
+      @for (e of explore; track e.page) {
+        <button class="link" (click)="ws.page.set(e.page)">
+          <b>{{ e.label }}</b>
+          <span class="muted small">{{ e.hint }}</span>
+        </button>
+      }
+    </section>
+
+    <section class="grid">
+      <div class="st-card card">
+        <h2>Plugins</h2>
+        <div class="meter" [title]="a.plugins.stats.activeRegular + ' of ' + fullSlots + ' full slots'">
+          <div class="meter-head">
+            <span>Full slots</span>
+            <span class="muted">{{ a.plugins.stats.activeRegular }} / {{ fullSlots }}</span>
+          </div>
+          <div class="track">
+            <div
+              [class]="'fill ' + slotTone(a.plugins.stats.activeRegular, fullSlots)"
+              [style.width.%]="pct(a.plugins.stats.activeRegular, fullSlots)"
+            ></div>
+          </div>
+        </div>
+        @if (!a.skse.vr) {
+          <div class="meter" [title]="a.plugins.stats.activeLight + ' of ' + lightSlots + ' light slots'">
+            <div class="meter-head">
+              <span>Light slots</span>
+              <span class="muted">{{ a.plugins.stats.activeLight }} / {{ lightSlots }}</span>
+            </div>
+            <div class="track"><div class="fill ok" [style.width.%]="pct(a.plugins.stats.activeLight, lightSlots)"></div></div>
+          </div>
+        }
+        <dl>
+          @if (!a.skse.vr) {
+            <dt>Light plugin size</dt>
+            <dd [title]="eslRange().hint">{{ eslRange().text }}</dd>
+          }
+          <dt>Problems</dt>
+          <dd [class.bad]="a.plugins.withProblems > 0">{{ a.plugins.withProblems }}</dd>
+          <dt>Record conflicts</dt>
+          <dd>{{ a.plugins.stats.conflictedRecords.toLocaleString() }} records</dd>
+          <dt>Could be ESL</dt>
+          <dd>{{ a.plugins.eslEligible }}</dd>
+        </dl>
+        <div class="actions">
+          <button class="st-button" (click)="ws.page.set('plugins')">Plugin list</button>
+          <button class="st-button st-ai" (click)="ws.runInTerminal({ task: 'check-load-order' })">Check with {{ ws.agentName() }}</button>
+        </div>
+      </div>
+
+      <div class="st-card card">
+        <h2>SKSE</h2>
+        <div class="chips">
+          <span [class]="'chip ' + (a.skse.skseRuntimes.length ? (a.skse.skseMatchesGame ? 'ok' : 'bad') : 'warn')">
+            {{
+              a.skse.skseRuntimes.length ? (a.skse.skseMatchesGame ? 'SKSE matches the game' : 'SKSE does not match') : 'SKSE not installed'
+            }}
+          </span>
+          <span [class]="'chip ' + (a.skse.addressLibraryPresent ? 'ok' : 'bad')">
+            Address Library {{ a.skse.addressLibraryPresent ? 'present' : 'missing' }}
+          </span>
+          <span [class]="'chip ' + (a.skse.brokenMods ? 'bad' : 'ok')">{{ a.skse.brokenMods }} broken</span>
+          @if (a.skse.updatePending) {
+            <span class="chip warn">Game update waiting</span>
+          }
+        </div>
+        <dl>
+          <dt>Game</dt>
+          <dd>{{ a.skse.gameRuntime ?? 'unknown' }}</dd>
+          <dt>SKSE</dt>
+          <dd>{{ a.skse.skseRuntimes.join(', ') || 'not installed' }}</dd>
+          @if (a.skse.addressLibraryFile) {
+            <dt>Address Library</dt>
+            <dd class="muted mono small">{{ a.skse.addressLibraryFile }}</dd>
+          }
+        </dl>
+        @if (a.skse.notes.length) {
+          <ul class="notes">
+            @for (n of a.skse.notes; track $index) {
+              <li>{{ n }}</li>
+            }
+          </ul>
+        }
+        <div class="actions">
+          <button class="st-button" (click)="ws.page.set('skse')">SKSE report</button>
+          @if (a.skse.updatePending) {
+            <button
+              class="st-button primary"
+              [title]="'Steam has a game update waiting. Opens the terminal and has ' + ws.agentName() + ' check the SKSE plugins'"
+              (click)="ws.runInTerminal({ task: 'check-after-update' })"
+            >
+              Check before the Skyrim update
+            </button>
+          }
+        </div>
+      </div>
+
+      <div class="st-card card">
+        <h2>LOOT</h2>
+        @if (a.loot.ok) {
+          <div class="chips">
+            <span [class]="'chip ' + (a.loot.errors ? 'bad' : 'ok')">{{ a.loot.errors }} errors</span>
+            <span [class]="'chip ' + (a.loot.warnings ? 'warn' : 'ok')">{{ a.loot.warnings }} warnings</span>
+            <span [class]="'chip ' + (a.loot.dirty ? 'warn' : 'ok')">{{ a.loot.dirty }} dirty</span>
+          </div>
+          <p class="muted small">{{ a.loot.general }} general messages, {{ a.loot.pluginsWithEntries }} plugins with entries</p>
+        } @else {
+          <p class="muted">{{ a.loot.error }}</p>
+        }
+        @if (masterlist(); as m) {
+          <p class="muted small">Masterlist: {{ m.present ? 'downloaded ' + age(m.updatedAt) : 'not downloaded' }}</p>
+        }
+        <div class="actions">
+          <button class="st-button" [disabled]="downloading()" (click)="updateMasterlist()">
+            {{ downloading() ? 'Downloading…' : masterlist()?.present ? 'Update masterlist' : 'Download masterlist' }}
+          </button>
+          @if (a.loot.ok) {
+            <button class="st-button" (click)="ws.page.set('plugins')">Show plugins</button>
+          }
+        </div>
+        @if (downloadError()) {
+          <p class="bad small">{{ downloadError() }}</p>
+        }
+      </div>
+
+      <div class="st-card card">
+        <h2>Overwrite</h2>
+        @if (whiteouts().length) {
+          <p>
+            {{ whiteouts().length }} overlay deletion marker(s): files a program deleted inside the overlay. They hide the file from its
+            mod; MO2 does not know them.
+          </p>
+          <ul class="markers mono">
+            @for (w of whiteouts().slice(0, 8); track w.path) {
+              <li>{{ w.kind === 'opaque' ? '[folder hidden] ' : '' }}{{ w.path }}</li>
+            }
+          </ul>
+          <div class="actions">
+            <button class="st-button danger" [disabled]="removing()" (click)="removeWhiteouts()">Remove markers</button>
+          </div>
+        } @else {
+          <p class="muted">No overlay deletion markers.</p>
+        }
+        <div class="actions">
+          <button class="st-button" (click)="ws.page.set('overwrite')">Open overwrite</button>
+        </div>
+      </div>
+
+      @if (system(); as sys) {
+        @if (sys.userns) {
+          <div class="st-card card" id="system-card">
+            <h2>System</h2>
+            @if (sys.userns.problem) {
+              <p class="bad">{{ sys.userns.problem }}</p>
+              @if (sys.installCommands) {
+                <p class="small">
+                  Ubuntu 23.10 and newer only allow user namespaces for programs with an AppArmor profile. Save this profile as
+                  <span class="mono">{{ sys.apparmorProfileFile }}</span> and run:
+                </p>
+                <pre>{{ sys.installCommands }}</pre>
+                <details>
+                  <summary>Profile</summary>
+                  <pre>{{ sys.apparmorProfile }}</pre>
+                </details>
+              }
+            } @else {
+              <div class="chips"><span class="chip ok">Overlay deployment works</span></div>
+              <p class="muted small">User namespaces are available on this system.</p>
+            }
+          </div>
+        }
+      }
+
+      <div class="st-card card">
+        <h2 class="st-ai">{{ ws.agent()?.displayName ?? 'AI CLI' }}</h2>
+        @if (ws.agent(); as cli) {
+          @if (cli.found) {
+            <p class="muted small">
+              Found: <span class="mono">{{ cli.path }}</span>
+            </p>
+            <p class="small">
+              The terminal starts in the instance folder. The project files the app writes there connect
+              {{ cli.displayName }} to this app. Pick another AI CLI in the settings.
+            </p>
+          } @else {
+            <p>{{ cli.displayName }} is not installed. The app only starts an installed CLI; it never installs or signs in.</p>
+            <button class="st-button" (click)="openExternal(cli.installUrl)">Installation guide</button>
+          }
+        }
+        <div class="actions">
+          <button class="st-button" (click)="ws.runInTerminal()">Open terminal</button>
+          <button class="st-button st-ai" [disabled]="!ws.agent()?.found" (click)="ws.runInTerminal(null)">
+            Start {{ ws.agent()?.displayName ?? 'the AI CLI' }}
+          </button>
+        </div>
+      </div>
+    </section>
+    <p class="muted small timing">
+      Analysis {{ a.timings.totalMs.toFixed(0) }} ms (plugins {{ a.timings.pluginsMs.toFixed(0) }}, SKSE {{ a.timings.skseMs.toFixed(0) }},
+      LOOT {{ a.timings.lootMs.toFixed(0) }})
+      <button class="st-button ghost" [disabled]="ws.analyzing()" (click)="ws.analyze(true)">Re-analyze</button>
+    </p>
+  } @else {
+    <div class="center muted">{{ ws.analyzing() ? 'Analyzing plugins, SKSE and LOOT…' : 'No analysis yet' }}</div>
+  }
+</div>

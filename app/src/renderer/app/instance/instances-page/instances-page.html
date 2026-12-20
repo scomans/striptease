@@ -1,0 +1,50 @@
+<div class="page">
+  <header class="head">
+    <h1>Instances</h1>
+    <span class="st-spacer"></span>
+    <button class="st-button" (click)="addExisting()">
+      <span class="st-icon" style="--icon: var(--st-icon-folder)"></span>Add existing…
+    </button>
+    <button class="st-button primary" (click)="createNew()">
+      <span class="st-icon" style="--icon: var(--st-icon-plus)"></span>New portable instance…
+    </button>
+  </header>
+  @if (error()) {
+    <div class="st-banner"><span class="st-icon" style="--icon: var(--st-icon-warning)"></span>{{ error() }}</div>
+  }
+  @if (rows().length === 0) {
+    <div class="empty st-card">
+      <h2>No instances yet</h2>
+      <p class="muted">
+        Add an existing MO2 instance (a folder with <span class="mono">ModOrganizer.ini</span>) or create a new portable one.
+      </p>
+    </div>
+  }
+  <ul class="list">
+    @for (row of rows(); track row.path) {
+      <li class="st-card item" [class.invalid]="!row.valid">
+        <div class="text">
+          <div class="title">{{ title(row) }}</div>
+          <div class="muted mono path">{{ row.path }}</div>
+          <div class="meta muted">
+            @if (row.info) {
+              <span class="st-badge">{{ row.info.gameName || 'Unknown game' }}</span>
+              <span>{{ row.info.profiles.length }} profile(s)</span>
+            } @else if (!row.valid) {
+              <span class="st-badge">ModOrganizer.ini missing</span>
+            } @else if (row.error) {
+              <span>{{ row.error }}</span>
+            }
+            @if (row.lastOpened) {
+              <span>Last opened {{ formatDate(row.lastOpened) }}</span>
+            }
+          </div>
+        </div>
+        <button class="st-button danger ghost" title="Remove from list (the folder is not deleted)" (click)="remove(row)">
+          <span class="st-icon" style="--icon: var(--st-icon-trash)"></span>
+        </button>
+        <button class="st-button primary" [disabled]="!row.valid" (click)="open.emit(row.path)">Open</button>
+      </li>
+    }
+  </ul>
+</div>

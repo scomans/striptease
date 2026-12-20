@@ -1,0 +1,35 @@
+<div class="st-dialog help" role="dialog" aria-label="Keyboard shortcuts">
+  <h1>Keyboard shortcuts</h1>
+  <table>
+    <tbody>
+      @for (s of list; track s.id) {
+        <tr>
+          <td class="combo">
+            @for (k of parts(keys.key(s.id)); track $index; let first = $first) {
+              @if (!first) {
+                <span class="plus">+</span>
+              }
+              <kbd>{{ k }}</kbd>
+            } @empty {
+              <span class="muted">—</span>
+            }
+          </td>
+          <td>{{ s.label }}</td>
+          <td class="muted">{{ s.scope }}</td>
+        </tr>
+      }
+      <tr>
+        <td class="combo"><kbd>Shift</kbd><span class="plus">+</span><kbd>Wheel</kbd></td>
+        <td>Scroll the mod list sideways</td>
+        <td class="muted">Mod list</td>
+      </tr>
+      <tr>
+        <td class="combo"><kbd>Middle click</kbd></td>
+        <td>Pin or unpin a mod</td>
+        <td class="muted">Mod list</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="muted">Change them under Settings → Shortcuts.</p>
+  <div class="buttons"><button class="st-button primary" (click)="ref.close()">Close</button></div>
+</div>

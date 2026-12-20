@@ -1,0 +1,26 @@
+.jump {
+  width: min(560px, 90vw);
+  gap: var(--st-space-2);
+}
+h1 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow: auto;
+}
+li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--st-space-2);
+  padding: 2px var(--st-space-2);
+  border-radius: var(--st-radius);
+  cursor: pointer;
+}
+li.active {
+  background: var(--st-color-selection);
+}

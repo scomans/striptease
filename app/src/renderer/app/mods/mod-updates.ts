@@ -6,7 +6,7 @@
 import { Injectable, inject, signal } from '@angular/core';
 
 import type { AppliedUpdate, ChangeOp, ModUpdate } from '../../../shared/backend-api';
-import { Installer } from '../downloads/install-ui';
+import { Installer } from '../downloads/installer';
 import { Backend } from '../shell/services';
 import { Workspace } from '../shell/workspace';
 

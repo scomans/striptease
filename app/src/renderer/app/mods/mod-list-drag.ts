@@ -5,7 +5,7 @@
 import { computed, signal } from '@angular/core';
 
 import type { ModRow } from '../../../shared/backend-api';
-import type { DownloadDrag } from '../downloads/downloads-panel';
+import type { DownloadDrag } from '../downloads/downloads-panel/downloads-panel';
 
 /** Sideways pixels per separator level. */
 export const INDENT = 14;

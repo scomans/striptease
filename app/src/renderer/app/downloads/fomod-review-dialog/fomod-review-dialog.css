@@ -1,0 +1,51 @@
+.review {
+  width: min(760px, 92vw);
+}
+h1 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-3);
+  overflow: auto;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+}
+ul {
+  margin: var(--st-space-1) 0 0;
+  padding-left: var(--st-space-4);
+}
+.kind {
+  font-size: var(--st-font-size-small);
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--st-color-surface-2);
+}
+.kind.recommended,
+.kind.newStep {
+  color: var(--st-color-info);
+}
+.kind.required {
+  color: var(--st-color-success);
+}
+.kind.notUsable {
+  color: var(--st-color-danger);
+}
+.small {
+  font-size: var(--st-font-size-small);
+}
+.desc {
+  white-space: pre-wrap;
+  max-height: 4.5em;
+  overflow: hidden;
+}
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--st-space-2);
+}

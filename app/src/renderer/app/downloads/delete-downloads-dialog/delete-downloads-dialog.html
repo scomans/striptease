@@ -1,0 +1,30 @@
+<div class="st-dialog" role="dialog" [attr.aria-label]="data.title">
+  <h1>{{ data.title }}</h1>
+  <p>
+    {{ data.files.length }} download(s){{ data.bytes ? ' · ' + size(data.bytes) : '' }} go to the system trash (with their .meta files). You
+    can restore them from there.
+  </p>
+  <ul class="files">
+    @for (f of data.files.slice(0, 200); track f) {
+      <li>{{ f }}</li>
+    }
+    @if (data.files.length > 200) {
+      <li class="muted">… {{ data.files.length - 200 }} more</li>
+    }
+  </ul>
+  @if (data.kept?.length) {
+    <p class="muted">Kept: {{ data.kept!.length }} (protected by a tag or FOMOD archives, needed to review installer options).</p>
+  }
+  @if (data.fomodCount) {
+    <label
+      ><input type="checkbox" [checked]="fomod()" (change)="fomod.set($any($event.target).checked)" /> Also delete
+      {{ data.fomodCount }} FOMOD archive(s) (their installer options can no longer be reviewed)</label
+    >
+  }
+  <div class="buttons">
+    <button class="st-button ghost" (click)="ref.close()">Cancel</button>
+    <button class="st-button danger" [disabled]="!data.files.length && !fomod()" (click)="ref.close({ includeFomod: fomod() })">
+      Move to trash
+    </button>
+  </div>
+</div>

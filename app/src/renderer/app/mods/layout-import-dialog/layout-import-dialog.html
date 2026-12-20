@@ -1,0 +1,40 @@
+<div class="st-dialog wide" role="dialog" aria-labelledby="li-title">
+  <h1 id="li-title">Import separator layout</h1>
+  <p class="muted">
+    Nesting and collapsed state that other MO2 plugins stored for this profile. Applying writes them in the MO2 Improved format (the
+    separators' meta.ini), which MO2 with MO2 Improved shows the same way.
+  </p>
+  @if (items().length) {
+    <table>
+      <thead>
+        <tr>
+          <th>Separator</th>
+          <th>From</th>
+          <th>Level</th>
+          <th>Ends after</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (i of items(); track i.separator) {
+          <tr>
+            <td>{{ title(i.separator) }}</td>
+            <td class="muted">{{ i.source }}</td>
+            <td>
+              {{ i.depth }}
+              @if (i.depth !== i.currentDepth) {
+                <span class="muted">(now {{ i.currentDepth }})</span>
+              }
+            </td>
+            <td>{{ i.last ?? '—' }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  } @else {
+    <p>No layout from another plugin found in this profile.</p>
+  }
+  <div class="buttons">
+    <button class="st-button ghost" (click)="ref.close(false)">Cancel</button>
+    <button class="st-button primary" [disabled]="!items().length" (click)="ref.close(true)">Apply</button>
+  </div>
+</div>

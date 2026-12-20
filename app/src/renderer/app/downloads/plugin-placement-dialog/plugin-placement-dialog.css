@@ -1,0 +1,43 @@
+.st-dialog {
+  width: min(880px, 92vw);
+}
+h1 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+p {
+  margin: 0;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+}
+th:first-child {
+  width: 56px;
+}
+th,
+td {
+  text-align: left;
+  padding: 2px var(--st-space-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+th {
+  font-weight: 600;
+  color: var(--st-color-fg-muted);
+  border-bottom: 1px solid var(--st-color-border);
+}
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.small {
+  font-size: var(--st-font-size-small);
+}
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--st-space-2);
+}

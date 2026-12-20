@@ -1,0 +1,6 @@
+.info {
+  width: min(1200px, 94vw);
+  height: min(860px, 90vh);
+  padding: 0;
+  overflow: hidden;
+}

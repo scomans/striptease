@@ -1,0 +1,12 @@
+.small {
+  width: min(440px, 90vw);
+}
+h1 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--st-space-2);
+}

@@ -1,0 +1,62 @@
+@let p = preview();
+<div class="head">
+  <strong class="name" [title]="p.source">{{ p.name }}</strong>
+  <span class="muted">{{ size(p.size) }}</span>
+  @if (p.width) {
+    <span class="muted">· shown {{ p.width }}×{{ p.height }}</span>
+  }
+</div>
+@if (p.note) {
+  <p class="muted note">{{ p.note }}</p>
+}
+@switch (p.kind) {
+  @case ('text') {
+    <pre class="text">{{ p.text }}</pre>
+    @if (p.truncated) {
+      <p class="muted note">Only the first 2 MB are shown.</p>
+    }
+  }
+  @case ('image') {
+    @if (p.url) {
+      <img class="pic" [src]="p.url" [alt]="p.name" />
+    }
+  }
+  @case ('texture') {
+    @if (p.url) {
+      <div class="checker"><img class="pic" [src]="p.url" [alt]="p.name" /></div>
+    }
+    @if (textureInfo(); as t) {
+      <p class="muted small">
+        {{ t.width }}×{{ t.height }} · {{ t.format }} · {{ t.mipmaps }} mip level(s){{ t.layers > 1 ? ' · ' + t.layers + ' layers' : '' }}
+      </p>
+    }
+  }
+  @case ('audio') {
+    @if (p.url) {
+      <audio controls [src]="p.url"></audio>
+    }
+  }
+  @case ('mesh') {
+    <canvas #canvas class="mesh" (pointerdown)="drag($event)" (wheel)="zoom($event)" title="Drag to turn, wheel to zoom"></canvas>
+    @if (nif(); as n) {
+      <div class="nif small">
+        <div class="muted">{{ n.header }} · {{ n.blocks }} blocks · BS version {{ n.bsVersion }}</div>
+        @if (n.shapes.length) {
+          <h4>Shapes</h4>
+          @for (s of n.shapes; track $index) {
+            <div [class.muted]="!s.drawn">
+              {{ s.name || '(unnamed)' }}
+              <span class="muted">{{ s.kind }} · {{ s.vertices }} vertices · {{ s.triangles }} triangles</span>
+            </div>
+          }
+        }
+        @if (n.textures.length) {
+          <h4>Textures</h4>
+          @for (t of n.textures; track t) {
+            <button class="link mono" title="Preview this texture" (click)="openPath.emit(texturePath(t))">{{ t }}</button>
+          }
+        }
+      </div>
+    }
+  }
+}

@@ -1,0 +1,14 @@
+<form class="st-dialog small" role="dialog" [attr.aria-label]="data.title" (submit)="$event.preventDefault(); ok()">
+  <h1>{{ data.title }}</h1>
+  @if (data.label) {
+    <label class="muted" for="st-prompt">{{ data.label }}</label>
+  }
+  <input #field id="st-prompt" class="st-input" [value]="value()" (input)="value.set($any($event.target).value)" />
+  @if (error()) {
+    <div class="st-banner">{{ error() }}</div>
+  }
+  <div class="buttons">
+    <button type="button" class="st-button ghost" (click)="ref.close()">Cancel</button>
+    <button type="submit" class="st-button primary" [disabled]="!value().trim()">{{ data.ok ?? 'OK' }}</button>
+  </div>
+</form>

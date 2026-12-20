@@ -1,0 +1,21 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.list {
+  flex: 1;
+}
+.cols {
+  display: grid;
+  grid-template-columns: 56px 1fr 72px 180px 120px 80px;
+  gap: 8px;
+  padding: 0 12px;
+  height: 100%;
+  align-items: center;
+}
+.cols > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

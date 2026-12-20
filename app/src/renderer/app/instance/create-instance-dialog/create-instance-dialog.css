@@ -1,0 +1,47 @@
+section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-2);
+}
+p {
+  margin: 0;
+}
+.row {
+  display: flex;
+  gap: var(--st-space-2);
+  align-items: center;
+}
+.row.end {
+  justify-content: flex-end;
+}
+.grow {
+  flex: 1;
+}
+.games {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-1);
+}
+.game {
+  display: flex;
+  gap: var(--st-space-2);
+  align-items: flex-start;
+  padding: var(--st-space-2);
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+  cursor: pointer;
+}
+.game.selected {
+  border-color: var(--st-color-accent);
+  background: var(--st-color-selection);
+}
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.small {
+  font-size: var(--st-font-size-small);
+  overflow-wrap: anywhere;
+}

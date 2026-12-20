@@ -1,0 +1,116 @@
+<div class="st-dialog wide" role="dialog" aria-label="Download tags">
+  <h1>Download tags</h1>
+  @if (info(); as inf) {
+    @if (inf.importOffer) {
+      <div class="st-banner">
+        MO2 Improved has download tags for this instance.
+        <button class="st-button" (click)="importTags(true)">Take them over</button>
+        <button class="st-button ghost" (click)="importTags(false)">No, start fresh</button>
+      </div>
+    }
+    <div class="tags">
+      @for (t of inf.tags; track t.id) {
+        <div class="tag" [class.open]="open() === t.id">
+          <div class="line">
+            <span class="dot" [style.background]="t.color || 'var(--st-color-fg-muted)'"></span>
+            <strong>{{ t.name }}</strong>
+            @if (t.protected) {
+              <span class="muted small" title="Never deleted by cleanups">🔒 protected</span>
+            }
+            @if (t.pin) {
+              <span class="muted small">📌 pinned</span>
+            }
+            @if (t.link) {
+              <span class="muted small">→ {{ t.position === 'top' ? 'top of' : 'end of' }} {{ linkName(t) }}</span>
+            }
+            @if (t.match.length) {
+              <span class="muted small">auto: {{ t.match.join(', ') }}</span>
+            }
+            <span class="st-spacer"></span>
+            <button class="st-button ghost" (click)="open.set(open() === t.id ? '' : t.id)">
+              {{ open() === t.id ? 'Done' : 'Edit' }}
+            </button>
+          </div>
+          @if (open() === t.id) {
+            <div class="edit">
+              <label>Name <input class="st-input" [value]="t.name" (change)="save(t, { name: $any($event.target).value })" /></label>
+              <div class="colors">
+                @for (c of colors; track c) {
+                  <button
+                    class="swatch"
+                    [class.active]="t.color === c"
+                    [style.background]="c"
+                    [attr.aria-label]="c"
+                    (click)="save(t, { color: c })"
+                  ></button>
+                }
+                <input type="color" [value]="t.color || '#3f7fd0'" (change)="save(t, { color: $any($event.target).value })" />
+              </div>
+              <label
+                >Keywords (comma separated; new downloads whose name contains one get the tag)
+                <input class="st-input" [value]="t.match.join(', ')" (change)="save(t, { match: splitWords($any($event.target).value) })" />
+              </label>
+              <div class="checks">
+                <label
+                  ><input type="checkbox" [checked]="t.protected" (change)="save(t, { protected: $any($event.target).checked })" /> protect
+                  from deleting</label
+                >
+                <label
+                  ><input type="checkbox" [checked]="t.pin" (change)="save(t, { pin: $any($event.target).checked })" /> pin to the
+                  top</label
+                >
+                <label
+                  ><input type="checkbox" [checked]="t.clear" (change)="save(t, { clear: $any($event.target).checked })" /> remove after
+                  installing</label
+                >
+                <label
+                  ><input type="checkbox" [checked]="t.enable" (change)="save(t, { enable: $any($event.target).checked })" /> enable mods
+                  installed from it</label
+                >
+                <label
+                  ><input type="checkbox" [checked]="t.filter" (change)="save(t, { filter: $any($event.target).checked })" /> show as
+                  filter</label
+                >
+                <label
+                  ><input type="checkbox" [checked]="t.label" (change)="save(t, { label: $any($event.target).checked })" /> show on
+                  rows</label
+                >
+              </div>
+              <div class="line">
+                <label
+                  >Install into
+                  <select class="st-input" [disabled]="data.readOnly" (change)="link(t, $any($event.target).value, t.position)">
+                    <option value="" [selected]="!t.link_uid">— where I drop it —</option>
+                    @for (s of inf.separators; track s.index) {
+                      <option [value]="s.index" [selected]="linkIndex(t) === s.index">{{ s.name }}</option>
+                    }
+                  </select>
+                </label>
+                <select
+                  class="st-input"
+                  [disabled]="!t.link_uid || data.readOnly"
+                  (change)="link(t, linkIndex(t) ?? '', $any($event.target).value)"
+                >
+                  <option value="bottom" [selected]="t.position !== 'top'">at the end</option>
+                  <option value="top" [selected]="t.position === 'top'">at the top</option>
+                </select>
+                <span class="st-spacer"></span>
+                <button class="st-button danger" (click)="remove(t)">Delete tag</button>
+              </div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+    <form class="line" (submit)="$event.preventDefault(); add()">
+      <input class="st-input grow" placeholder="New tag" [value]="newName()" (input)="newName.set($any($event.target).value)" />
+      <button class="st-button" type="submit" [disabled]="!newName().trim()">Add</button>
+    </form>
+  }
+  @if (error()) {
+    <div class="st-banner">{{ error() }}</div>
+  }
+  <div class="buttons">
+    <button class="st-button primary" (click)="ref.close(true)">Close</button>
+  </div>
+</div>

@@ -1,0 +1,7 @@
+@for (q of later(); track q.id) {
+  <div class="st-banner ask">
+    <strong class="who st-ai">{{ ws.agentName() }} asks</strong>
+    <span class="text" [title]="q.question">{{ q.question }}</span>
+    <button class="st-button primary" (click)="show(q)">Answer…</button>
+  </div>
+}

@@ -1,0 +1,242 @@
+:host {
+  display: block;
+  overflow: auto;
+  border-top: 1px solid var(--st-color-border);
+  background: var(--st-color-surface);
+  padding: var(--st-space-2) var(--st-space-3);
+}
+:host(.large) {
+  border-top: none;
+  height: 100%;
+}
+:host(.large) .notes {
+  min-height: 160px;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.split {
+  display: flex;
+  gap: var(--st-space-3);
+  min-height: 0;
+}
+.split > .files,
+.split > .ini-list {
+  flex: 1;
+  min-width: 0;
+}
+.side,
+.ini-edit {
+  flex: 1;
+  min-width: 0;
+}
+.ini-list {
+  max-width: 40%;
+  overflow: auto;
+}
+.ini-edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-1);
+}
+.ini-text {
+  min-height: 280px;
+  flex: 1;
+  font-family: var(--st-font-mono, monospace);
+  font-size: var(--st-font-size-small);
+  white-space: pre;
+}
+.link {
+  all: unset;
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: var(--st-radius);
+}
+.link:hover,
+.link.active {
+  background: var(--st-color-row-hover);
+}
+tr.picked td {
+  background: var(--st-color-selection);
+}
+tr.hidden td {
+  color: var(--st-color-fg-disabled);
+}
+.state {
+  width: 16px;
+  text-align: center;
+}
+.state.win {
+  color: var(--st-color-conflict-win);
+}
+.state.lose {
+  color: var(--st-color-conflict-lose);
+}
+.num {
+  text-align: right;
+  white-space: nowrap;
+}
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: var(--st-space-2);
+  margin-bottom: var(--st-space-2);
+}
+.thumb {
+  all: unset;
+  display: grid;
+  place-items: center;
+  height: 120px;
+  overflow: hidden;
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.thumb img {
+  max-width: 100%;
+  max-height: 100%;
+}
+.mo2-notes {
+  white-space: pre-wrap;
+}
+.source-url {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-1);
+  margin-top: var(--st-space-2);
+}
+.nexus {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px var(--st-space-3);
+}
+.nexus dt {
+  color: var(--st-color-fg-muted);
+}
+.nexus dd {
+  margin: 0;
+}
+.details-head {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+}
+h2 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  margin-left: var(--st-space-3);
+}
+.fomod-head {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  margin: var(--st-space-2) 0;
+}
+.choices td {
+  padding: 1px var(--st-space-3) 1px 0;
+  vertical-align: top;
+}
+.tab {
+  height: 26px;
+  padding: 0 var(--st-space-2);
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--st-color-fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.tab.active {
+  border-bottom-color: var(--st-color-accent);
+  color: var(--st-color-fg);
+}
+.tab:disabled {
+  cursor: default;
+  color: var(--st-color-fg-disabled);
+}
+.grid3 {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1fr;
+  gap: var(--st-space-3);
+}
+.notes,
+.tags {
+  width: 100%;
+}
+.notes {
+  height: auto;
+  padding: var(--st-space-1) var(--st-space-2);
+  resize: vertical;
+}
+.files-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  margin: var(--st-space-2) 0;
+}
+.files-bar .st-input {
+  width: 280px;
+}
+table.files {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--st-font-size-small);
+}
+.files th {
+  text-align: left;
+  color: var(--st-color-fg-muted);
+  font-weight: normal;
+}
+.files td {
+  padding: 1px var(--st-space-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 520px;
+}
+.win {
+  color: var(--st-color-conflict-win);
+}
+.lose {
+  color: var(--st-color-conflict-lose);
+}
+.why {
+  color: var(--st-color-fg-muted);
+  font-size: var(--st-font-size-small);
+}
+.bad {
+  color: var(--st-color-danger);
+}
+.warn {
+  color: var(--st-color-warning);
+}
+.small {
+  font-size: var(--st-font-size-small);
+}
+p {
+  margin: 2px 0;
+}
+h3 {
+  margin: var(--st-space-2) 0 var(--st-space-1);
+  font-size: var(--st-font-size-small);
+  color: var(--st-color-fg-muted);
+  text-transform: uppercase;
+}
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+li {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-1);
+  padding: 1px 0;
+}

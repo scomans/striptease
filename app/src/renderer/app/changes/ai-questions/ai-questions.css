@@ -1,0 +1,18 @@
+:host {
+  display: contents;
+}
+.ask {
+  margin: var(--st-space-2) var(--st-space-2) 0;
+  background: color-mix(in srgb, var(--st-color-accent) 16%, transparent);
+}
+.who {
+  color: var(--st-color-accent);
+  white-space: nowrap;
+}
+.text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

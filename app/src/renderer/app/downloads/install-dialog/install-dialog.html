@@ -1,0 +1,137 @@
+<form class="st-dialog" role="dialog" aria-label="Install mod" (submit)="$event.preventDefault(); ok()">
+  <h1>{{ data.reinstall ? 'Reinstall ' + data.reinstall : 'Install mod' }}</h1>
+  <div class="facts">
+    <span class="file" [title]="info.path">{{ info.file }}</span>
+    <span class="st-badge" [class.fomod]="info.kind === 'fomod'" [class.warn]="info.kind === 'unknown' || info.kind === 'empty'">{{
+      kindLabel(info.kind)
+    }}</span>
+    <span class="muted">{{ info.files }} files · {{ size(info.size) }}</span>
+    @if (info.meta?.version) {
+      <span class="muted">version {{ info.meta?.version }}</span>
+    }
+  </div>
+  @if (info.fomodName) {
+    <div class="muted small">Installer: {{ info.fomodName }} {{ info.fomodVersion }}</div>
+  }
+
+  <label class="field">
+    <span class="muted">Mod name</span>
+    <input
+      class="st-input"
+      list="st-install-names"
+      [value]="name()"
+      [readOnly]="!!data.reinstall"
+      (input)="name.set($any($event.target).value)"
+    />
+    <datalist id="st-install-names">
+      @for (c of info.candidates; track c) {
+        <option [value]="c"></option>
+      }
+    </datalist>
+  </label>
+  @if (nameError(); as e) {
+    <div class="st-banner">{{ e }}</div>
+  }
+  @if (exists() && !data.reinstall) {
+    <fieldset class="modes">
+      <legend class="muted">A mod with this name exists</legend>
+      <label
+        ><input type="radio" name="mode" [checked]="effectiveMode() === 'replace'" (change)="mode.set('replace')" /> Replace it (old folder
+        to the trash, position kept)</label
+      >
+      <label
+        ><input type="radio" name="mode" [checked]="effectiveMode() === 'merge'" (change)="mode.set('merge')" /> Merge into it (keep its
+        other files)</label
+      >
+    </fieldset>
+  }
+  @if (info.fromFile && !exists() && !data.reinstall) {
+    <div class="muted small">Already installed from this file as „{{ info.fromFile.name }}“.</div>
+  }
+
+  @if (info.kind === 'fomod') {
+    <label class="check">
+      <input type="checkbox" [checked]="plain()" (change)="plain.set($any($event.target).checked)" />
+      Install the files without the installer
+    </label>
+  }
+  @if (info.kind === 'bain') {
+    <fieldset class="packages">
+      <legend class="muted">Packages (installed in this order, later ones win)</legend>
+      @for (p of info.packages; track p) {
+        <label><input type="checkbox" [checked]="packages().has(p)" (change)="togglePackage(p)" /> {{ p }}</label>
+      }
+    </fieldset>
+  }
+  @if (showRoot()) {
+    <div class="field">
+      <span class="muted" id="root-label">Mod folder inside the archive</span>
+      <div class="folders" role="listbox" aria-labelledby="root-label">
+        <button
+          type="button"
+          role="option"
+          class="folder"
+          [class.on]="root() === ''"
+          [attr.aria-selected]="root() === ''"
+          (click)="root.set('')"
+        >
+          (archive root)
+        </button>
+        @for (f of folders; track f.path) {
+          <button
+            type="button"
+            role="option"
+            class="folder"
+            [class.on]="root() === f.path"
+            [attr.aria-selected]="root() === f.path"
+            [style.padding-left.px]="8 + f.depth * 14"
+            [title]="f.path"
+            (click)="root.set(f.path)"
+          >
+            {{ f.name }}
+          </button>
+        }
+      </div>
+    </div>
+    @if (info.kind === 'unknown') {
+      <div class="muted small">No plugins or game folders at the top: choose the folder that holds the mod's files (it becomes Data).</div>
+    }
+  }
+  @if (effectiveMode() === 'new') {
+    <label class="check">
+      <input type="checkbox" [checked]="enable()" (change)="enable.set($any($event.target).checked)" />
+      Enable after installing
+    </label>
+  }
+  @if (effectiveMode() !== 'new' || enable()) {
+    <label class="check" title="Plugins (.esp/.esm/.esl) the mod brings along; already active ones stay as they are">
+      <input type="checkbox" [checked]="plugins()" (change)="plugins.set($any($event.target).checked)" />
+      Activate its plugins
+    </label>
+    <label class="check sub" title="Only the newly activated plugins move; the rest of the load order stays as it is">
+      <input type="checkbox" [disabled]="!plugins()" [checked]="lootPlace()" (change)="lootPlace.set($any($event.target).checked)" />
+      Put them where LOOT sorts them
+    </label>
+  }
+  @if (effectiveMode() === 'new' && agentFound()) {
+    <label
+      class="check"
+      [title]="
+        'After installing, ' +
+        ws.agentName() +
+        ' opens in the terminal, proposes where the mod belongs (separator and priority by its file conflicts) and checks its Nexus page and conflicts for installed mods it replaces or is incompatible with. Moves and disabling come as one change set you approve on the Changes page.'
+      "
+    >
+      <input type="checkbox" [checked]="aiPlace()" (change)="aiPlace.set($any($event.target).checked)" />
+      <span
+        >Let <span class="st-ai">{{ ws.agentName() }}</span> sort it in and check for clashes</span
+      >
+    </label>
+  }
+  <div class="buttons">
+    <button type="button" class="st-button ghost" (click)="ref.close()">Cancel</button>
+    <button type="submit" class="st-button primary" [disabled]="!!nameError() || (info.kind === 'bain' && !packages().size)">
+      {{ wizard() ? 'Continue to the installer…' : data.reinstall ? 'Reinstall' : 'Install' }}
+    </button>
+  </div>
+</form>

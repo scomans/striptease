@@ -1,0 +1,180 @@
+<div class="grip" title="Drag to resize, double-click to reset" (pointerdown)="startResize($event)" (dblclick)="resetWidth()"></div>
+<div class="head">
+  <strong>Downloads</strong>
+  <div class="tabs" role="tablist">
+    <button role="tab" [class.on]="tab() === 'files'" (click)="tab.set('files')">
+      Files <span class="muted small">{{ shown().length }}{{ shown().length !== rows().length ? '/' + rows().length : '' }}</span>
+    </button>
+    <button role="tab" [class.on]="tab() === 'queue'" (click)="tab.set('queue')">
+      Queue
+      @if (nexus.active()) {
+        <span class="count">{{ nexus.active() }}</span>
+      } @else if (nexus.queue().length) {
+        <span class="muted small">{{ nexus.queue().length }}</span>
+      }
+    </button>
+  </div>
+  @if (detecting()) {
+    <span class="muted small" title="Reading archive listings (no extraction)">checking {{ detecting() }}…</span>
+  }
+  <span class="st-spacer"></span>
+  <button class="st-button ghost" title="Download tags" (click)="manageTags()">🏷</button>
+  <button class="st-button ghost" title="Clean up installed downloads (to the trash)" [disabled]="readOnly()" (click)="cleanup(false)">
+    🧹
+  </button>
+  <button
+    class="st-button ghost"
+    title="Clean up downloads whose mod no longer exists (to the trash)"
+    [disabled]="readOnly()"
+    (click)="cleanup(true)"
+  >
+    🗑
+  </button>
+  <button class="st-button ghost" title="Reload" (click)="reload()">↻</button>
+  <button class="st-button ghost" title="Close" (click)="actions().closed()">✕</button>
+</div>
+@if (tab() === 'queue') {
+  @if (queueView(); as c) {
+    <ng-container *ngComponentOutlet="c" />
+  }
+} @else {
+  <div class="tools">
+    <input class="st-input" placeholder="Filter downloads" [value]="filter()" (input)="filter.set($any($event.target).value)" />
+    <select class="st-input" title="Status" [value]="view().status" (change)="setView({ status: $any($event.target).value })">
+      <option value="all">All</option>
+      <option value="new">Not installed</option>
+      <option value="installed">Installed</option>
+      <option value="fomod">FOMOD</option>
+      <option value="hidden">Hidden</option>
+    </select>
+    <select class="st-input" title="Sort" [value]="view().sort" (change)="setView({ sort: $any($event.target).value })">
+      <option value="date">Newest</option>
+      <option value="name">Name</option>
+      <option value="size">Size</option>
+    </select>
+    <button class="st-button ghost" [class.on]="view().compact" title="Compact view" (click)="setView({ compact: !view().compact })">
+      ☰
+    </button>
+  </div>
+  @if (filterTags().length) {
+    <div class="chips">
+      @for (t of filterTags(); track t.id) {
+        <button class="chip" [class.on]="view().tag === t.id" (click)="setView({ tag: view().tag === t.id ? '' : t.id })">
+          <span class="dot" [style.background]="t.color || 'var(--st-color-fg-muted)'"></span>{{ t.name }}
+        </button>
+      }
+    </div>
+  }
+  @if (importOffer()) {
+    <div class="notice">MO2 Improved has download tags here. <button class="st-button" (click)="manageTags()">Review…</button></div>
+  }
+  @if (incoming().length) {
+    <div class="incoming" aria-label="Downloads in progress">
+      @for (q of incoming(); track q.id) {
+        <div
+          class="inc"
+          [class.failed]="q.status === 'failed'"
+          title="Pause, resume or cancel in the Queue tab"
+          tabindex="0"
+          (click)="tab.set('queue')"
+          (keydown.enter)="tab.set('queue')"
+        >
+          <div class="inc-line">
+            <span class="name">{{ queueName(q) }}</span>
+            @if (q.status === 'waitingForNxm' && !nexus.premium()) {
+              <button
+                class="st-button ghost mini"
+                title="Open the file page; click Mod Manager Download there"
+                (click)="$event.stopPropagation(); openPage(q.pageUrl)"
+              >
+                Nexus
+              </button>
+            }
+            @if (q.status === 'failed' || q.status === 'paused' || (q.status === 'waitingForNxm' && nexus.premium())) {
+              <button
+                class="st-button ghost mini"
+                [title]="q.status === 'paused' ? 'Resume' : 'Try again'"
+                (click)="$event.stopPropagation(); nexus.queueAction('resume', q.id)"
+              >
+                {{ q.status === 'paused' ? '▶' : '↻' }}
+              </button>
+            }
+            <button
+              class="st-button ghost mini"
+              title="Cancel this download"
+              (click)="$event.stopPropagation(); nexus.queueAction('cancel', q.id)"
+            >
+              ✕
+            </button>
+          </div>
+          <div class="muted small">{{ queueState(q) }}</div>
+          @if (q.status === 'downloading' || q.status === 'paused' || q.status === 'queued') {
+            <div class="bar" [class.indeterminate]="q.status !== 'paused' && !q.total">
+              <div [style.width.%]="q.total ? (100 * q.bytes) / q.total : 0"></div>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  }
+  <st-virtual-list class="list" [class.compact]="view().compact" [count]="shown().length" [rowHeight]="rowHeight()">
+    <ng-template let-i>
+      @let d = shown()[i];
+      @if (d) {
+        <div
+          class="row"
+          [class.selected]="selection().has(d.file)"
+          [class.installed]="!!d.installedAs || d.installed"
+          [class.hidden]="d.removed"
+          [title]="tooltip(d)"
+          (mousedown)="down($event, d, i)"
+          (contextmenu)="openMenu($event, d)"
+          (dblclick)="actions().install([d.file])"
+        >
+          @if (badge(d.kind); as b) {
+            <span [class]="'dot kind ' + d.kind" [title]="b.title"></span>
+          }
+          @for (t of rowTags(d); track t.id) {
+            <span class="dot" [style.background]="t.color || 'var(--st-color-fg-muted)'" [title]="t.name"></span>
+          }
+          @if (d.pinned) {
+            <span class="pin" title="Pinned by a tag">📌</span>
+          }
+          <span class="name">{{ label(d) }}</span>
+          @if (!view().compact && d.version) {
+            <span class="muted small ver">{{ d.version }}</span>
+          }
+          @if (d.protected) {
+            <span title="Protected by a tag">🔒</span>
+          }
+          @if (d.modId && endorse.endorsed(d.modId)) {
+            <span class="endorsed" title="Endorsed on Nexus"
+              ><svg class="thumb" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M2 21h4V9H2v12zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6C6.2 7.9 6 8.4 6 9v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7v-2z"
+                /></svg
+            ></span>
+          }
+          @if (d.installedAs || d.installed) {
+            <span class="mark" [title]="d.installedAs ? 'Installed as ' + d.installedAs : 'Installed (by MO2, or as a tool)'">✓</span>
+          }
+          <span class="size muted">{{ size(d.size) }}</span>
+        </div>
+      }
+    </ng-template>
+  </st-virtual-list>
+  <div class="foot muted small">
+    @if (selection().size) {
+      <span>{{ selection().size }} selected</span>
+      <button class="st-button" [disabled]="readOnly()" (click)="actions().install(selectedFiles())">Install</button>
+      <button class="st-button ghost" (click)="hide(selectedFiles(), !allHidden())">{{ allHidden() ? 'Show' : 'Hide' }}</button>
+      <button class="st-button ghost danger" (click)="remove(selectedFiles())">Delete…</button>
+    } @else {
+      Drag onto the mod list to install there; double-click installs (tag link or the end). Right-click for more.
+    }
+  </div>
+}
+@if (menu(); as m) {
+  <st-context-menu menuId="downloads" [entries]="menuEntries(m)" [at]="m" (closed)="menu.set(null)" />
+}

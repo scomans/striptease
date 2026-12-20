@@ -1,0 +1,113 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.msg {
+  margin: var(--st-space-2) var(--st-space-3) 0;
+}
+.msg.ok {
+  background: color-mix(in srgb, var(--st-color-success) 18%, transparent);
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.2fr);
+  gap: var(--st-space-3);
+  padding: var(--st-space-3);
+  overflow: auto;
+}
+/* Narrow window: the editor goes below the list. */
+@media (max-width: 780px) {
+  .body {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.exe {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  padding: var(--st-space-2);
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+  cursor: pointer;
+}
+.exe.selected {
+  border-color: var(--st-color-accent);
+  background: var(--st-color-selection);
+}
+.exe-main {
+  flex: 1;
+  min-width: 0;
+}
+.small {
+  font-size: var(--st-font-size-small);
+  overflow-wrap: anywhere;
+}
+.editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-2);
+}
+.editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--st-color-fg-muted);
+}
+.editor label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--st-space-1);
+}
+.editor .st-input,
+.editor .st-select {
+  color: var(--st-color-fg);
+}
+.row {
+  display: flex;
+  gap: var(--st-space-2);
+  align-items: center;
+}
+.grow {
+  flex: 1;
+}
+.bad {
+  color: var(--st-color-danger);
+}
+/* Angular drops the whitespace between the title and the badges. */
+.exe-main .st-badge {
+  margin-left: var(--st-space-2);
+  vertical-align: 1px;
+}
+.st-badge.bad {
+  background: color-mix(in srgb, var(--st-color-danger) 25%, transparent);
+  color: var(--st-color-fg);
+}
+.launches {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  border-top: 1px solid var(--st-color-border);
+  padding: var(--st-space-2) var(--st-space-3);
+  background: var(--st-color-surface);
+}
+.launch {
+  display: flex;
+  gap: var(--st-space-3);
+  align-items: baseline;
+}
+h3 {
+  margin: 0 0 var(--st-space-1);
+  font-size: var(--st-font-size-small);
+  color: var(--st-color-fg-muted);
+  text-transform: uppercase;
+}

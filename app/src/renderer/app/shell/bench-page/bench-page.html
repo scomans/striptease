@@ -1,0 +1,26 @@
+<div class="st-toolbar">
+  <h1>VirtualList benchmark</h1>
+  <span class="muted">{{ status() }}</span>
+</div>
+@switch (impl()) {
+  @case ('tanstack') {
+    <st-virtual-list class="list" [count]="rows()" [rowHeight]="themes.rowHeight()">
+      <ng-template let-i>
+        <div class="cols">
+          <span>{{ i }}</span><span>Synthetic mod number {{ i }} with a longish name</span><span>↑↓</span> <span>Category {{ i % 37 }}</span
+          ><span>1.{{ i % 10 }}.0</span><span>{{ 10000 + i }}</span>
+        </div>
+      </ng-template>
+    </st-virtual-list>
+  }
+  @case ('simple') {
+    <st-simple-virtual-list class="list" [count]="rows()" [rowHeight]="themes.rowHeight()">
+      <ng-template let-i>
+        <div class="cols">
+          <span>{{ i }}</span><span>Synthetic mod number {{ i }} with a longish name</span><span>↑↓</span> <span>Category {{ i % 37 }}</span
+          ><span>1.{{ i % 10 }}.0</span><span>{{ 10000 + i }}</span>
+        </div>
+      </ng-template>
+    </st-simple-virtual-list>
+  }
+}

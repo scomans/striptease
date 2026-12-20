@@ -1,0 +1,31 @@
+@if (open()) {
+  <div class="grip" title="Drag to resize" (pointerdown)="startResize($event)" (dblclick)="height.set(null)"></div>
+}
+<!-- The whole bar opens and closes the terminal (see the constructor); the button is
+     its keyboard access. -->
+<div #bar class="bar" [title]="open() ? 'Hide terminal' : 'Show terminal'">
+  <button class="toggle" type="button" [attr.aria-expanded]="open()" (click)="$event.stopPropagation(); toggle()">
+    <span class="st-icon" style="--icon: var(--st-icon-terminal)" aria-hidden="true"></span>
+    <strong>Terminal</strong>
+  </button>
+  <span class="muted mono">{{ cwd() }}</span>
+  <span class="st-spacer"></span>
+  @if (ws.agent(); as cli) {
+    @if (!cli.found) {
+      <span class="warn">{{ cli.displayName }} is not installed.</span>
+      <button class="st-button" (click)="$event.stopPropagation(); openInstallPage(cli.installUrl)">Installation guide</button>
+    }
+  }
+  @if (exited()) {
+    <button class="st-button" (click)="$event.stopPropagation(); restart()">New shell</button>
+  }
+  <button
+    class="st-button ghost st-ai"
+    type="button"
+    [title]="'Starts ' + (ws.agent()?.displayName ?? 'the AI CLI') + ' in the terminal (or goes to it, when it already runs)'"
+    (click)="$event.stopPropagation(); ws.runInTerminal(null)"
+  >
+    {{ ws.agentName() }}
+  </button>
+</div>
+<div class="term" #host></div>

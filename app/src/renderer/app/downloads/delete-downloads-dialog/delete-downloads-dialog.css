@@ -1,0 +1,19 @@
+h1 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+.files {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: var(--st-font-size-small);
+}
+.danger {
+  color: var(--st-color-danger);
+}
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--st-space-2);
+}

@@ -1,0 +1,32 @@
+.diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-1);
+}
+.group {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: var(--st-space-2);
+}
+.kind {
+  color: var(--st-color-fg-muted);
+}
+.kind.good {
+  color: var(--st-color-success, var(--st-color-accent));
+}
+.kind.bad {
+  color: var(--st-color-danger);
+}
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+li {
+  display: flex;
+  gap: var(--st-space-2);
+}
+.small {
+  margin: 0;
+  font-size: var(--st-font-size-small);
+}

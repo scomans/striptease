@@ -1,0 +1,94 @@
+<div class="st-dialog wide" role="dialog" aria-label="Categories">
+  <div class="head">
+    <h1>{{ editing() ? 'Edit the category list' : 'Categories' }}</h1>
+    @if (data.indices.length) {
+      <span class="muted">{{ target() }}</span>
+    }
+    <span class="st-spacer"></span>
+    @if (data.indices.length) {
+      <button class="st-button ghost" (click)="editing.set(!editing())">
+        {{ editing() ? 'Back to assigning' : 'Edit the list…' }}
+      </button>
+    }
+  </div>
+  @if (error()) {
+    <div class="st-banner error">{{ error() }}</div>
+  }
+  @if (!editing()) {
+    <div class="modes">
+      @for (m of modes; track m.mode) {
+        <label><input type="radio" name="mode" [checked]="mode() === m.mode" (change)="mode.set(m.mode)" /> {{ m.label }}</label>
+      }
+      <span class="st-spacer"></span>
+      <input class="st-input" placeholder="Filter categories" [value]="filter()" (input)="filter.set($any($event.target).value)" />
+    </div>
+    <div class="list">
+      @for (c of tree(); track c.row.id) {
+        <div class="cat" [style.padding-left.px]="8 + c.depth * 18">
+          <label>
+            <input type="checkbox" [checked]="chosen().has(c.row.id)" (change)="toggle(c.row.id, $any($event.target).checked)" />
+            {{ c.row.name }}
+          </label>
+          <span class="muted small">{{ c.row.mods }} mods</span>
+          @if (mode() === 'set' && chosen().has(c.row.id)) {
+            <label class="primary" title="Primary category (shown in the list)">
+              <input type="radio" name="primary" [checked]="primary() === c.row.id" (change)="primary.set(c.row.id)" /> primary
+            </label>
+          }
+        </div>
+      } @empty {
+        <p class="muted">No categories.</p>
+      }
+    </div>
+    <div class="buttons">
+      <button class="st-button ghost" (click)="ref.close()">Cancel</button>
+      <button class="st-button primary" [disabled]="busy() || readOnly() || (mode() !== 'set' && !chosen().size)" (click)="apply()">
+        {{ mode() === 'set' ? 'Set' : mode() === 'add' ? 'Add' : 'Remove' }}
+      </button>
+    </div>
+  } @else {
+    <p class="muted small">
+      Ids stay fixed: mods keep their category ids, so removing a category leaves those mods with an unknown id. The old list is kept as
+      categories.dat.bak.
+    </p>
+    <div class="list">
+      <table>
+        <thead>
+          <tr>
+            <th>Id</th>
+            <th>Name</th>
+            <th>Parent</th>
+            <th class="muted">Mods</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (c of draft(); track c.id; let i = $index) {
+            <tr>
+              <td class="muted">{{ c.id }}</td>
+              <td><input class="st-input" [value]="c.name" (change)="rename(i, $any($event.target).value)" /></td>
+              <td>
+                <select class="st-select" [value]="c.parent" (change)="reparent(i, +$any($event.target).value)">
+                  <option [value]="0">—</option>
+                  @for (p of draft(); track p.id) {
+                    @if (p.id !== c.id) {
+                      <option [value]="p.id" [selected]="p.id === c.parent">{{ p.name }}</option>
+                    }
+                  }
+                </select>
+              </td>
+              <td class="muted">{{ usage(c.id) }}</td>
+              <td><button class="st-button ghost" title="Remove" (click)="remove(i)">×</button></td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    <div class="buttons">
+      <button class="st-button" (click)="add()">Add category</button>
+      <span class="st-spacer"></span>
+      <button class="st-button ghost" (click)="data.indices.length ? editing.set(false) : ref.close()">Cancel</button>
+      <button class="st-button primary" [disabled]="busy() || readOnly() || !dirty()" (click)="saveList()">Save the list</button>
+    </div>
+  }
+</div>

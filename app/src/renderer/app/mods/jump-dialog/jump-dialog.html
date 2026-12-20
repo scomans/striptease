@@ -1,0 +1,26 @@
+<div class="st-dialog jump" role="dialog" aria-label="Jump to mod">
+  <input
+    #field
+    class="st-input"
+    placeholder="Mod name or priority"
+    [value]="query()"
+    (input)="search($any($event.target).value)"
+    (keydown)="key($event)"
+  />
+  <ul role="listbox">
+    @for (r of results(); track r.index; let k = $index) {
+      <li role="option" [class.active]="k === active()" [attr.aria-selected]="k === active()" (mousedown)="ref.close(r.index)">
+        <span class="prio muted">{{ r.priority }}</span>
+        @if (r.separator) {
+          <span class="sep">{{ title(r.name) }}</span>
+        } @else {
+          <span [class.disabled]="r.state === 'Disabled'">{{ r.name }}</span>
+        }
+      </li>
+    } @empty {
+      @if (query()) {
+        <li class="muted">No match</li>
+      }
+    }
+  </ul>
+</div>

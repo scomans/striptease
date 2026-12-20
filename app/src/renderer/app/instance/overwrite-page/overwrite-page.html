@@ -1,0 +1,129 @@
+<div class="st-toolbar">
+  <nav class="crumbs" aria-label="Folder">
+    <button class="crumb" (click)="open('')">overwrite</button>
+    @for (c of crumbs(); track c.path) {
+      <span class="muted">/</span>
+      <button class="crumb" (click)="open(c.path)">{{ c.name }}</button>
+    }
+  </nav>
+  <span class="st-spacer"></span>
+  <span class="muted">{{ scopeLabel() }}</span>
+  <input
+    class="st-input target"
+    list="st-overwrite-mods"
+    placeholder="Target mod"
+    [value]="target()"
+    (input)="target.set($any($event.target).value)"
+  />
+  <datalist id="st-overwrite-mods">
+    @for (m of modNames(); track m) {
+      <option [value]="m"></option>
+    }
+  </datalist>
+  <button class="st-button" [disabled]="readOnly() || !validTarget() || empty()" (click)="moveToMod()">Move into mod</button>
+  <button class="st-button" [disabled]="readOnly() || empty()" (click)="newMod()">New mod from it…</button>
+  <button class="st-button danger" [disabled]="readOnly() || empty()" (click)="discard()">Discard…</button>
+  <button class="st-button" [class.active]="rulesOpen()" (click)="rulesOpen.set(!rulesOpen())">Rules ({{ rules().length }})</button>
+</div>
+@if (rulesOpen()) {
+  <section class="rules" aria-label="Overwrite rules">
+    <p class="muted small">
+      After a program started from here exits, files matching a rule move into its mod or to the trash. The first matching rule wins.
+      Patterns ignore case; <code>*</code> and <code>?</code> match within a name, <code>**</code> any folders; a pattern without
+      <code>/</code> matches a file or folder name anywhere.
+    </p>
+    @for (r of rules(); track $index; let i = $index) {
+      <div class="rule">
+        <input type="checkbox" title="Enabled" [checked]="r.enabled" (change)="patchRule(i, { enabled: $any($event.target).checked })" />
+        <input
+          class="st-input mono pattern"
+          placeholder="Pattern, e.g. *.refcache"
+          [value]="r.pattern"
+          (input)="patchRule(i, { pattern: $any($event.target).value })"
+        />
+        <select class="st-input" [value]="r.action" (change)="patchRule(i, { action: $any($event.target).value })">
+          <option value="move">move into</option>
+          <option value="discard">discard</option>
+        </select>
+        @if (r.action === 'move') {
+          <input
+            class="st-input target"
+            list="st-overwrite-mods"
+            placeholder="Target mod"
+            [class.bad]="!!r.target && !modNames().includes(r.target)"
+            [value]="r.target"
+            (input)="patchRule(i, { target: $any($event.target).value })"
+          />
+        } @else {
+          <span class="target"></span>
+        }
+        <span class="muted small count">{{ dirty() ? '' : matchCount(i) + ' files now' }}</span>
+        <button class="st-button ghost" title="Up" [disabled]="i === 0" (click)="moveRule(i, -1)">↑</button>
+        <button class="st-button ghost" title="Remove" (click)="removeRule(i)">✕</button>
+      </div>
+    }
+    <div class="rule-actions">
+      <button class="st-button" (click)="addRule()">Add rule</button>
+      <select class="st-input" (change)="addPreset($any($event.target).value); $any($event.target).value = ''">
+        <option value="">Add a common rule…</option>
+        @for (p of presets; track p.label) {
+          <option [value]="p.label">{{ p.label }}</option>
+        }
+      </select>
+      <span class="st-spacer"></span>
+      @if (saved()?.missingTargets?.length) {
+        <span class="bad small">Missing target mod: {{ saved()!.missingTargets.join(', ') }}</span>
+      }
+      <button class="st-button" [disabled]="!dirty()" (click)="saveRules()">Save rules</button>
+      <button class="st-button" [disabled]="readOnly() || dirty() || !saved()?.matches?.length" (click)="applyRules()">
+        Apply now ({{ saved()?.matches?.length ?? 0 }})
+      </button>
+    </div>
+  </section>
+}
+@if (error()) {
+  <div class="st-banner msg">
+    {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
+  </div>
+}
+@if (info()) {
+  <div class="st-banner msg ok">{{ info() }}</div>
+}
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th class="check">
+          <input type="checkbox" [checked]="allPicked()" [disabled]="!entries().length" (change)="pickAll($any($event.target).checked)" />
+        </th>
+        <th>Name</th>
+        <th class="num">Files</th>
+        <th class="num">Size</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (e of entries(); track e.path) {
+        <tr [class.picked]="picked().has(e.path)">
+          <td class="check">
+            <input type="checkbox" [checked]="picked().has(e.path)" (change)="pick(e, $any($event.target).checked)" />
+          </td>
+          <td>
+            @if (e.isDir) {
+              <button class="link" (click)="open(e.path)">
+                <span class="st-icon" style="--icon: var(--st-icon-folder)"></span> {{ e.name }}
+              </button>
+            } @else {
+              <span class="mono">{{ e.name }}</span>
+            }
+          </td>
+          <td class="num muted">{{ e.files }}</td>
+          <td class="num muted">{{ size(e.size) }}</td>
+        </tr>
+      } @empty {
+        <tr>
+          <td colspan="4" class="muted empty">{{ path() ? 'This folder is empty.' : 'The overwrite folder is empty.' }}</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+</div>

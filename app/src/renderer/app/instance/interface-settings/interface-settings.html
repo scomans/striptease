@@ -1,0 +1,162 @@
+@if (part() === 'interface') {
+  <section>
+    <div class="field">
+      <span class="label">Tabs</span>
+      <div class="tab-grid">
+        @for (p of pages; track p.id) {
+          <label
+            class="tab-tile"
+            [class.on]="!prefs.hiddenTabs().has(p.id)"
+            [class.fixed]="always.has(p.id)"
+            [title]="always.has(p.id) ? 'Always shown' : ''"
+          >
+            <input
+              type="checkbox"
+              [checked]="!prefs.hiddenTabs().has(p.id)"
+              [disabled]="always.has(p.id)"
+              (change)="prefs.setTabHidden(p.id, !$any($event.target).checked)"
+            />
+            {{ p.label }}
+          </label>
+        }
+      </div>
+      <span class="muted hint">Hidden tabs keep working: links from other pages still open them.</span>
+    </div>
+    <div class="field">
+      <span class="label">Small things</span>
+      <label>
+        <input
+          type="checkbox"
+          [checked]="prefs.hideIdleUpdates()"
+          (change)="prefs.update({ hideIdleUpdates: $any($event.target).checked })"
+        />
+        Hide the Updates tab while no update is known
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          [checked]="prefs.hideIdleChanges()"
+          (change)="prefs.update({ hideIdleChanges: $any($event.target).checked })"
+        />
+        Hide the Changes tab while no change set waits
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          [checked]="prefs.overwriteWarning()"
+          (change)="prefs.update({ overwriteWarning: $any($event.target).checked })"
+        />
+        Warn when the overwrite folder is not empty
+      </label>
+      <div>
+        <button class="st-button" (click)="prefs.update({ modColumns: undefined })">Reset the mod list columns</button>
+      </div>
+    </div>
+    <div class="field">
+      <span class="label">App updates</span>
+      @if (updates.applies()) {
+        <label>
+          <input type="checkbox" [checked]="updates.automatic() === true" (change)="updates.setAutomatic($any($event.target).checked)" />
+          Look for a new version at every start
+        </label>
+        <div class="key-row">
+          <button class="st-button" [disabled]="checking()" (click)="checkNow()">Check now</button>
+          @if (checking()) {
+            <span class="muted hint">Checking…</span>
+          } @else if (checkResult(); as r) {
+            <span class="muted hint">{{ checkText[r] }}</span>
+          }
+        </div>
+        <span class="muted hint">Updates are only installed when you click "Update and restart".</span>
+      } @else {
+        <span class="muted hint">This build cannot update itself (development run or unpacked folder).</span>
+      }
+    </div>
+  </section>
+}
+@if (part() === 'shortcuts') {
+  <section>
+    <table class="keys">
+      <tbody>
+        @for (s of shortcuts; track s.id) {
+          @let combo = keys.key(s.id);
+          <tr>
+            <td class="nowrap">{{ s.label }}</td>
+            <td class="muted nowrap">{{ s.scope }}</td>
+            <td class="fill">
+              <div class="key-row">
+                <button
+                  class="st-button key"
+                  [class.primary]="recording() === s.id"
+                  [title]="'Click, then press the new key combination (Esc cancels)'"
+                  (click)="recording.set(recording() === s.id ? '' : s.id)"
+                  (keydown)="record($event, s.id)"
+                >
+                  {{ recording() === s.id ? 'Press keys…' : combo || '—' }}
+                </button>
+                @if (keys.clashes(s.id, combo).length) {
+                  <span class="warn" [title]="'Also used by: ' + keys.clashes(s.id, combo).join(', ')">clash</span>
+                }
+                @if (combo !== s.default) {
+                  <button class="st-button ghost" [title]="'Back to ' + s.default" (click)="keys.set(s.id, null)">Reset</button>
+                }
+              </div>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </section>
+}
+@if (part() === 'menus') {
+  <section>
+    <nav class="menu-tabs" role="tablist" aria-label="Menu">
+      @for (m of menus; track m.id) {
+        <button
+          role="tab"
+          class="menu-tab"
+          [class.active]="menuId() === m.id"
+          [attr.aria-selected]="menuId() === m.id"
+          (click)="menuId.set(m.id)"
+        >
+          {{ m.label }}
+        </button>
+      }
+    </nav>
+    <div class="field">
+      <span class="muted hint"
+        >Reorder entries, put them into submenus, or move them under "{{ more }}" to hide them. Nothing is removed. Entries that do not
+        apply to the clicked row are left out as before.</span
+      >
+    </div>
+    <datalist id="st-menu-subs">
+      <option [value]="more"></option>
+      @for (n of submenus(); track n) {
+        <option [value]="n"></option>
+      }
+    </datalist>
+    <table class="menu-edit">
+      <tbody>
+        @for (e of layout(); track e.id; let i = $index; let last = $last) {
+          <tr>
+            <td class="order">
+              <button class="st-button ghost" [disabled]="i === 0" title="Up" (click)="move(i, -1)">▲</button>
+              <button class="st-button ghost" [disabled]="last" title="Down" (click)="move(i, 1)">▼</button>
+            </td>
+            <td class="label-cell" [class.muted]="e.place === more">{{ e.label }}</td>
+            <td class="place-cell">
+              <input
+                class="st-input place"
+                list="st-menu-subs"
+                placeholder="top level"
+                [value]="e.place"
+                (change)="place(e.id, $any($event.target).value)"
+              />
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+    <button class="st-button" [disabled]="!prefs.menu(menuId())" (click)="prefs.setMenu(menuId(), null)">Reset this menu</button>
+  </section>
+}

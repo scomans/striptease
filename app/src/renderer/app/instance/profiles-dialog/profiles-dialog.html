@@ -1,0 +1,77 @@
+<div class="st-dialog wide" role="dialog" aria-labelledby="pr-title">
+  <h1 id="pr-title">Profiles</h1>
+  @if (data.readOnly) {
+    <div class="st-banner">The instance is read-only right now (MO2 or another app has it open).</div>
+  }
+  <table>
+    <thead>
+      <tr>
+        <th>Profile</th>
+        <th title="The profile has its own Skyrim.ini, SkyrimPrefs.ini and SkyrimCustom.ini">Own INIs</th>
+        <th title="The profile has its own save folder">Own saves</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (p of profiles(); track p.name) {
+        <tr [class.current]="p.name === data.current">
+          <td>
+            {{ p.name }}
+            @if (p.name === data.current) {
+              <span class="st-badge">open</span>
+            }
+            @if (p.selected) {
+              <span class="st-badge" title="MO2 opens this profile">MO2 default</span>
+            }
+          </td>
+          <td>
+            <input
+              type="checkbox"
+              [checked]="p.localSettings"
+              [disabled]="data.readOnly"
+              (change)="setSettings(p, $any($event.target).checked, p.localSaves)"
+            />
+          </td>
+          <td>
+            <input
+              type="checkbox"
+              [checked]="p.localSaves"
+              [disabled]="data.readOnly"
+              (change)="setSettings(p, p.localSettings, $any($event.target).checked)"
+            />
+          </td>
+          <td class="actions">
+            @if (p.name !== data.current) {
+              <button class="st-button" (click)="ref.close(p.name)">Open</button>
+            }
+            <button class="st-button ghost" [disabled]="data.readOnly" (click)="copy(p)">Copy…</button>
+            <button class="st-button ghost" [disabled]="data.readOnly" (click)="rename(p)">Rename…</button>
+            @if (!p.selected) {
+              <button class="st-button ghost" [disabled]="data.readOnly" title="MO2 opens this profile next time" (click)="select(p)">
+                Set as MO2 default
+              </button>
+            }
+            <button
+              class="st-button ghost danger"
+              [disabled]="data.readOnly || p.name === data.current || profiles().length < 2"
+              (click)="remove(p)"
+            >
+              Remove…
+            </button>
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  @if (error()) {
+    <div class="st-banner">{{ error() }}</div>
+  }
+  <div class="buttons">
+    <button class="st-button" [disabled]="data.readOnly" (click)="create(false)">New empty profile…</button>
+    <button class="st-button" [disabled]="data.readOnly" [title]="'Same mods as ' + data.current + ', all disabled'" (click)="create(true)">
+      New from "{{ data.current }}" mods…
+    </button>
+    <span class="st-spacer"></span>
+    <button class="st-button primary" (click)="ref.close()">Close</button>
+  </div>
+</div>

@@ -1,0 +1,136 @@
+<div class="st-toolbar">
+  <strong>Executables</strong>
+  <span class="muted">profile {{ ws.session()?.profile }}</span>
+  <span class="st-spacer"></span>
+  <button class="st-button" [disabled]="readOnly()" (click)="add()">Add</button>
+  <button class="st-button" [disabled]="readOnly()" title="Add SKSE, the game and its launcher if missing" (click)="addDefaults()">
+    Add defaults
+  </button>
+  <button class="st-button primary" [disabled]="readOnly() || !dirty()" (click)="save()">Save</button>
+</div>
+@if (error()) {
+  <div class="st-banner msg">
+    {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
+  </div>
+}
+@if (info()) {
+  <div class="st-banner msg ok">{{ info() }}</div>
+}
+<div class="body">
+  <div class="list">
+    @for (e of list(); track $index; let k = $index) {
+      <div class="exe" [class.selected]="k === current()" tabindex="0" (click)="current.set(k)" (keydown.enter)="current.set(k)">
+        <div class="exe-main">
+          <strong>{{ e.title || '(untitled)' }}</strong>
+          @if (k === 0) {
+            <span class="st-badge" title="The first entry is the default">default</span>
+          }
+          @if (e.exists === false) {
+            <span class="st-badge bad" title="The program file does not exist">missing</span>
+          }
+          <div class="muted mono small">{{ e.binary }}</div>
+        </div>
+        <button
+          class="st-button"
+          [disabled]="dirty() || e.exists === false || !e.title"
+          [title]="dirty() ? 'Save first' : 'Start with the mods of this profile'"
+          (click)="$event.stopPropagation(); run(e)"
+        >
+          Run
+        </button>
+      </div>
+    } @empty {
+      <p class="muted">No executables yet. "Add defaults" adds SKSE and the game.</p>
+    }
+  </div>
+  @if (selectedExe(); as e) {
+    <form class="editor" (submit)="$event.preventDefault()">
+      <label>Title <input class="st-input" [value]="e.title" (input)="patch({ title: $any($event.target).value })" /></label>
+      <label
+        >Program
+        <span class="row">
+          <input class="st-input mono grow" [value]="e.binary" (input)="patch({ binary: $any($event.target).value })" />
+          <button type="button" class="st-button" (click)="pickBinary()">Browse…</button>
+        </span>
+      </label>
+      <label
+        >Arguments <input class="st-input mono" [value]="e.arguments" (input)="patch({ arguments: $any($event.target).value })"
+      /></label>
+      <label
+        >Working folder
+        <span class="row">
+          <input
+            class="st-input mono grow"
+            [value]="e.workingDirectory ?? ''"
+            placeholder="the program's folder"
+            (input)="patch({ workingDirectory: $any($event.target).value || null })"
+          />
+          <button type="button" class="st-button" (click)="pickCwd()">Browse…</button>
+        </span>
+      </label>
+      <label
+        >Output mod
+        <select class="st-select" (change)="patch({ outputMod: $any($event.target).value || null })">
+          <option value="" [selected]="!e.outputMod">Overwrite folder</option>
+          @for (m of modNames(); track m) {
+            <option [value]="m" [selected]="m === e.outputMod">{{ m }}</option>
+          }
+        </select>
+        <span class="muted small">New files the program writes go here (e.g. BodySlide or Nemesis output). Stored per profile.</span>
+      </label>
+      <label
+        >Steam app ID
+        <input
+          class="st-input"
+          [value]="e.steamAppId"
+          placeholder="the game's"
+          (input)="patch({ steamAppId: $any($event.target).value })"
+        />
+      </label>
+      <label
+        >CPU affinity
+        <input
+          class="st-input"
+          [value]="e.cpuAffinity"
+          placeholder="all CPUs, or e.g. 0-7 or 0,2,4"
+          (input)="patch({ cpuAffinity: $any($event.target).value })"
+        />
+        <span class="muted small">The program and everything it starts run only on these CPUs (stored by S.T.R.I.P.T.E.A.S.E.).</span>
+      </label>
+      <label class="check"
+        ><input type="checkbox" [checked]="e.hide" (change)="patch({ hide: $any($event.target).checked })" /> Hide in MO2's list</label
+      >
+      <div class="row">
+        <button type="button" class="st-button" [disabled]="current() === 0" (click)="moveUp()">Make default / move up</button>
+        <span class="st-spacer"></span>
+        <button type="button" class="st-button danger" (click)="removeCurrent()">Remove</button>
+      </div>
+    </form>
+  }
+</div>
+@if (launches().length) {
+  <div class="launches">
+    <h3>Started from here</h3>
+    @for (l of launches(); track l.pid) {
+      <div class="launch">
+        <span>{{ l.title }}</span>
+        <span class="muted">{{ l.profile }}</span>
+        <span [class.bad]="l.exitCode !== null && l.exitCode !== 0">
+          {{ l.exitCode === null ? 'running (pid ' + l.pid + ')' : 'exited with ' + l.exitCode }}
+        </span>
+        @if (l.error) {
+          <span class="bad">{{ l.error }}</span>
+        }
+        @if (l.overwriteRules; as o) {
+          <span class="muted" title="Overwrite rules applied after the program exited">
+            overwrite rules: {{ o.moved }} moved, {{ o.discarded }} discarded
+          </span>
+        }
+        @if (l.pluginsSwitchedOff; as off) {
+          <span class="bad" [title]="switchedOffText(off)">{{ off.length }} plugins were switched off while it ran</span>
+        }
+        <span class="muted mono small">{{ l.log }}</span>
+      </div>
+    }
+  </div>
+}

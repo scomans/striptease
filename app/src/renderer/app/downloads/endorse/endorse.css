@@ -1,0 +1,72 @@
+.endorse {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.thumb {
+  flex: none;
+}
+.endorse.on:not(.pop) {
+  color: var(--st-color-success);
+  gap: 0;
+}
+/* Endorsed: only the thumb stays. */
+.text {
+  display: inline-block;
+  max-width: 8em;
+  overflow: hidden;
+  transition:
+    max-width 0.3s ease,
+    opacity 0.2s ease;
+}
+.on:not(.pop) .text {
+  max-width: 0;
+  opacity: 0;
+}
+/* Played once after a successful endorsement. */
+.pop .thumb {
+  animation: thumb-pop 0.6s ease-out;
+}
+.pop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 0 var(--st-color-success);
+  animation: ring 0.6s ease-out;
+  pointer-events: none;
+}
+.endorse {
+  position: relative;
+}
+@keyframes thumb-pop {
+  0% {
+    transform: scale(1) rotate(0);
+  }
+  30% {
+    transform: scale(1.6) rotate(-18deg);
+  }
+  60% {
+    transform: scale(0.9) rotate(6deg);
+  }
+  100% {
+    transform: scale(1) rotate(0);
+  }
+}
+@keyframes ring {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--st-color-success) 60%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pop .thumb,
+  .pop::after,
+  .text {
+    animation: none;
+    transition: none;
+  }
+}

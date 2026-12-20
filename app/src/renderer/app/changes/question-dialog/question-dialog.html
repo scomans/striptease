@@ -1,0 +1,44 @@
+<form class="st-dialog question" role="dialog" [attr.aria-label]="name() + ' asks'" (submit)="$event.preventDefault(); send(text())">
+  <span class="who st-ai">{{ name() }} asks</span>
+  <p class="text">{{ q.question }}</p>
+  @if (q.context) {
+    <p class="muted small">{{ q.context }}</p>
+  }
+  @if (q.choices.length) {
+    <div class="choices">
+      @for (c of q.choices; track c) {
+        <button type="button" class="st-button" [disabled]="sending()" (click)="send(c)">{{ c }}</button>
+      }
+    </div>
+  }
+  @if (q.allowText || !q.choices.length) {
+    <div class="free">
+      <input
+        #field
+        class="st-input"
+        placeholder="Your answer"
+        [value]="text()"
+        [disabled]="sending()"
+        (input)="text.set($any($event.target).value)"
+      />
+      <button type="submit" class="st-button primary" [disabled]="!text().trim() || sending()">
+        {{ sending() ? 'Sending…' : 'Send' }}
+      </button>
+    </div>
+  }
+  <div class="buttons">
+    <button
+      type="button"
+      class="st-button ghost"
+      [title]="'Tell ' + name() + ' you will not answer'"
+      [disabled]="sending()"
+      (click)="send(null)"
+    >
+      Don't answer
+    </button>
+    <span class="st-spacer"></span>
+    <button type="button" class="st-button ghost" title="Close; the question stays open below the header" (click)="ref.close('later')">
+      Later
+    </button>
+  </div>
+</form>

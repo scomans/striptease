@@ -1,0 +1,45 @@
+:host {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 340px;
+  padding: var(--st-space-2) var(--st-space-3);
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius-large);
+  background: var(--st-color-surface);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.4);
+  font-size: var(--st-font-size-small);
+  pointer-events: none;
+}
+strong {
+  font-size: var(--st-font-size);
+  overflow-wrap: anywhere;
+}
+.summary {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.label {
+  width: 64px;
+  color: var(--st-color-fg-muted);
+}
+.plugin {
+  overflow-wrap: anywhere;
+}
+.update {
+  color: var(--st-color-update);
+}
+.win {
+  color: var(--st-color-conflict-win);
+}
+.lose {
+  color: var(--st-color-conflict-lose);
+}

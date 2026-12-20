@@ -1,0 +1,367 @@
+@let sel = row();
+<div class="details-head">
+  <h2>{{ sel.name }}</h2>
+  <span class="muted">{{ sel.files }} files · {{ sel.state }}</span>
+  <nav class="tabs">
+    <button class="tab" [class.active]="tab() === 'info'" (click)="show('info')">Info</button>
+    <button class="tab" [class.active]="tab() === 'files'" [disabled]="noFolder(sel)" (click)="show('files')">Files</button>
+    <button class="tab" [class.active]="tab() === 'conflicts'" [disabled]="!sel.winning && !sel.losing" (click)="show('conflicts')">
+      Conflicts <span class="muted">{{ sel.winning + sel.losing }}</span>
+    </button>
+    <button class="tab" [class.active]="tab() === 'inis'" [disabled]="noFolder(sel)" (click)="show('inis')">INIs</button>
+    <button class="tab" [class.active]="tab() === 'images'" [disabled]="noFolder(sel)" (click)="show('images')">Images</button>
+    <button class="tab" [class.active]="tab() === 'nexus'" [disabled]="noFolder(sel)" (click)="show('nexus')">Nexus</button>
+    <button class="tab" [class.active]="tab() === 'fomod'" [disabled]="!isFomod(sel)" (click)="show('fomod')">FOMOD</button>
+  </nav>
+  <button
+    class="st-button ghost st-ai"
+    [title]="'Opens the terminal: ' + ws.agentName() + ' explains what this mod does and how it fits into the list'"
+    (click)="ws.runInTerminal({ task: 'explain-mod', args: [sel.name] })"
+  >
+    Explain with {{ ws.agentName() }}
+  </button>
+  <span class="st-spacer"></span>
+  @if (!large()) {
+    <button class="st-button ghost" title="Show the mod information in a large window (Ctrl+I)" (click)="expand.emit()">Window</button>
+  }
+  <button class="st-button ghost" (click)="closed.emit()">Close</button>
+</div>
+@if (error()) {
+  <div class="st-banner error">
+    {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
+  </div>
+}
+@if (tab() === 'files') {
+  <div class="files-bar">
+    <input class="st-input" placeholder="Filter path" [value]="modFilter()" (input)="setModFilter($any($event.target).value)" />
+    <label class="check">
+      <input type="checkbox" [checked]="showHidden()" (change)="setShowHidden($any($event.target).checked)" /> Show hidden files
+    </label>
+    @if (modFiles(); as f) {
+      <span class="muted">{{ f.total }} files{{ f.hidden ? ' · ' + f.hidden + ' hidden' : '' }}</span>
+    }
+    <span class="st-spacer"></span>
+    <button class="st-button" [disabled]="readOnly() || !pickedVisible().length" (click)="hideFiles(true)">Hide</button>
+    <button class="st-button" [disabled]="readOnly() || !pickedHidden().length" (click)="hideFiles(false)">Unhide</button>
+  </div>
+  <div class="split">
+    <table class="files">
+      <tbody>
+        @for (f of modFileRows(); track f.path) {
+          <tr [class.picked]="picked().has(f.path)" [class.hidden]="f.hidden" (click)="pickFile(f, $event)">
+            <td class="state" [class]="'state ' + f.state" [title]="stateTitle(f)">{{ stateMark(f) }}</td>
+            <td class="mono">{{ f.path }}</td>
+            <td class="num muted">{{ size(f.size) }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+    @if (filePreview(); as p) {
+      <div class="side">
+        @defer {
+          <st-file-preview [preview]="p" />
+        }
+      </div>
+    }
+  </div>
+  @if (modFiles(); as f) {
+    @if (modFileRows().length < f.total) {
+      <button class="st-button" (click)="moreModFiles()">Show more ({{ f.total - modFileRows().length }} left)</button>
+    }
+  }
+} @else if (tab() === 'inis') {
+  <div class="split">
+    <ul class="ini-list">
+      @for (f of iniFiles(); track f.path) {
+        <li>
+          <button class="link mono" [class.active]="ini()?.path === f.path" (click)="openIni(f)">{{ f.path }}</button>
+        </li>
+      } @empty {
+        <li class="muted">No INI or text files.</li>
+      }
+    </ul>
+    @if (ini(); as i) {
+      <div class="ini-edit">
+        <div class="files-bar">
+          <strong class="mono">{{ i.path }}</strong>
+          @if (i.dirty) {
+            <span class="muted">changed</span>
+          }
+          <span class="st-spacer"></span>
+          <button class="st-button" (click)="openIniExternal(i.path)">Open in editor</button>
+          <button class="st-button primary" [disabled]="readOnly() || !i.dirty || i.truncated" (click)="saveIni()">Save</button>
+        </div>
+        @if (i.truncated) {
+          <p class="muted small">The file is too large to edit here.</p>
+        }
+        <textarea class="st-input ini-text" spellcheck="false" [value]="i.text" (input)="editIni($any($event.target).value)"></textarea>
+      </div>
+    }
+  </div>
+} @else if (tab() === 'images') {
+  <div class="thumbs">
+    @for (t of thumbs(); track t.path) {
+      <button class="thumb" [title]="t.path" (click)="openImage(t.path)">
+        @if (t.url) {
+          <img [src]="t.url" [alt]="t.path" loading="lazy" />
+        } @else {
+          <span class="muted small">{{ t.path }}</span>
+        }
+      </button>
+    } @empty {
+      <p class="muted">No images in this mod.</p>
+    }
+  </div>
+  @if (imageCount() > thumbs().length) {
+    <p class="muted small">Showing {{ thumbs().length }} of {{ imageCount() }} images.</p>
+  }
+  @if (filePreview(); as p) {
+    @defer {
+      <st-file-preview [preview]="p" />
+    }
+  }
+} @else if (tab() === 'nexus') {
+  @if (details(); as d) {
+    <dl class="nexus">
+      <dt>Mod id</dt>
+      <dd>{{ d.meta.nexusId ?? '—' }}</dd>
+      <dt>Installed version</dt>
+      <dd>{{ d.meta.version || '—' }}</dd>
+      <dt>Newest version</dt>
+      <dd>{{ d.meta.newestVersion || '—' }}</dd>
+      <dt>Download</dt>
+      <dd class="mono">{{ d.meta.installationFile || '—' }}</dd>
+      <dt>Source</dt>
+      <dd>{{ d.meta.repository || '—' }}</dd>
+      <dt>Endorsed</dt>
+      <dd>{{ d.meta.endorsed === 1 ? 'yes' : d.meta.endorsed === -1 ? 'no (declined)' : '—' }}</dd>
+      <dt>Web page</dt>
+      <dd class="mono">{{ d.meta.url || nexusUrl(d) || '—' }}</dd>
+    </dl>
+    <label class="source-url"
+      >Source page (for mods outside Nexus)
+      <input
+        class="st-input"
+        placeholder="https://…"
+        [disabled]="readOnly()"
+        [value]="d.meta.url.startsWith('https://www.nexusmods.com/') ? '' : d.meta.url"
+        (change)="saveSourceUrl(d, $any($event.target).value)"
+      />
+    </label>
+    <p>
+      @if (nexusUrl(d); as url) {
+        <button class="st-button" (click)="openUrl(url)">Open the Nexus page</button>
+      } @else if (d.meta.url) {
+        <button class="st-button" (click)="openUrl(d.meta.url)">Open the source page</button>
+      }
+      @if (d.meta.nexusId) {
+        <st-endorse [modId]="d.meta.nexusId" [name]="d.name" />
+      }
+    </p>
+  }
+} @else if (tab() === 'conflicts') {
+  <div class="files-bar">
+    <select class="st-select" [value]="kind()" (change)="setKind($any($event.target).value)">
+      <option value="all">All ({{ sel.winning + sel.losing }})</option>
+      <option value="winning">Wins ({{ sel.winning }})</option>
+      <option value="losing">Loses ({{ sel.losing }})</option>
+    </select>
+    <input class="st-input" placeholder="Filter path" [value]="fileFilter()" (input)="setFileFilter($any($event.target).value)" />
+    @if (files(); as f) {
+      <span class="muted">{{ f.total }} files</span>
+    }
+  </div>
+  <table class="files">
+    <thead>
+      <tr>
+        <th></th>
+        <th>Path</th>
+        <th>Provided in game by</th>
+        <th>Also in</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (f of fileRows(); track f.path) {
+        <tr>
+          <td>
+            @if (f.wins) {
+              <span class="st-icon win" title="This mod wins" style="--icon: var(--st-icon-win)"></span>
+            } @else {
+              <span class="st-icon lose" title="This mod loses" style="--icon: var(--st-icon-lose)"></span>
+            }
+          </td>
+          <td class="mono">{{ f.path }}</td>
+          <td>{{ f.winner }}</td>
+          <td class="muted">{{ others(f.providers, f.winner) }}</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  @if (files(); as f) {
+    @if (fileRows().length < f.total) {
+      <button class="st-button" (click)="moreFiles()">Show more ({{ f.total - fileRows().length }} left)</button>
+    }
+  }
+} @else if (tab() === 'fomod') {
+  @if (fomod(); as f) {
+    <div class="fomod-head">
+      @if (f.record; as r) {
+        <span>{{ sourceLabel(r.source) }}</span>
+        @if (r.confidence !== null) {
+          <span class="muted">· {{ pct(r.confidence) }} certain</span>
+        }
+        @if (f.recordedAt) {
+          <span class="muted">· {{ date(f.recordedAt) }}</span>
+        }
+        @if (r.module) {
+          <span class="muted">· {{ r.module }} {{ r.version }}</span>
+        }
+      } @else if (f.fomodPlus) {
+        <span>Installed with FOMOD (MO2 FOMOD Plus, no choices kept)</span>
+      }
+      <span class="st-spacer"></span>
+      <button class="st-button" [disabled]="!f.archiveExists" [title]="f.archive ?? ''" (click)="reconstruct.emit(sel.index)">
+        Reconstruct
+      </button>
+      <button class="st-button" [disabled]="!f.archiveExists" [title]="f.archive ?? ''" (click)="reinstall.emit(sel.index)">
+        Reinstall…
+      </button>
+    </div>
+    @if (!f.archiveExists) {
+      <p class="muted small">
+        {{ f.archive ? 'The download ' + f.archive + ' is not in the downloads folder.' : 'The download is unknown.' }}
+      </p>
+    }
+    @if (f.record; as r) {
+      @if (r.steps.length) {
+        <table class="choices">
+          @for (st of r.steps; track $index) {
+            @for (g of st.groups; track $index) {
+              <tr>
+                <td class="muted">{{ st.name }}</td>
+                <td>{{ g.name }}</td>
+                <td>{{ g.chosen.join(', ') || '—' }}</td>
+              </tr>
+            }
+          }
+        </table>
+      } @else {
+        <p class="muted">No choices recorded.</p>
+      }
+      @if (r.uncertain.length) {
+        <p class="muted small">Undecided (no visible effect): {{ r.uncertain.join('; ') }}</p>
+      }
+    }
+  }
+} @else if (details(); as d) {
+  <div class="grid3">
+    <div>
+      <h3>
+        Summary
+        @if (d.summary?.by === 'ai') {
+          <span class="st-ai small" title="Written by the AI CLI; edit it to make it yours">AI</span>
+        }
+      </h3>
+      <textarea
+        class="st-input notes"
+        rows="2"
+        maxlength="400"
+        placeholder="What is this mod for?"
+        [value]="d.summary?.text ?? ''"
+        (change)="saveSummary(d, $any($event.target).value)"
+      ></textarea>
+      @if (d.summary && d.summary.forVersion !== d.meta.version) {
+        <p class="muted small">Written for version {{ d.summary.forVersion || 'unknown' }}; the mod has been updated since.</p>
+      }
+      <h3>Notes</h3>
+      <textarea class="st-input notes" rows="4" [value]="d.notes" (change)="saveNotes(d, $any($event.target).value)"></textarea>
+      <h3>Tags</h3>
+      <input
+        class="st-input tags"
+        placeholder="comma separated"
+        [value]="d.tags.join(', ')"
+        (change)="saveTags(d, $any($event.target).value)"
+      />
+      <h3>Categories</h3>
+      <p class="small">
+        {{ categoryNames(d) || '—' }}
+        <button class="st-button ghost" [disabled]="readOnly()" (click)="editCategories.emit(d.index)">Edit…</button>
+      </p>
+      @if (d.meta.mo2Notes) {
+        <h3>MO2 notes</h3>
+        <p class="small mo2-notes">{{ d.meta.mo2Notes }}</p>
+      }
+      @if (d.meta.installationFile) {
+        <p class="muted small">Installed from {{ d.meta.installationFile }}</p>
+      }
+    </div>
+    <div>
+      @if (d.findings; as f) {
+        <h3>Findings</h3>
+        <ul>
+          @for (dll of f.dlls; track dll.file) {
+            <li [class.bad]="isBroken(dll.state)">
+              SKSE {{ dll.name }}: {{ dll.state }}
+              @if (dll.reason; as why) {
+                <div class="why">{{ why }}</div>
+              }
+            </li>
+          }
+          @for (p of f.plugins; track p.index) {
+            @for (m of p.missingMasters; track m) {
+              <li class="bad">{{ p.name }}: master {{ m }} missing</li>
+            }
+            @for (m of p.lateMasters; track m) {
+              <li class="bad">{{ p.name }}: master {{ m }} loads later</li>
+            }
+            @if (p.error) {
+              <li class="bad">{{ p.name }}: {{ p.error }}</li>
+            }
+            @if (p.loot; as l) {
+              @for (msg of l.messages; track $index) {
+                <li [class.bad]="msg.severity === 'Error'" [class.warn]="msg.severity === 'Warn'">{{ p.name }}: {{ msg.text }}</li>
+              }
+              @if (l.dirty.length) {
+                <li class="warn">{{ p.name }}: dirty, clean with {{ l.dirty[0]?.utility }}</li>
+              }
+            }
+          } @empty {
+            @if (!f.dlls.length) {
+              <li class="muted">No plugins or SKSE plugins.</li>
+            }
+          }
+        </ul>
+        <h3>Requires ({{ f.requires.length }})</h3>
+        <p class="small">{{ f.requires.join(', ') || '—' }}</p>
+        <h3>Required by ({{ f.requiredBy.length }})</h3>
+        <p class="small">{{ f.requiredBy.join(', ') || '—' }}</p>
+      } @else {
+        <p class="muted">Findings appear after the analysis.</p>
+      }
+    </div>
+    <div>
+      <h3>Overwrites ({{ d.overwrites.length }})</h3>
+      <ul>
+        @for (p of d.overwrites; track p.name) {
+          <li>
+            <span class="st-icon win" style="--icon: var(--st-icon-win)"></span>{{ p.name }}
+            <span class="muted">{{ p.files }}</span>
+          </li>
+        } @empty {
+          <li class="muted">nothing</li>
+        }
+      </ul>
+      <h3>Overwritten by ({{ d.overwrittenBy.length }})</h3>
+      <ul>
+        @for (p of d.overwrittenBy; track p.name) {
+          <li>
+            <span class="st-icon lose" style="--icon: var(--st-icon-lose)"></span>{{ p.name }}
+            <span class="muted">{{ p.files }}</span>
+          </li>
+        } @empty {
+          <li class="muted">nothing</li>
+        }
+      </ul>
+    </div>
+  </div>
+}

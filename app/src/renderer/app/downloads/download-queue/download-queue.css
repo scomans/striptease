@@ -1,0 +1,63 @@
+:host {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.small {
+  font-size: var(--st-font-size-small);
+}
+.name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.foot {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  padding: var(--st-space-1) var(--st-space-2);
+  border-top: 1px solid var(--st-color-border);
+}
+.err {
+  color: var(--st-color-danger);
+}
+.queue {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 var(--st-space-2);
+}
+.qitem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--st-color-border);
+}
+.qline {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  white-space: nowrap;
+}
+.qitem.done .name,
+.qitem.cancelled .name {
+  color: var(--st-color-fg-muted);
+}
+.bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--st-color-surface-2);
+  overflow: hidden;
+}
+.bar div {
+  height: 100%;
+  background: var(--st-color-accent);
+}
+.empty {
+  padding: var(--st-space-3) 0;
+  white-space: normal;
+}

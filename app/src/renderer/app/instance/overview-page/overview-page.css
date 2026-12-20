@@ -1,0 +1,310 @@
+:host {
+  display: block;
+  height: 100%;
+  overflow: auto;
+}
+.page {
+  padding: var(--st-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-3);
+  max-width: 1400px;
+}
+h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--st-space-3) var(--st-space-4);
+  padding: var(--st-space-3) var(--st-space-4);
+  border-left: 3px solid var(--st-color-accent);
+}
+.title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 180px;
+}
+.stats {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--st-space-2) var(--st-space-4);
+}
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px var(--st-space-2);
+  color: var(--st-color-fg);
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--st-radius);
+  cursor: pointer;
+}
+.stat:hover {
+  background: var(--st-color-row-hover);
+}
+.stat .n {
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.stat .n small {
+  color: var(--st-color-fg-muted);
+  font-size: var(--st-font-size);
+  font-weight: 400;
+}
+.stat .n.zero {
+  color: var(--st-color-fg-disabled);
+}
+.stat .label {
+  color: var(--st-color-fg-muted);
+  font-size: var(--st-font-size-small);
+}
+.health {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  padding: 4px var(--st-space-3);
+  border-radius: 999px;
+  background: var(--st-color-surface-2);
+  font-weight: 600;
+}
+.health .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--st-color-success);
+}
+.health.warning .dot {
+  background: var(--st-color-warning);
+}
+.health.danger .dot {
+  background: var(--st-color-danger);
+}
+.attention {
+  padding: var(--st-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-2);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-3);
+  padding: var(--st-space-2) var(--st-space-3);
+  background: var(--st-color-surface-2);
+  border-radius: var(--st-radius);
+}
+.row .bar {
+  align-self: stretch;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--st-color-info);
+}
+.row.danger .bar {
+  background: var(--st-color-danger);
+}
+.row.warning .bar {
+  background: var(--st-color-warning);
+}
+.row .text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--st-space-2);
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--st-space-2) var(--st-space-3);
+  color: var(--st-color-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-left: 3px solid var(--st-color-border);
+}
+.tile:hover {
+  border-color: var(--st-color-fg-muted);
+}
+.tile .n {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.tile .label {
+  color: var(--st-color-fg-muted);
+  font-size: var(--st-font-size-small);
+}
+.tile.danger {
+  border-left-color: var(--st-color-danger);
+}
+.tile.warning {
+  border-left-color: var(--st-color-warning);
+}
+.tile.info {
+  border-left-color: var(--st-color-info);
+}
+.tile.zero .n {
+  color: var(--st-color-fg-disabled);
+}
+.explore {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--st-space-2);
+}
+.link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--st-space-2) var(--st-space-3);
+  color: var(--st-color-fg);
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: 1px dashed var(--st-color-border);
+  border-radius: var(--st-radius);
+  cursor: pointer;
+}
+.link:hover {
+  background: var(--st-color-row-hover);
+  border-style: solid;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: var(--st-space-3);
+  align-items: start;
+}
+.card {
+  padding: var(--st-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-2);
+}
+h2 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+.meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.meter-head {
+  display: flex;
+  justify-content: space-between;
+}
+.track {
+  height: 6px;
+  overflow: hidden;
+  background: var(--st-color-surface-2);
+  border-radius: 3px;
+}
+.fill {
+  height: 100%;
+  min-width: 2px;
+  border-radius: 3px;
+  background: var(--st-color-success);
+}
+.fill.warn {
+  background: var(--st-color-warning);
+}
+.fill.bad {
+  background: var(--st-color-danger);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--st-space-2);
+}
+.chip {
+  padding: 2px var(--st-space-2);
+  font-size: var(--st-font-size-small);
+  border: 1px solid var(--st-color-border);
+  border-radius: 999px;
+}
+.chip.ok {
+  color: var(--st-color-success);
+  border-color: color-mix(in srgb, var(--st-color-success) 40%, transparent);
+}
+.chip.warn {
+  color: var(--st-color-warning);
+  border-color: color-mix(in srgb, var(--st-color-warning) 40%, transparent);
+}
+.chip.bad {
+  color: var(--st-color-danger);
+  border-color: color-mix(in srgb, var(--st-color-danger) 40%, transparent);
+}
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px var(--st-space-3);
+  margin: 0;
+}
+dt {
+  color: var(--st-color-fg-muted);
+}
+dd {
+  margin: 0;
+}
+p {
+  margin: 0;
+}
+.bad {
+  color: var(--st-color-danger);
+}
+.small {
+  font-size: var(--st-font-size-small);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--st-space-2);
+}
+.notes {
+  margin: 0;
+  padding-left: var(--st-space-3);
+  font-size: var(--st-font-size-small);
+  color: var(--st-color-warning);
+}
+.notes li + li {
+  margin-top: 2px;
+}
+.markers {
+  margin: 0;
+  padding-left: var(--st-space-3);
+  font-size: var(--st-font-size-small);
+}
+pre {
+  margin: 0;
+  padding: var(--st-space-2);
+  overflow: auto;
+  background: var(--st-color-bg);
+  border-radius: var(--st-radius);
+  font: var(--st-font-size-small) / 1.4 var(--st-font-mono);
+}
+.center {
+  display: grid;
+  place-items: center;
+  min-height: 200px;
+}
+.timing {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+}

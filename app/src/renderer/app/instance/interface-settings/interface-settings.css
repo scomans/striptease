@@ -1,0 +1,127 @@
+section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-2);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.label {
+  font-weight: 600;
+}
+.hint {
+  font-size: var(--st-font-size-small);
+}
+.tab-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: var(--st-space-2);
+}
+.tab-tile {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  padding: 6px var(--st-space-2);
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+  color: var(--st-color-fg-muted);
+  cursor: pointer;
+}
+.tab-tile:hover {
+  background: var(--st-color-row-hover);
+}
+.tab-tile.on {
+  border-color: var(--st-color-accent);
+  color: var(--st-color-fg);
+  background: color-mix(in srgb, var(--st-color-accent) 10%, transparent);
+}
+.tab-tile.fixed {
+  cursor: default;
+  opacity: 0.75;
+}
+.menu-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--st-color-border);
+}
+.menu-tab {
+  height: 30px;
+  padding: 0 var(--st-space-3);
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--st-color-fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.menu-tab:hover {
+  color: var(--st-color-fg);
+}
+.menu-tab.active {
+  border-bottom-color: var(--st-color-accent);
+  color: var(--st-color-fg);
+}
+.keys {
+  width: 100%;
+}
+.nowrap {
+  white-space: nowrap;
+}
+.fill {
+  width: 100%;
+}
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+}
+.key-row .key {
+  flex: 1;
+}
+label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+table {
+  border-collapse: collapse;
+}
+td {
+  padding: 2px var(--st-space-4) 2px 0;
+}
+td:last-child {
+  padding-right: 0;
+}
+.order {
+  padding-right: var(--st-space-2);
+}
+.key {
+  min-width: 140px;
+  justify-content: flex-start;
+  font-family: var(--st-font-mono, monospace);
+}
+.warn {
+  color: var(--st-color-warning);
+  font-size: var(--st-font-size-small);
+}
+.order {
+  white-space: nowrap;
+}
+.order .st-button {
+  padding: 0 4px;
+}
+.menu-edit {
+  width: 100%;
+}
+.menu-edit .label-cell {
+  white-space: nowrap;
+}
+.menu-edit .place-cell {
+  width: 100%;
+}
+.place {
+  width: 100%;
+  box-sizing: border-box;
+}

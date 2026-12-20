@@ -1,0 +1,31 @@
+<div class="st-dialog" role="dialog" aria-label="Reconstructed FOMOD choices">
+  <h1>Reconstructed FOMOD choices</h1>
+  <ul>
+    @for (r of data; track r.mod) {
+      <li>
+        <strong>{{ r.mod }}</strong>:
+        @switch (r.status) {
+          @case ('saved') {
+            {{ pct(r.confidence ?? 0) }} match{{ r.uncertain?.length ? ', undecided: ' + r.uncertain?.join('; ') : '' }}
+          }
+          @case ('noArchive') {
+            <span class="muted">download {{ r.archive || '' }} not found</span>
+          }
+          @case ('notFomod') {
+            <span class="muted">the download has no FOMOD installer</span>
+          }
+          @case ('kept') {
+            <span class="muted">kept the recorded choices</span>
+          }
+          @default {
+            <span class="bad">{{ r.error }}</span>
+          }
+        }
+      </li>
+    }
+  </ul>
+  <p class="muted small">
+    A match below 100 % means the installed files differ from what any choice would install (files changed by hand, another version).
+  </p>
+  <div class="buttons"><button class="st-button primary" (click)="ref.close()">OK</button></div>
+</div>

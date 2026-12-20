@@ -1,0 +1,57 @@
+<div class="head">
+  <strong>{{ title() }}</strong>
+  <span class="muted small">{{ phaseText() }}</span>
+  <span class="st-spacer"></span>
+  @if (run(); as r) {
+    @if (!install() && downloads(); as d) {
+      @if (d.paused.length && !d.running) {
+        <button class="st-button ghost" title="Continue the downloads" (click)="resume()">Resume</button>
+      } @else if (d.running) {
+        <button class="st-button ghost" title="Hold the downloads; applying waits until you resume" (click)="pause()">Pause</button>
+      }
+    }
+    <button
+      class="st-button ghost danger"
+      [disabled]="cancelling()"
+      title="Stop applying: downloads are cancelled, installed updates are rolled back; the change set stays waiting"
+      (click)="cancel(r.id)"
+    >
+      {{ cancelling() ? 'Cancelling…' : 'Cancel' }}
+    </button>
+  }
+</div>
+@if (install(); as ap) {
+  <div class="bar"><div [style.width.%]="ap.total ? (100 * ap.done) / ap.total : 0"></div></div>
+  @if (ap.current) {
+    <div class="muted small">Installing {{ ap.current }}…</div>
+  }
+} @else if (downloads(); as d) {
+  <div class="bar"><div [style.width.%]="d.size ? (100 * d.bytes) / d.size : (100 * d.done) / d.total"></div></div>
+  @if (d.active.length || d.waiting.length) {
+    <div class="files small">
+      @for (q of d.shown; track q.id) {
+        <span class="name" [title]="label(q)">{{ label(q) }}</span>
+        <div class="bar thin"><div [style.width.%]="q.total ? (100 * q.bytes) / q.total : 0"></div></div>
+        <span class="muted num">{{
+          q.status === 'queued'
+            ? 'queued'
+            : q.status === 'paused'
+              ? 'paused' + (q.total ? ' · ' + size(q.bytes) + ' / ' + size(q.total) : '')
+              : q.total
+                ? size(q.bytes) + ' / ' + size(q.total)
+                : 'starting…'
+        }}</span>
+      }
+      @for (q of d.waiting; track q.id) {
+        <span class="name" [title]="label(q)">{{ label(q) }}</span>
+        <span class="warn">needs "Mod Manager Download" on Nexus</span>
+        <button class="st-button ghost num" (click)="openPage(q.pageUrl)">Open page ↗</button>
+      }
+      @if (d.moreQueued) {
+        <span class="muted more">… {{ d.moreQueued }} more queued</span>
+      }
+    </div>
+  }
+} @else {
+  <div class="bar busy"><div></div></div>
+}

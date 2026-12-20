@@ -1,0 +1,37 @@
+<div class="st-dialog" role="dialog" aria-label="Plugins activated">
+  <h1>Plugins of {{ data.mod }}</h1>
+  <p class="muted">
+    @if (data.result.placed) {
+      Activated and put where LOOT sorts them; all other plugins kept their place.
+    } @else {
+      Activated at the end of the load order.
+    }
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Plugin</th>
+        <th>After</th>
+        <th>Before</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (p of data.result.plugins; track p.name) {
+        <tr>
+          <td class="num">{{ p.index }}</td>
+          <td>
+            <strong>{{ p.name }}</strong>
+          </td>
+          <td class="muted">{{ p.after ?? '—' }}</td>
+          <td class="muted">{{ p.before ?? '(end)' }}</td>
+        </tr>
+      }
+    </tbody>
+  </table>
+  <p class="muted small">{{ data.result.total }} plugins in the load order.</p>
+  <div class="buttons">
+    <button class="st-button ghost" (click)="ref.close('show')">Show in the plugin list</button>
+    <button class="st-button primary" (click)="ref.close()">OK</button>
+  </div>
+</div>

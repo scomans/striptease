@@ -1,0 +1,316 @@
+:host {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--st-color-border);
+  background: var(--st-color-surface);
+  container: dlpanel / inline-size;
+}
+/* Narrow window: the panel floats over the mod list instead of squeezing it. */
+@media (max-width: 900px) {
+  :host {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    max-width: calc(100% - 48px);
+    box-shadow: -8px 0 24px rgb(0 0 0 / 0.4);
+    transition: opacity 0.15s;
+  }
+  /* While a download is dragged onto the list, the list below must be visible. */
+  :host-context(.file-dragging) {
+    opacity: 0.15;
+    pointer-events: none;
+  }
+}
+.grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  z-index: 1;
+  width: 5px;
+  cursor: ew-resize;
+}
+.grip:hover {
+  background: var(--st-color-accent);
+}
+.head,
+.tools,
+.foot {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  padding: var(--st-space-1) var(--st-space-2);
+}
+.tools .st-input {
+  flex: 1;
+  min-width: 0;
+}
+/* A narrow panel: compact icon buttons, and no title (the tabs say where you are). */
+.head > .st-button.ghost {
+  flex: none;
+  padding: 0 5px;
+}
+@container dlpanel (max-width: 420px) {
+  .head > strong {
+    display: none;
+  }
+}
+.tools select.st-input {
+  flex: 0 1 auto;
+  min-width: 72px;
+}
+.foot {
+  border-top: 1px solid var(--st-color-border);
+  flex-wrap: wrap;
+}
+.list {
+  flex: 1;
+}
+/* Downloads still running, above the files (they join the list once finished). */
+.incoming {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  padding: 0 var(--st-space-2);
+  border-bottom: 1px solid var(--st-color-border);
+}
+.inc {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.inc + .inc {
+  border-top: 1px solid var(--st-color-border);
+}
+.inc-line {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+}
+.inc-line .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-button.mini {
+  height: 20px;
+  min-width: 20px;
+  padding: 0 5px;
+  font-size: var(--st-font-size-small);
+}
+.inc.failed .small {
+  color: var(--st-color-danger);
+}
+.bar {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--st-color-surface-2);
+  overflow: hidden;
+}
+.bar div {
+  height: 100%;
+  background: var(--st-color-accent);
+  transition: width 0.5s linear;
+}
+/* No size known yet (queued, waiting for the link, starting). */
+.bar.indeterminate div {
+  position: absolute;
+  width: 30% !important;
+  animation: st-indeterminate 1.2s ease-in-out infinite;
+}
+@keyframes st-indeterminate {
+  from {
+    left: -30%;
+  }
+  to {
+    left: 100%;
+  }
+}
+.endorsed {
+  color: var(--st-color-success);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 var(--st-space-2);
+  cursor: default;
+  user-select: none;
+  white-space: nowrap;
+}
+.row.selected {
+  background: var(--st-color-selection);
+}
+.row.installed .name {
+  color: var(--st-color-fg-muted);
+}
+/* Archive kind as a dot before the tag dots (the tooltip names it). */
+.dot.kind.fomod {
+  background: var(--st-color-info);
+}
+.dot.kind.bain {
+  background: var(--st-color-success);
+}
+/* Warnings are rings, so they do not read as the amber/red tag dots. */
+.dot.kind.unknown,
+.dot.kind.broken,
+.dot.kind.empty {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+.dot.kind.unknown {
+  --ring: var(--st-color-warning);
+}
+.dot.kind.broken {
+  --ring: var(--st-color-danger);
+}
+.dot.kind.empty {
+  --ring: var(--st-color-fg-muted);
+}
+.name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mark {
+  color: var(--st-color-success);
+}
+.size {
+  width: 58px;
+  text-align: right;
+  flex: none;
+  font-size: var(--st-font-size-small);
+}
+.small {
+  font-size: var(--st-font-size-small);
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+}
+.tabs button,
+.chip {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: var(--st-font-size-small);
+}
+.tabs button.on,
+.chip.on,
+.st-button.on {
+  background: var(--st-color-selection);
+}
+.count {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--st-color-accent);
+  color: var(--st-color-bg);
+  font-size: 10px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 var(--st-space-2) var(--st-space-1);
+}
+.chip {
+  border: 1px solid var(--st-color-border);
+}
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.pin {
+  font-size: 10px;
+}
+.ver {
+  flex: none;
+  max-width: 80px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row.hidden .name {
+  font-style: italic;
+  opacity: 0.6;
+}
+.compact .row {
+  gap: 4px;
+  font-size: var(--st-font-size-small);
+}
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  margin: 0 var(--st-space-2) var(--st-space-1);
+  padding: 2px var(--st-space-2);
+  border-radius: var(--st-radius);
+  background: var(--st-color-surface-2);
+  font-size: var(--st-font-size-small);
+}
+.notice.error,
+.err,
+.danger {
+  color: var(--st-color-danger);
+}
+.menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+}
+.menu {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius-large);
+  background: var(--st-color-surface);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+}
+.menu button {
+  all: unset;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--st-space-3);
+  padding: 3px var(--st-space-2);
+  border-radius: var(--st-radius);
+  cursor: pointer;
+}
+.menu button:hover:not(:disabled) {
+  background: var(--st-color-selection);
+}
+.menu button:disabled {
+  color: var(--st-color-fg-disabled);
+  cursor: default;
+}
+.menu hr {
+  width: 100%;
+  margin: 3px 0;
+  border: none;
+  border-top: 1px solid var(--st-color-border);
+}
+.menu-head {
+  padding: 3px var(--st-space-2);
+  font-size: var(--st-font-size-small);
+}

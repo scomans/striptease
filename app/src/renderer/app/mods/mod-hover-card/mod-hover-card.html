@@ -1,0 +1,71 @@
+@let h = data();
+<strong>{{ h.name }}</strong>
+@if (h.summary) {
+  <p class="summary">{{ h.summary }}</p>
+}
+<div class="muted">
+  {{ h.files.toLocaleString() }} files · {{ size(h.size) }}
+  @if (h.version) {
+    · v{{ h.version }}
+  }
+  @if (h.updateAvailable) {
+    <span class="update">update</span>
+  }
+</div>
+@if (h.textures.dds) {
+  <div class="line">
+    <span class="label">Textures</span>
+    {{ h.textures.dds.toLocaleString() }} DDS
+    @if (h.textures.k8) {
+      <span class="st-badge">8K {{ h.textures.k8 }}</span>
+    }
+    @if (h.textures.k4) {
+      <span class="st-badge">4K {{ h.textures.k4 }}</span>
+    }
+    @if (h.textures.k2) {
+      <span class="st-badge">2K {{ h.textures.k2 }}</span>
+    }
+    @if (h.textures.k1) {
+      <span class="st-badge">1K {{ h.textures.k1 }}</span>
+    }
+    @if (h.textures.sampled < h.textures.dds) {
+      <span class="muted">(sampled {{ h.textures.sampled }})</span>
+    }
+  </div>
+}
+@if (h.plugins.length) {
+  <div class="line">
+    <span class="label">Plugins</span>
+    @for (p of h.plugins; track p.name) {
+      <span class="plugin"
+        >{{ p.name }}
+        @if (p.light) {
+          <span class="st-badge">ESL</span>
+        } @else if (p.master) {
+          <span class="st-badge">ESM</span>
+        }
+      </span>
+    }
+  </div>
+}
+@if (h.bsas.length) {
+  <div class="line">
+    <span class="label">BSA</span>
+    @for (b of h.bsas; track b.name) {
+      <span class="plugin"
+        >{{ b.name }} <span class="muted">{{ size(b.size) }}</span></span
+      >
+    }
+  </div>
+}
+@if (h.winning || h.losing) {
+  <div class="line">
+    <span class="label">Conflicts</span>
+    @if (h.winning) {
+      <span class="win">wins {{ h.winning }} file(s) against {{ h.overwrites }} mod(s)</span>
+    }
+    @if (h.losing) {
+      <span class="lose">loses {{ h.losing }} to {{ h.overwrittenBy }}</span>
+    }
+  </div>
+}

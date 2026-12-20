@@ -1,0 +1,14 @@
+<div class="st-dialog info" role="dialog" [attr.aria-label]="'Mod information: ' + data.row.name">
+  <st-mod-details
+    [handle]="data.handle"
+    [row]="data.row"
+    [version]="ws.editSeq()"
+    [large]="true"
+    [initialTab]="data.tab ?? 'info'"
+    (closed)="close()"
+    (annotated)="annotated = true"
+    (reinstall)="ref.close({ action: 'reinstall', index: $event })"
+    (reconstruct)="ref.close({ action: 'reconstruct', index: $event })"
+    (editCategories)="ref.close({ action: 'categories', index: $event })"
+  />
+</div>

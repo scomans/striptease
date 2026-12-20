@@ -1,0 +1,44 @@
+<div class="st-dialog review" role="dialog" aria-label="Review installation options">
+  <h1>Review installation options</h1>
+  <p class="muted">
+    These installers would offer something else with the current mod list (other mods were installed or removed since). Reinstall to change
+    the choices, or dismiss what does not matter.
+  </p>
+  <div class="list">
+    @for (e of entries(); track e.mod) {
+      <section>
+        <div class="head">
+          <strong>{{ e.mod }}</strong>
+          <span class="st-spacer"></span>
+          <button class="st-button" (click)="ref.close(e)">Reinstall…</button>
+          <button class="st-button ghost" (click)="dismiss(e)">Dismiss</button>
+        </div>
+        <ul>
+          @for (it of e.items; track it.key) {
+            <li>
+              <span [class]="'kind ' + it.kind">{{ label(it.kind) }}</span>
+              {{ it.step }} › {{ it.group }}{{ it.option ? ' › ' + it.option : '' }}
+              @if (it.description) {
+                <div class="muted small desc">{{ it.description }}</div>
+              }
+            </li>
+          }
+        </ul>
+      </section>
+    } @empty {
+      <p class="muted">Nothing to review.</p>
+    }
+  </div>
+  <div class="buttons">
+    @if (entries().length) {
+      <button
+        class="st-button st-ai"
+        [title]="'Opens the terminal: ' + ws.agentName() + ' goes through these options and recommends what to do'"
+        (click)="askAgent()"
+      >
+        Ask {{ ws.agentName() }}
+      </button>
+    }
+    <button class="st-button primary" (click)="ref.close()">Close</button>
+  </div>
+</div>

@@ -18,402 +18,44 @@ import {
 
 import type { StartMode } from '../../shared/app-api';
 import type { Executable, LaunchInfo, OpenResult } from '../../shared/backend-api';
-import { AiQuestions } from './changes/ai-questions';
+import { AiQuestions } from './changes/ai-questions/ai-questions';
 import { AppUpdate } from './shell/app-update';
-import { type BenchResult, BenchPage } from './shell/bench-page';
-import { ContextMenu, type MenuEntry } from './shell/context-menu';
+import { type BenchResult, BenchPage } from './shell/bench-page/bench-page';
+import { ContextMenu, type MenuEntry } from './shell/context-menu/context-menu';
 import { Dialogs } from './shell/dialogs';
-import { InstancesPage } from './instance/instances-page';
-import { ModListPage } from './mods/mod-list-page';
-import { OverviewPage } from './instance/overview-page';
+import { InstancesPage } from './instance/instances-page/instances-page';
+import { ModListPage } from './mods/mod-list-page/mod-list-page';
+import { OverviewPage } from './instance/overview-page/overview-page';
 import { Prefs } from './shell/prefs';
-import { ProfilesDialog, type ProfilesData } from './instance/profiles-dialog';
+import { ProfilesDialog, type ProfilesData } from './instance/profiles-dialog/profiles-dialog';
 import { Backend, Themes, Trpc } from './shell/services';
-import { Shortcuts, ShortcutsHelp } from './shell/shortcuts';
+import { Shortcuts, ShortcutsHelp } from './shell/shortcuts/shortcuts';
 import { Nexus } from './downloads/nexus-service';
-import { TerminalPanel } from './tools/terminal-panel';
+import { TerminalPanel } from './tools/terminal-panel/terminal-panel';
 import { PAGES, type Page, Workspace } from './shell/workspace';
 
 /** Pages loaded on first use (keeps the start bundle small). */
 const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
-  plugins: () => import('./plugins/plugins-page').then((m) => m.PluginsPage),
-  skse: () => import('./plugins/skse-page').then((m) => m.SksePage),
-  executables: () => import('./tools/executables-page').then((m) => m.ExecutablesPage),
-  overwrite: () => import('./instance/overwrite-page').then((m) => m.OverwritePage),
-  data: () => import('./data/data-page').then((m) => m.DataPage),
-  archives: () => import('./data/archives-page').then((m) => m.ArchivesPage),
-  saves: () => import('./data/saves-page').then((m) => m.SavesPage),
-  world: () => import('./plugins/world-page').then((m) => m.WorldPage),
-  logs: () => import('./data/logs-page').then((m) => m.LogsPage),
-  updates: () => import('./mods/updates-page').then((m) => m.UpdatesPage),
-  tools: () => import('./tools/tools-page').then((m) => m.ToolsPage),
-  changes: () => import('./changes/changes-page').then((m) => m.ChangesPage),
+  plugins: () => import('./plugins/plugins-page/plugins-page').then((m) => m.PluginsPage),
+  skse: () => import('./plugins/skse-page/skse-page').then((m) => m.SksePage),
+  executables: () => import('./tools/executables-page/executables-page').then((m) => m.ExecutablesPage),
+  overwrite: () => import('./instance/overwrite-page/overwrite-page').then((m) => m.OverwritePage),
+  data: () => import('./data/data-page/data-page').then((m) => m.DataPage),
+  archives: () => import('./data/archives-page/archives-page').then((m) => m.ArchivesPage),
+  saves: () => import('./data/saves-page/saves-page').then((m) => m.SavesPage),
+  world: () => import('./plugins/world-page/world-page').then((m) => m.WorldPage),
+  logs: () => import('./data/logs-page/logs-page').then((m) => m.LogsPage),
+  updates: () => import('./mods/updates-page/updates-page').then((m) => m.UpdatesPage),
+  tools: () => import('./tools/tools-page/tools-page').then((m) => m.ToolsPage),
+  changes: () => import('./changes/changes-page/changes-page').then((m) => m.ChangesPage),
 };
 
 @Component({
   selector: 'st-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [InstancesPage, ModListPage, BenchPage, OverviewPage, NgComponentOutlet, AiQuestions, TerminalPanel, ContextMenu],
-  template: `
-    <header class="appbar">
-      <div class="bar">
-        @if (session(); as s) {
-          <button class="st-button ghost icon" title="Back to instances" (click)="close()">
-            <span class="st-icon" style="--icon: var(--st-icon-back)"></span>
-          </button>
-          <div class="title">
-            <strong>{{ instanceName() }}</strong>
-            <span class="muted">{{ s.gameName }}</span>
-          </div>
-          <select class="st-select" title="Profile" [value]="s.profile" (change)="switchProfile($any($event.target).value)">
-            @for (p of s.profiles; track p) {
-              <option [value]="p" [selected]="p === s.profile">{{ p }}</option>
-            }
-          </select>
-          <button
-            class="st-button ghost icon"
-            title="Profiles: create, copy, rename or remove"
-            aria-label="Manage profiles"
-            (click)="manageProfiles()"
-          >
-            <span class="st-icon" style="--icon: var(--st-icon-profiles)"></span>
-          </button>
-          <span class="st-spacer"></span>
-          @if (ws.analyzing()) {
-            <span class="muted stats analyzing">analyzing…</span>
-          }
-          <span class="muted stats" [title]="statsTitle()">
-            {{ s.activeCount }} active · {{ s.stats.files.toLocaleString() }} files ·
-            {{ s.stats.conflictedFiles.toLocaleString() }} conflicts · opened in {{ s.stats.totalMs.toFixed(0) }} ms
-          </span>
-        } @else {
-          <div class="logo" aria-label="S.T.R.I.P.T.E.A.S.E."></div>
-          <strong class="brand">S.T.R.I.P.T.E.A.S.E.</strong>
-          <span class="st-spacer"></span>
-        }
-        <button class="st-button ghost icon" title="Settings" aria-label="Settings" (click)="openSettings()">
-          <span class="st-icon" style="--icon: var(--st-icon-settings)"></span>
-        </button>
-      </div>
-      @if (session()) {
-        <nav class="tabs" #nav>
-          <!-- Invisible copy of all tabs: their widths decide how many fit (see fitTabs). -->
-          <div class="measure" aria-hidden="true" #measure>
-            @for (p of tabs(); track p.id) {
-              <span class="tab"
-                >{{ p.label }}
-                @if (p.id === 'changes' && pendingCount()) {
-                  <span class="st-badge pending">{{ pendingCount() }}</span>
-                }
-              </span>
-            }
-          </div>
-          @for (p of tabs(); track p.id; let i = $index) {
-            @if (i < fitCount()) {
-              <button class="tab" [class.active]="ws.page() === p.id" (click)="ws.page.set(p.id)">
-                {{ p.label }}
-                @if (p.id === 'changes' && pendingCount()) {
-                  <span class="st-badge pending" [title]="pendingCount() + ' change sets wait for approval'">{{ pendingCount() }}</span>
-                }
-              </button>
-            }
-          }
-          @if (overflowTabs().length) {
-            <button
-              class="tab more"
-              [class.active]="overflowActive()"
-              [title]="'More pages: ' + overflowLabels()"
-              aria-label="More pages"
-              (click)="openTabsMenu($event)"
-            >
-              ⋯
-              @if (overflowPending()) {
-                <span class="st-badge pending">{{ pendingCount() }}</span>
-              }
-            </button>
-          }
-          <span class="st-spacer"></span>
-          @if (defaultExe(); as exe) {
-            <button
-              #run
-              class="st-button primary run"
-              [disabled]="exe.exists === false || !!running() || starting()"
-              [title]="
-                exe.exists === false
-                  ? exe.binary + ' does not exist'
-                  : running()
-                    ? exe.title + ' is running (pid ' + running()?.pid + ')'
-                    : 'Start ' + exe.title + ' with the mods of this profile (the first entry on the Run page)'
-              "
-              (click)="runDefault(exe.title)"
-            >
-              <span class="st-icon" style="--icon: var(--st-icon-play)"></span>
-              <span class="run-label">{{ running() ? 'Running…' : exe.title }}</span>
-            </button>
-          }
-        </nav>
-        @if (tabsMenu(); as m) {
-          <st-context-menu menuId="pages" [entries]="tabsMenuEntries()" [at]="m" (closed)="tabsMenu.set(null)" />
-        }
-      }
-    </header>
-    @if (error()) {
-      <div class="st-banner error">
-        {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
-      </div>
-    }
-    @if (appUpdate.state(); as u) {
-      <div class="st-banner app-update" [class.offer]="u.kind !== 'failed'">
-        @switch (u.kind) {
-          @case ('ask') {
-            Look for new versions of this app automatically at every start? You can change this later in the settings.
-          }
-          @case ('available') {
-            Version {{ u.version }} is available.
-          }
-          @case ('downloading') {
-            Downloading version {{ u.version }}… {{ (u.percent * 100).toFixed(0) }} %
-          }
-          @case ('failed') {
-            Update to {{ u.version }} failed: {{ u.message }}
-          }
-        }
-        <span class="st-spacer"></span>
-        @if (u.kind === 'ask') {
-          <button class="st-button primary" (click)="appUpdate.setAutomatic(true)">Check automatically</button>
-          <button class="st-button ghost" (click)="appUpdate.setAutomatic(false)">Don't check</button>
-        } @else if (u.kind !== 'downloading') {
-          <button
-            class="st-button primary"
-            title="Download the update, close the app and start the new version"
-            (click)="appUpdate.install()"
-          >
-            {{ u.kind === 'failed' ? 'Try again' : 'Update and restart' }}
-          </button>
-          <button class="st-button ghost" (click)="appUpdate.dismiss()">Later</button>
-        }
-      </div>
-    }
-    @if (session() && ws.writeStatus()?.readOnly) {
-      <div class="st-banner readonly">Read-only: {{ ws.writeStatus()?.reason }} Editing works again as soon as it is closed.</div>
-    }
-    @if (session()) {
-      @for (n of nexus.notices(); track n.at) {
-        <div class="st-banner" [class.error]="n.error">
-          {{ n.text }}
-          <span class="st-spacer"></span>
-          @if (n.showDownloads) {
-            <button class="st-button" (click)="ws.page.set('mods')">Show in Downloads</button>
-          }
-          <button class="st-button ghost" (click)="nexus.dismissNotice(n.at)">Dismiss</button>
-        </div>
-      }
-      <st-ai-questions />
-      @if (ws.ai()?.requested?.length && ws.page() !== 'changes') {
-        <div class="st-banner waiting st-ai">
-          {{ ws.agentName() }} is waiting for your approval of {{ ws.ai()?.requested?.length === 1 ? 'a change set' : 'change sets' }}.
-          <span class="st-spacer"></span>
-          <button class="st-button primary" (click)="ws.page.set('changes')">Review</button>
-        </div>
-      }
-    }
-    @if (overwriteWarning(); as n) {
-      <div class="st-banner warn-overwrite">
-        The overwrite folder has {{ n }} {{ n === 1 ? 'entry' : 'entries' }}: files that tools or the game wrote. Move them into a mod, so
-        they do not override everything else.
-        <span class="st-spacer"></span>
-        <button class="st-button" (click)="ws.page.set('overwrite')">Show</button>
-        <button class="st-button ghost" title="Until the next start" (click)="overwriteDismissed.set(true)">Dismiss</button>
-        <button class="st-button ghost" title="Can be turned on again in the settings" (click)="prefs.update({ overwriteWarning: false })">
-          Do not warn again
-        </button>
-      </div>
-    }
-    @if (ws.editError()) {
-      <div class="st-banner error">
-        {{ ws.editError() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="ws.editError.set('')">Dismiss</button>
-      </div>
-    }
-    <main>
-      @if (mode() === 'bench') {
-        <st-bench-page (done)="benchDone($event)" />
-      } @else if (session(); as s) {
-        <div class="pages">
-          @switch (ws.page()) {
-            @case ('overview') {
-              <st-overview-page />
-            }
-            @case ('mods') {
-              <st-mod-list-page [session]="s" (firstRows)="onFirstRows()" />
-            }
-            @default {
-              @if (lazyPages()[ws.page()]; as c) {
-                <ng-container *ngComponentOutlet="c" />
-              }
-            }
-          }
-        </div>
-        <st-terminal-panel [cwd]="s.instanceDir" />
-      } @else if (opening()) {
-        <div class="center muted">Opening {{ opening() }}…</div>
-      } @else if (mode() === 'normal') {
-        <st-instances-page (open)="open($event)" />
-      }
-    </main>
-  `,
-  styles: `
-    :host {
-      display: flex;
-      flex-direction: column;
-      height: 100vh;
-    }
-    .appbar {
-      display: flex;
-      flex-direction: column;
-      border-bottom: 1px solid var(--st-color-border);
-      background: var(--st-color-surface);
-      flex: none;
-    }
-    .bar {
-      display: flex;
-      align-items: center;
-      gap: var(--st-space-2);
-      height: var(--st-header-height);
-      padding: 0 var(--st-space-3);
-    }
-    .icon {
-      padding: 0 var(--st-space-2);
-    }
-    .run {
-      align-self: center;
-      flex: none;
-      max-width: 200px;
-      height: 26px;
-      margin: 0 var(--st-space-1) 0 var(--st-space-3);
-    }
-    .run-label {
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .icon .st-icon {
-      width: 16px;
-      height: 16px;
-    }
-    .title {
-      display: flex;
-      flex-direction: column;
-      line-height: 1.2;
-      white-space: nowrap;
-    }
-    .title .muted {
-      font-size: var(--st-font-size-small);
-    }
-    .logo {
-      width: 22px;
-      height: 22px;
-      border-radius: 5px;
-      background: var(--st-image-logo, none), var(--st-color-accent);
-      background-size: cover;
-    }
-    .brand {
-      letter-spacing: 0.08em;
-    }
-    .stats {
-      overflow: hidden;
-      min-width: 0;
-      font-size: var(--st-font-size-small);
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .error,
-    .waiting,
-    .readonly {
-      margin: var(--st-space-2);
-    }
-    .waiting {
-      background: color-mix(in srgb, var(--st-color-accent) 22%, transparent);
-    }
-    .readonly {
-      background: color-mix(in srgb, var(--st-color-warning) 22%, transparent);
-    }
-    .app-update {
-      margin: var(--st-space-2);
-    }
-    .app-update.offer {
-      background: color-mix(in srgb, var(--st-color-accent) 22%, transparent);
-    }
-    main {
-      flex: 1;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
-    }
-    .pages {
-      flex: 1;
-      min-height: 0;
-    }
-    .tabs {
-      position: relative;
-      display: flex;
-      align-items: flex-end;
-      gap: 2px;
-      padding: 0 var(--st-space-2);
-      /* Tabs that do not fit go to the "⋯" menu; the start button always stays. */
-      overflow: hidden;
-    }
-    .measure {
-      position: absolute;
-      top: 0;
-      left: 0;
-      display: flex;
-      gap: 2px;
-      visibility: hidden;
-      pointer-events: none;
-    }
-    .tab.more {
-      letter-spacing: 1px;
-    }
-    @media (max-width: 1100px) {
-      .tab {
-        padding: 0 var(--st-space-2);
-      }
-    }
-    .analyzing {
-      margin-right: var(--st-space-3);
-      color: var(--st-color-accent);
-    }
-    .tab {
-      display: inline-flex;
-      flex: none;
-      align-items: center;
-      height: 32px;
-      padding: 0 var(--st-space-3);
-      border: none;
-      border-bottom: 2px solid transparent;
-      background: transparent;
-      color: var(--st-color-fg-muted);
-      font: inherit;
-      white-space: nowrap;
-      cursor: pointer;
-    }
-    .tab:hover {
-      color: var(--st-color-fg);
-    }
-    .pending {
-      margin-left: 4px;
-      background: var(--st-color-accent);
-      color: var(--st-color-accent-fg);
-    }
-    .tab.active {
-      border-bottom-color: var(--st-color-accent);
-      color: var(--st-color-fg);
-    }
-    .center {
-      display: grid;
-      place-items: center;
-      height: 100%;
-    }
-  `,
+  templateUrl: './app.html',
+  styleUrl: './app.css',
 })
 export class App {
   readonly themes = inject(Themes);
@@ -727,7 +369,7 @@ export class App {
 
   openSettings() {
     // Loaded on first use (keeps the start bundle small).
-    void import('./instance/settings-dialog').then((m) => this.dialogs.open(m.SettingsDialog));
+    void import('./instance/settings-dialog/settings-dialog').then((m) => this.dialogs.open(m.SettingsDialog));
   }
 
   async close() {

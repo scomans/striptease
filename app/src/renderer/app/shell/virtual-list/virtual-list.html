@@ -1,0 +1,14 @@
+<div class="viewport" #viewport>
+  <div class="canvas" [style.height.px]="totalSize()">
+    @for (item of items(); track item.index) {
+      <div
+        class="row"
+        [class.alt]="item.index % 2 === 1"
+        [style.height.px]="rowHeight()"
+        [style.transform]="'translateY(' + item.start + 'px)'"
+      >
+        <ng-container [ngTemplateOutlet]="rowTemplate()" [ngTemplateOutletContext]="{ $implicit: item.index }" />
+      </div>
+    }
+  </div>
+</div>

@@ -1,0 +1,77 @@
+.menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+}
+.menu {
+  position: fixed;
+  z-index: 51;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 4px 0;
+  overflow: auto;
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+  background: var(--st-color-surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+.sub {
+  position: relative;
+}
+/* Fixed, so the scrolling parent menu does not clip it; placed by openSub(). */
+.submenu {
+  max-height: 70vh;
+  z-index: 52;
+}
+button {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-3);
+  width: 100%;
+  padding: 4px var(--st-space-3);
+  border: none;
+  background: transparent;
+  color: var(--st-color-fg);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button:hover:not(:disabled),
+button:focus-visible {
+  background: var(--st-color-row-hover);
+}
+button:disabled {
+  color: var(--st-color-fg-disabled);
+  cursor: default;
+}
+button.danger:not(:disabled) {
+  color: var(--st-color-danger);
+}
+button.st-ai {
+  gap: var(--st-space-2);
+}
+button.st-ai::before {
+  margin-right: 0;
+}
+button.st-ai:disabled::before {
+  opacity: 0.45;
+}
+kbd,
+.arrow {
+  margin-left: auto;
+  color: var(--st-color-fg-muted);
+  font: inherit;
+  font-size: var(--st-font-size-small);
+}
+hr {
+  width: 100%;
+  margin: 4px 0;
+  border: none;
+  border-top: 1px solid var(--st-color-border);
+}
+.menu-head {
+  padding: 4px var(--st-space-3);
+  font-size: var(--st-font-size-small);
+}

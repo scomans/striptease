@@ -1,0 +1,220 @@
+<div class="page">
+  <section class="st-card bar">
+    <div class="autonomy">
+      <label for="st-autonomy">AI changes</label>
+      <select id="st-autonomy" class="st-select" [value]="autonomy().level" (change)="setLevel($any($event.target).value)">
+        <option value="propose" [selected]="autonomy().level === 'propose'">always ask me</option>
+        <option value="small" [selected]="autonomy().level === 'small'">apply small ones at once</option>
+      </select>
+      @if (autonomy().level === 'small') {
+        <label for="st-max">up to</label>
+        <input
+          id="st-max"
+          class="st-input num"
+          type="number"
+          min="1"
+          max="50"
+          [value]="autonomy().maxSize"
+          (change)="setMax(+$any($event.target).value)"
+        />
+        <span class="muted">entries; never when something gets disabled</span>
+      }
+    </div>
+    <span class="st-spacer"></span>
+    <button
+      class="st-button st-ai"
+      [title]="'Opens the terminal and starts ' + (ws.agent()?.displayName ?? 'the AI CLI') + ' in the instance folder'"
+      (click)="ws.runInTerminal(null)"
+    >
+      Start {{ ws.agent()?.displayName ?? 'the AI CLI' }}
+    </button>
+    <button
+      class="st-button st-ai"
+      [title]="ws.agentName() + ' proposes LOOT rules for the plugin order'"
+      (click)="ws.runInTerminal({ task: 'sort-plugins' })"
+    >
+      Sort plugins with {{ ws.agentName() }}
+    </button>
+    <button
+      class="st-button st-ai"
+      [title]="ws.agentName() + ' proposes a better mod priority'"
+      (click)="ws.runInTerminal({ task: 'sort-mods' })"
+    >
+      Sort mods with {{ ws.agentName() }}
+    </button>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    @for (t of tabs; track t.id) {
+      <button role="tab" [class.on]="tab() === t.id" [attr.aria-selected]="tab() === t.id" (click)="tab.set(t.id)">
+        {{ t.label }}
+        @if (tabCount(t.id); as n) {
+          <span class="count" [class.hot]="t.id === 'approval' && requested().size">{{ n }}</span>
+        }
+      </button>
+    }
+  </nav>
+
+  @if (tab() === 'approval') {
+    <section>
+      @for (c of open(); track c.id) {
+        <st-change-set-card
+          [set]="c"
+          [requested]="requested().has(c.id)"
+          [working]="workingOf(c.id)"
+          [startTab]="acted().has(c.id) || applying().has(c.id) ? 'apply' : 'info'"
+          (act)="act(c, $event)"
+        />
+      } @empty {
+        <p class="muted">
+          Nothing to approve. Change sets appear here when {{ ws.agentName() }} proposes changes (or you ask it to, e.g. with the buttons
+          above).
+        </p>
+      }
+    </section>
+  }
+
+  @if (tab() === 'rules') {
+    <section>
+      <div class="head">
+        <span class="muted small">used by every LOOT sort of this app; stored in .striptease/loot-userlist.yaml</span>
+      </div>
+      @if (rules(); as r) {
+        @if (r.rules.length) {
+          <table class="st-card rules">
+            <thead>
+              <tr>
+                <th>Plugin</th>
+                <th>Loads after</th>
+                <th>Group</th>
+                <th>Reason</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (rule of r.rules; track rule.plugin) {
+                <tr>
+                  <td class="mono">{{ rule.plugin }}</td>
+                  <td class="mono">{{ rule.loadAfter.join(', ') }}</td>
+                  <td>{{ rule.group }}</td>
+                  <td>
+                    {{ rule.reason }}
+                    <div class="muted small">
+                      {{ rule.source }}{{ rule.changeSet ? ' · change set #' + rule.changeSet : '' }} · {{ when(rule.addedAt) }}
+                    </div>
+                  </td>
+                  <td><button class="st-button ghost danger" (click)="removeRule(rule.plugin)">Remove</button></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        } @else {
+          <p class="muted">No user rules. {{ ws.agentName() }} adds them with a reason when it sorts plugins.</p>
+        }
+        @if (r.groupsError) {
+          <p class="muted small">LOOT groups: {{ r.groupsError }}</p>
+        }
+      }
+    </section>
+  }
+
+  @if (tab() === 'backups') {
+    <section>
+      <div class="head">
+        <span class="muted small">mod order, plugin order, separators, profile INIs and LOOT rules</span>
+        <span class="st-spacer"></span>
+        <button class="st-button primary" (click)="createBackup()">Create backup…</button>
+      </div>
+      @if (importOffer() > 0) {
+        <div class="st-card offer">
+          <span>MO2 Improved has {{ importOffer() }} snapshots of this profile. Import them as backups?</span>
+          <span class="st-spacer"></span>
+          <button class="st-button ghost" (click)="importSnapshots(false)">No</button>
+          <button class="st-button primary" (click)="importSnapshots(true)">Import</button>
+        </div>
+      }
+      <div class="filters">
+        @for (f of sourceFilters; track f.id) {
+          <label
+            ><input type="checkbox" [checked]="shownSources().has(f.id)" (change)="toggleSource(f.id)" /> {{ f.label }} ({{
+              sourceCount(f.id)
+            }})</label
+          >
+        }
+      </div>
+      <table class="st-card backups">
+        <tbody>
+          @for (b of shownBackups(); track b.id) {
+            <tr>
+              <td class="date" [title]="whenFull(b.createdAt)">{{ when(b.createdAt) }}</td>
+              <td>
+                <strong>{{ b.name }}</strong>
+                @if (b.note) {
+                  <div class="muted small">{{ b.note }}</div>
+                }
+              </td>
+              <td class="muted small">
+                {{ source[b.source] }}{{ b.kind ? ' · ' + kind[b.kind] : ''
+                }}{{ b.changeSet ? ' · before change set #' + b.changeSet : '' }}
+              </td>
+              <td class="muted small">
+                @if (b.mods !== null) {
+                  {{ b.modsActive }}/{{ b.mods }} mods
+                }
+                @if (b.plugins !== null) {
+                  · {{ b.pluginsActive }}/{{ b.plugins }} plugins
+                }
+              </td>
+              <td class="actions">
+                <button class="st-button" (click)="restore(b)">Compare / restore…</button>
+                @if (b.editable) {
+                  <button class="st-button ghost" (click)="edit(b)">Rename</button>
+                  <button class="st-button ghost danger" (click)="remove(b)">Remove</button>
+                }
+              </td>
+            </tr>
+          } @empty {
+            <tr>
+              <td class="muted">No backups.</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </section>
+  }
+
+  @if (tab() === 'history') {
+    <section>
+      @for (c of history(); track c.id) {
+        <st-change-set-card
+          [set]="c"
+          [working]="workingOf(c.id)"
+          [startTab]="acted().has(c.id) ? 'apply' : 'info'"
+          [expanded]="acted().has(c.id)"
+          (act)="act(c, $event)"
+        />
+      } @empty {
+        <p class="muted">No decided change sets yet.</p>
+      }
+    </section>
+  }
+
+  @if (tab() === 'timeline') {
+    <section>
+      <table class="st-card timeline">
+        @for (e of timeline(); track $index) {
+          <tr [class.bad]="e.bad">
+            <td class="muted" [title]="whenFull(e.at)">{{ when(e.at) }}</td>
+            <td>{{ e.kind === 'tool' ? 'Tool' : 'Change' }}</td>
+            <td>{{ e.title }}</td>
+            <td class="muted">{{ e.detail }}</td>
+          </tr>
+        } @empty {
+          <tr>
+            <td class="muted">Nothing happened in this profile yet.</td>
+          </tr>
+        }
+      </table>
+    </section>
+  }
+</div>

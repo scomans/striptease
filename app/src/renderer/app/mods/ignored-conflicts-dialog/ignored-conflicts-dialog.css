@@ -1,0 +1,19 @@
+.small {
+  width: min(520px, 90vw);
+}
+h1 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+.area {
+  width: 100%;
+  height: auto;
+  padding: var(--st-space-1) var(--st-space-2);
+  font-family: var(--st-font-mono, monospace);
+  resize: vertical;
+}
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--st-space-2);
+}

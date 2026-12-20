@@ -1,0 +1,288 @@
+<div class="st-dialog settings" role="dialog" aria-label="Settings">
+  <h1>Settings</h1>
+  <nav class="settings-tabs" role="tablist" aria-label="Settings">
+    @for (t of tabs(); track t.id) {
+      <button role="tab" class="settings-tab" [class.active]="tab() === t.id" [attr.aria-selected]="tab() === t.id" (click)="tab.set(t.id)">
+        {{ t.label }}
+      </button>
+    }
+  </nav>
+
+  <div class="content">
+    @switch (tab()) {
+      @case ('appearance') {
+        <section>
+          <div class="field">
+            <span class="label">Theme</span>
+            <div class="themes" role="radiogroup" aria-label="Theme">
+              @for (t of themes.available(); track t.id) {
+                <button
+                  class="theme"
+                  role="radio"
+                  [attr.aria-checked]="t.id === themes.current()"
+                  [class.active]="t.id === themes.current()"
+                  (click)="themes.select(t.id)"
+                >
+                  <strong>{{ t.name }}</strong>
+                  <span class="muted">{{ t.base === 'light' ? 'light' : 'dark' }}{{ t.author ? ' · ' + t.author : '' }}</span>
+                </button>
+              }
+            </div>
+          </div>
+
+          <div class="field">
+            <span class="label">Accent color</span>
+            <div class="accents" role="radiogroup" aria-label="Accent color">
+              <button
+                class="swatch default"
+                role="radio"
+                title="Theme default"
+                [attr.aria-checked]="!themes.accent()"
+                [class.active]="!themes.accent()"
+                (click)="themes.setAccent(null)"
+              >
+                Theme
+              </button>
+              @for (a of accents; track a.color) {
+                <button
+                  class="swatch"
+                  role="radio"
+                  [title]="a.name"
+                  [attr.aria-label]="a.name"
+                  [attr.aria-checked]="themes.accent() === a.color"
+                  [class.active]="themes.accent() === a.color"
+                  [style.background]="a.color"
+                  (click)="themes.setAccent(a.color)"
+                ></button>
+              }
+              <label class="custom" title="Custom color">
+                <input type="color" [value]="themes.accent() ?? '#3f7fd0'" (change)="themes.setAccent($any($event.target).value)" />
+                <span class="muted">Custom</span>
+              </label>
+            </div>
+            <span class="muted hint">Some themes (High contrast) set their own selection and focus colors.</span>
+          </div>
+        </section>
+      }
+      @case ('interface') {
+        <st-interface-settings part="interface" />
+      }
+      @case ('shortcuts') {
+        <st-interface-settings part="shortcuts" />
+      }
+      @case ('menus') {
+        <st-interface-settings part="menus" />
+      }
+      @case ('ai') {
+        <section>
+          <div class="field">
+            <div class="row">
+              <span class="label grow">AI assistant</span>
+              <button class="st-button ghost" title="Look for installed CLIs again" (click)="ws.loadAgents()">Check again</button>
+            </div>
+            <span class="muted hint">The CLI that the terminal starts for every AI action. Only installed CLIs can be picked.</span>
+          </div>
+          <div class="agents" role="radiogroup" aria-label="AI assistant">
+            @for (a of ws.agents()?.all ?? []; track a.id) {
+              @let selected = a.id === ws.agents()?.selected;
+              @if (a.found) {
+                <button
+                  class="agent"
+                  role="radio"
+                  [attr.data-agent]="a.id"
+                  [attr.aria-checked]="selected"
+                  [class.active]="selected"
+                  (click)="ws.setAgent(a.id)"
+                >
+                  <span class="logo st-ai" aria-hidden="true"></span>
+                  <span class="info">
+                    <span class="name"
+                      ><strong>{{ a.displayName }}</strong>
+                      @if (selected) {
+                        <span class="tag">In use</span>
+                      }
+                    </span>
+                    <span class="muted small">{{ a.vendor }}</span>
+                    <span class="mono path" [title]="a.path">{{ a.path }}</span>
+                  </span>
+                </button>
+              } @else {
+                <div class="agent missing" [attr.data-agent]="a.id">
+                  <span class="logo st-ai" aria-hidden="true"></span>
+                  <span class="info">
+                    <span class="name"
+                      ><strong>{{ a.displayName }}</strong> <span class="tag muted-tag">Not installed</span></span
+                    >
+                    <span class="muted small">{{ a.vendor }}</span>
+                    <button class="st-button link" (click)="openExternal(a.installUrl)">Installation guide ↗</button>
+                  </span>
+                </div>
+              }
+            } @empty {
+              <span class="muted">Looking for installed CLIs…</span>
+            }
+          </div>
+          <ul class="how">
+            <li>
+              <strong>Your own CLI.</strong> It runs in the terminal panel in the instance folder, with your login and your subscription.
+              The app never installs it, signs in or changes its own settings.
+            </li>
+            <li>
+              <strong>Project files.</strong> Before a start the app writes rules, ready-made tasks and the connection to its MCP server
+              into the instance folder. Files you edited there are left alone.
+            </li>
+            <li>
+              <strong>You decide.</strong> The AI changes nothing directly: it proposes change sets that you approve on the Changes page,
+              and every applied change set can be undone.
+            </li>
+          </ul>
+        </section>
+      }
+      @case ('goals') {
+        @if (ws.session(); as ses) {
+          <section>
+            <label class="goals">
+              <span class="muted hint"
+                >What should the mod setup of {{ ses.instanceDir }} be? Style, focus, what to avoid, hardware limits. The AI CLI follows
+                this when it suggests updates, installer options or an order.</span
+              >
+              <textarea
+                class="st-input"
+                rows="8"
+                placeholder="e.g. Lore-friendly Vanilla+, survival and immersion, no anime or sci-fi, 4K textures only for landscapes, keep it stable for a 300-hour playthrough"
+                [value]="goals()"
+                (input)="editGoals($any($event.target).value)"
+                (blur)="saveGoals()"
+              ></textarea>
+            </label>
+            <span class="muted hint">{{ goalsState() }}</span>
+          </section>
+        }
+      }
+      @case ('nexus') {
+        <section>
+          @let st = nexus.status();
+          <div class="field">
+            <span class="label">Account</span>
+            @if (st?.account; as a) {
+              <span>
+                {{ a.name }}
+                <span class="tag" [class.premium]="a.isPremium">{{ a.isPremium ? 'Premium' : a.isSupporter ? 'Supporter' : 'Free' }}</span>
+              </span>
+              @if (!a.isPremium) {
+                <span class="muted hint"
+                  >Free accounts download through the website: click "Mod Manager Download" on a file page (needs the nxm:// handler below).
+                  Updates and re-downloads wait for that click.</span
+                >
+              }
+            } @else if (st?.hasKey) {
+              <span class="muted">Key stored{{ st.accountError ? ' · ' + st.accountError : ' · checking…' }}</span>
+            } @else {
+              <span class="muted">Not connected.</span>
+            }
+            @if (st?.accountError && st?.account) {
+              <span class="error hint">{{ st.accountError }}</span>
+            }
+          </div>
+          <div class="field">
+            <span class="label">Personal API key</span>
+            <div class="row">
+              <input
+                class="st-input grow"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                [placeholder]="st?.hasKey ? 'Replace the stored key' : 'Paste your personal API key'"
+                [value]="keyInput()"
+                (input)="keyInput.set($any($event.target).value)"
+                (keydown.enter)="saveKey()"
+              />
+              <button class="st-button primary" [disabled]="!keyInput().trim() || busy()" (click)="saveKey()">Save</button>
+              @if (st?.hasKey) {
+                <button class="st-button" [disabled]="busy()" (click)="clearKey()">Remove</button>
+              }
+            </div>
+            @if (keyError()) {
+              <span class="error hint">{{ keyError() }}</span>
+            }
+            <span class="muted hint">
+              Checked with Nexus, then kept in the system keyring ({{
+                st?.keystore === 'memory' ? 'memory only in this setup' : 'never in a file'
+              }}).
+              <a href="#" (click)="$event.preventDefault(); openKeyPage()">Get your key on nexusmods.com</a>
+            </span>
+          </div>
+          @if (st?.rate; as r) {
+            <div class="field">
+              <span class="label">Rate limits</span>
+              <span class="muted">
+                @if (r.dailyLimit !== null) {
+                  Daily {{ r.dailyRemaining }} / {{ r.dailyLimit }} · hourly {{ r.hourlyRemaining }} / {{ r.hourlyLimit }}
+                } @else {
+                  Not known yet (shown after the first request).
+                }
+                · {{ r.requests }} requests since start
+              </span>
+              <span class="muted hint">Background checks always leave 20 requests for your own actions.</span>
+            </div>
+          }
+          <div class="field">
+            <span class="label">Downloads</span>
+            <div class="row">
+              <label class="muted"
+                >At once
+                <select class="st-input" (change)="setParallel($any($event.target).value)">
+                  @for (n of [1, 2, 3, 4]; track n) {
+                    <option [value]="n" [selected]="n === nexus.options().parallel">{{ n }}</option>
+                  }
+                </select>
+              </label>
+              <label class="muted grow"
+                >Preferred server
+                <input
+                  class="st-input"
+                  placeholder="Nexus default (e.g. Amsterdam)"
+                  [value]="nexus.options().cdn"
+                  (change)="setCdn($any($event.target).value)"
+                />
+              </label>
+            </div>
+            <span class="muted hint">Requests to Nexus identify as {{ st?.userAgent }}.</span>
+          </div>
+          <div class="field">
+            <span class="label">nxm:// links ("Mod Manager Download")</span>
+            @if (nexus.nxm(); as h) {
+              <span class="muted">
+                @if (h.isOurs) {
+                  This app opens Nexus download links.
+                } @else if (h.current) {
+                  Opened by {{ h.current }}.
+                } @else {
+                  No program opens them yet.
+                }
+              </span>
+              <div class="row">
+                @if (!h.isOurs) {
+                  <button class="st-button" (click)="nexus.registerNxm()">Open them with this app</button>
+                } @else {
+                  <button class="st-button" (click)="nexus.unregisterNxm()">
+                    {{ nexus.previousNxm() ? 'Give them back to ' + nexus.previousNxm() : 'Stop handling them' }}
+                  </button>
+                }
+              </div>
+            } @else {
+              <span class="muted">Not available on this system.</span>
+            }
+            <span class="muted hint"
+              >Mod Organizer 2 can only handle them while it is not registered itself; the previous handler is restored on request.</span
+            >
+          </div>
+        </section>
+      }
+    }
+  </div>
+
+  <div class="buttons">
+    <button class="st-button primary" (click)="ref.close()">Close</button>
+  </div>
+</div>

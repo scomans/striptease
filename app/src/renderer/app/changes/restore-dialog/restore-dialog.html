@@ -1,0 +1,66 @@
+<form class="st-dialog wide" role="dialog" [attr.aria-label]="data.title" (submit)="$event.preventDefault(); ok()">
+  <h1>{{ data.title }}</h1>
+  @if (error()) {
+    <div class="st-banner">{{ error() }}</div>
+  }
+  @if (preview(); as p) {
+    <p class="muted">
+      {{ p.name }} · {{ when(p.createdAt) }}
+      @if (p.note) {
+        <br />{{ p.note }}
+      }
+    </p>
+    <p class="muted small">Changes compared with the current lists:</p>
+    @if (p.mods) {
+      <st-list-diff label="Mods" [diff]="p.mods" />
+    }
+    @if (p.plugins) {
+      <st-list-diff label="Plugins" [diff]="p.plugins" />
+    }
+    @if (p.missingMods.length) {
+      <p class="warn">Not installed any more (skipped): {{ p.missingMods.join(', ') }}</p>
+    }
+    @if (p.newMods.length) {
+      <p class="muted">Installed since (kept, behind their current neighbour): {{ p.newMods.join(', ') }}</p>
+    }
+    @if (p.missingPlugins.length) {
+      <p class="warn">Plugins not available any more: {{ p.missingPlugins.join(', ') }}</p>
+    }
+    @if (p.layoutChanges.length) {
+      <p class="muted">Separators: {{ p.layoutChanges.join('; ') }}</p>
+    }
+    @if (p.rules; as r) {
+      @if (r.restored.length || r.removed.length) {
+        <p class="muted">LOOT rules: {{ r.restored.length }} restored{{ r.removed.length ? ', removed: ' + r.removed.join(', ') : '' }}</p>
+      }
+    }
+    @if (!data.undo) {
+      <fieldset>
+        <legend>Restore</legend>
+        <label
+          ><input type="checkbox" [checked]="parts().mods" [disabled]="!p.mods" (change)="toggle('mods')" /> Mod order and states</label
+        >
+        <label
+          ><input type="checkbox" [checked]="parts().plugins" [disabled]="!p.plugins" (change)="toggle('plugins')" /> Plugin order and
+          states</label
+        >
+        <label
+          ><input type="checkbox" [checked]="parts().layout" [disabled]="!data.info?.hasLayout" (change)="toggle('layout')" /> Separator
+          layout</label
+        >
+        <label
+          ><input type="checkbox" [checked]="parts().inis" [disabled]="!p.inis.length" (change)="toggle('inis')" /> Profile INI files
+          {{ p.inis.length ? '(' + p.inis.join(', ') + ')' : '' }}</label
+        >
+        <label><input type="checkbox" [checked]="parts().rules" [disabled]="!p.rules" (change)="toggle('rules')" /> LOOT user rules</label>
+      </fieldset>
+    }
+    <p class="muted small">A backup of the current state is taken first, so this can be undone too.</p>
+  } @else if (!error()) {
+    <p class="muted">Comparing…</p>
+  }
+  <div class="buttons">
+    <button type="button" class="st-button ghost" (click)="ref.close()">Cancel</button>
+    <button type="submit" class="st-button primary" [disabled]="!preview() || !anyPart()">{{ data.undo ? 'Undo' : 'Restore' }}</button>
+  </div>
+</form>

@@ -1,0 +1,37 @@
+@let d = diff();
+@if (empty()) {
+  <p class="muted small">{{ label() }}: no change</p>
+} @else {
+  <div class="diff">
+    <strong>{{ label() }}</strong>
+    @if (d.moved.length) {
+      <div class="group">
+        <span class="kind">Moved ({{ d.moved.length }})</span>
+        <ul>
+          @for (m of d.moved.slice(0, shown); track m.name) {
+            <li>
+              <span class="mono">{{ m.name }}</span>
+              <span class="muted" [title]="'Position ' + (m.from + 1) + ' → ' + (m.to + 1)">{{ moveText(m) }}</span>
+            </li>
+          }
+          @if (d.moved.length > shown) {
+            <li class="muted">… {{ d.moved.length - shown }} more</li>
+          }
+        </ul>
+      </div>
+    }
+    @for (g of groups(); track g.kind) {
+      <div class="group">
+        <span [class]="'kind ' + g.tone">{{ g.kind }} ({{ g.names.length }})</span>
+        <ul>
+          @for (n of g.names.slice(0, shown); track n) {
+            <li class="mono">{{ n }}</li>
+          }
+          @if (g.names.length > shown) {
+            <li class="muted">… {{ g.names.length - shown }} more</li>
+          }
+        </ul>
+      </div>
+    }
+  </div>
+}

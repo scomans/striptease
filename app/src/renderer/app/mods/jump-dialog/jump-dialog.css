@@ -1,0 +1,33 @@
+.jump {
+  width: min(560px, 90vw);
+  gap: var(--st-space-2);
+}
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow: auto;
+}
+li {
+  display: flex;
+  gap: var(--st-space-2);
+  padding: 2px var(--st-space-2);
+  border-radius: var(--st-radius);
+  cursor: pointer;
+}
+li.active {
+  background: var(--st-color-selection);
+}
+.prio {
+  width: 4em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sep {
+  font-weight: 600;
+  color: var(--st-color-separator-fg);
+}
+.disabled {
+  color: var(--st-color-fg-disabled);
+}

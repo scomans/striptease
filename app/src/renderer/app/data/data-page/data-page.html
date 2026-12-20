@@ -1,0 +1,150 @@
+<div class="st-toolbar">
+  <label class="filter">
+    <span class="st-icon" style="--icon: var(--st-icon-search)"></span>
+    <input
+      class="st-input"
+      data-st-filter
+      placeholder="Filter files (name, or path with /)"
+      [value]="text()"
+      (input)="setText($any($event.target).value)"
+    />
+  </label>
+  <label class="check" title="Only files more than one source provides">
+    <input type="checkbox" [checked]="conflictsOnly()" (change)="setConflicts($any($event.target).checked)" /> Conflicts
+  </label>
+  <select class="st-select" title="What provides the winning file" [value]="source()" (change)="setSource($any($event.target).value)">
+    <option value="">Loose and archives</option>
+    <option value="loose">Loose files win</option>
+    <option value="archive">Archive files win</option>
+  </select>
+  <input
+    class="st-input origin"
+    list="st-data-origins"
+    placeholder="Provided by (mod, archive, Data)"
+    [value]="origin()"
+    (change)="setOrigin($any($event.target).value)"
+  />
+  <datalist id="st-data-origins">
+    @for (m of modNames(); track m) {
+      <option [value]="m"></option>
+    }
+  </datalist>
+  <button class="st-button" [disabled]="filtered()" title="Collapse every folder" (click)="collapseAll()">Collapse all</button>
+  <button
+    class="st-button"
+    [class.active]="checking()"
+    title="Look for damaged meshes and textures (.nif, .dds)"
+    (click)="checking.set(!checking())"
+  >
+    Check assets
+  </button>
+  <span class="st-spacer"></span>
+  @if (summary(); as s) {
+    <span
+      class="muted"
+      [title]="
+        s.loadedArchives +
+        ' of ' +
+        s.archives +
+        ' archives loaded (' +
+        s.archiveFiles.toLocaleString() +
+        ' files); built in ' +
+        s.buildMs.toFixed(0) +
+        ' ms'
+      "
+    >
+      {{ filtered() ? cache.count().toLocaleString() + ' matches · ' : '' }}{{ s.files.toLocaleString() }} files ·
+      {{ s.loadedArchives }} archives
+    </span>
+  }
+</div>
+@if (error()) {
+  <div class="st-banner error msg">
+    {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
+  </div>
+}
+@if (checking()) {
+  <st-asset-check class="assets" [mod]="checkMod()" [closable]="true" (openPath)="jump($event)" (closed)="checking.set(false)" />
+}
+<div class="body">
+  <div class="tree">
+    <div class="cols head">
+      <span class="c-name">Name</span>
+      <span class="c-win">Winner</span>
+      <span class="c-prov">Sources</span>
+    </div>
+    @if (summary()) {
+      <st-virtual-list class="list" [count]="cache.count()" [rowHeight]="themes.rowHeight()" (rangeChange)="cache.load($event)">
+        <ng-template let-i>
+          @let r = cache.rows()[i];
+          @if (r) {
+            <div
+              class="cols row"
+              [class.selected]="r.path === selected()"
+              [class.conflict]="r.providers > 1"
+              tabindex="0"
+              (click)="activate(r)"
+              (keydown.enter)="activate(r)"
+              (keydown.arrowRight)="r.isDir && !r.expanded && toggle(r)"
+              (keydown.arrowLeft)="r.isDir && r.expanded && toggle(r)"
+            >
+              <span class="c-name" [style.padding-left.px]="8 + r.depth * 16" [title]="r.path">
+                @if (r.isDir) {
+                  <span class="twisty">{{ r.expanded ? '▾' : '▸' }}</span>
+                  <span class="st-icon" style="--icon: var(--st-icon-folder)"></span>
+                  {{ r.name }} <span class="muted">({{ r.children }})</span>
+                } @else {
+                  <span class="twisty"></span>
+                  <span class="mono">{{ filtered() ? r.path : r.name }}</span>
+                }
+              </span>
+              <span class="c-win" [title]="winnerTitle(r)">
+                @if (r.winner) {
+                  <span class="kind" [class]="'kind ' + r.winnerKind">{{ kindLabel(r.winnerKind) }}</span>
+                  {{ r.winner }}
+                }
+              </span>
+              <span class="c-prov muted">{{ r.isDir ? '' : r.providers }}</span>
+            </div>
+          } @else {
+            <div class="placeholder"></div>
+          }
+        </ng-template>
+      </st-virtual-list>
+    } @else {
+      <div class="list center muted">{{ loading() ? 'Building the Data view…' : '' }}</div>
+    }
+  </div>
+  @if (selected()) {
+    <aside class="details">
+      <div class="details-head">
+        <h2 class="mono" [title]="selected()">{{ selected() }}</h2>
+        <button class="st-button ghost icon" title="Close" aria-label="Close" (click)="close()">×</button>
+      </div>
+      <h3>Sources <span class="muted">(lowest priority first; the last one wins)</span></h3>
+      <ul class="providers">
+        @for (p of providers(); track p.origin) {
+          <li [class.wins]="p.wins">
+            <button class="link" [class.active]="p.origin === previewOrigin()" (click)="loadPreview(p.origin)">
+              <span [class]="'kind ' + p.kind">{{ kindLabel(p.kind) }}</span>
+              {{ p.name }}
+              @if (p.archiveMod) {
+                <span class="muted">in {{ p.archiveMod }}</span>
+              }
+              @if (p.wins) {
+                <strong class="win">wins</strong>
+              }
+            </button>
+          </li>
+        }
+      </ul>
+      <div class="preview">
+        @if (previewBusy()) {
+          <p class="muted">Loading preview…</p>
+        } @else if (preview(); as p) {
+          <st-file-preview [preview]="p" (openPath)="jump($event)" />
+        }
+      </div>
+    </aside>
+  }
+</div>

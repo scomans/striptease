@@ -1,0 +1,94 @@
+<div class="st-toolbar">
+  <label class="filter">
+    <span class="st-icon" style="--icon: var(--st-icon-search)"></span>
+    <input
+      class="st-input"
+      data-st-filter
+      placeholder="Filter archives or mods"
+      [value]="text()"
+      (input)="text.set($any($event.target).value)"
+    />
+  </label>
+  <select class="st-select" [value]="show()" (change)="show.set($any($event.target).value)">
+    <option value="all">All archives</option>
+    <option value="loaded">Loaded</option>
+    <option value="unloaded">Not loaded</option>
+    <option value="losing">With overridden files</option>
+  </select>
+  <span class="st-spacer"></span>
+  <span class="muted">{{ loadedCount() }} of {{ rows().length }} loaded</span>
+</div>
+@if (error()) {
+  <div class="st-banner error msg">
+    {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
+  </div>
+}
+<div class="body">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th class="num" title="Load position (later wins)">#</th>
+          <th>Archive</th>
+          <th>Mod</th>
+          <th>Loaded by</th>
+          <th class="num">Files</th>
+          <th class="num" title="Files that win">Wins</th>
+          <th class="num" title="Files a later archive or a loose file overrides">Loses</th>
+          <th class="num">Size</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (a of visible(); track a.path) {
+          <tr [class.off]="!a.loaded" [class.selected]="selected()?.path === a.path" (click)="select(a)">
+            <td class="num muted">{{ a.order ?? '' }}</td>
+            <td class="mono" [title]="a.path">
+              {{ a.name }}
+              @if (a.error) {
+                <span class="badge bad" [title]="a.error">unreadable</span>
+              } @else if (a.overridden) {
+                <span class="badge" title="An archive of the same name with higher priority replaces it">replaced</span>
+              }
+            </td>
+            <td class="muted">{{ a.modName ?? 'Data' }}</td>
+            <td class="muted">{{ loadedBy(a) }}</td>
+            <td class="num">{{ a.files.toLocaleString() }}</td>
+            <td class="num win">{{ a.loaded ? a.winning.toLocaleString() : '' }}</td>
+            <td class="num lose">{{ a.loaded && a.losing ? a.losing.toLocaleString() : '' }}</td>
+            <td class="num muted">{{ size(a.size) }}</td>
+          </tr>
+        } @empty {
+          <tr>
+            <td colspan="8" class="muted empty">{{ loading() ? 'Reading archives…' : 'No archives.' }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  @if (selected(); as a) {
+    <aside class="details">
+      <div class="details-head">
+        <h2 class="mono">{{ a.name }}</h2>
+        <button class="st-button ghost icon" title="Close" aria-label="Close" (click)="selected.set(null)">×</button>
+      </div>
+      <p class="muted">
+        BSA v{{ a.version }}{{ a.compressed ? ', compressed' : '' }} · {{ a.files.toLocaleString() }} files ·
+        {{ size(a.size) }}
+      </p>
+      <input
+        class="st-input"
+        placeholder="Search in the archive"
+        [value]="fileFilter()"
+        (input)="setFileFilter($any($event.target).value)"
+      />
+      <ul class="files mono">
+        @for (f of files(); track f) {
+          <li [title]="f">{{ f }}</li>
+        }
+      </ul>
+      @if (files().length >= limit) {
+        <p class="muted">Showing the first {{ limit }} matches.</p>
+      }
+    </aside>
+  }
+</div>

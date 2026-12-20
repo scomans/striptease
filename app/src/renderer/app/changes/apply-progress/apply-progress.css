@@ -1,0 +1,69 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--st-space-2);
+}
+.small {
+  font-size: var(--st-font-size-small);
+}
+.warn {
+  color: var(--st-color-warning);
+}
+.bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--st-color-surface-2);
+  overflow: hidden;
+}
+.bar div {
+  height: 100%;
+  background: var(--st-color-accent);
+  transition: width 0.3s;
+}
+.bar.busy div {
+  width: 30%;
+  animation: slide 1.2s ease-in-out infinite;
+}
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+/* One grid for all rows: the columns line up whatever the names and sizes are. */
+.files {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 11em;
+  align-items: center;
+  column-gap: var(--st-space-3);
+  row-gap: 4px;
+}
+.more {
+  grid-column: 1 / -1;
+}
+.bar.thin {
+  height: 4px;
+}
+.num {
+  justify-self: end;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.warn {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

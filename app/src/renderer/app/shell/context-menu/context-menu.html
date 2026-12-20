@@ -1,0 +1,78 @@
+<div class="menu-backdrop" (mousedown)="closed.emit()" (contextmenu)="$event.preventDefault(); closed.emit()"></div>
+<div class="menu" role="menu" [stMenuAt]="at()">
+  @for (n of nodes(); track $index) {
+    @if (n.sepBefore) {
+      <hr />
+    }
+    @if (n.entry; as e) {
+      @if (e.children) {
+        <div class="sub" (mouseenter)="openSub('#' + e.id, $event)">
+          <button role="menuitem" aria-haspopup="menu" [disabled]="e.disabled">{{ e.label }} <span class="arrow">▸</span></button>
+          @if (open() === '#' + e.id) {
+            <div
+              class="menu submenu"
+              role="menu"
+              [style.left.px]="subPos().left"
+              [style.right.px]="subPos().right"
+              [style.top.px]="subPos().top"
+              [style.bottom.px]="subPos().bottom"
+            >
+              @for (c of e.children; track c.id) {
+                <button role="menuitem" [disabled]="c.disabled" [title]="c.title ?? ''" (click)="run(c)">{{ c.label }}</button>
+              } @empty {
+                <div class="menu-head muted">Nothing here</div>
+              }
+            </div>
+          }
+        </div>
+      } @else {
+        <button
+          role="menuitem"
+          [class.danger]="e.danger"
+          [class.st-ai]="e.ai"
+          [disabled]="e.disabled"
+          [title]="e.title ?? ''"
+          (mouseenter)="open.set('')"
+          (click)="run(e)"
+        >
+          {{ e.label }}
+          @if (e.kbd) {
+            <kbd>{{ e.kbd }}</kbd>
+          }
+        </button>
+      }
+    } @else if (n.sub; as s) {
+      <div class="sub" (mouseenter)="openSub(s.name, $event)">
+        <button role="menuitem" aria-haspopup="menu">{{ s.name }} <span class="arrow">▸</span></button>
+        @if (open() === s.name) {
+          <div
+            class="menu submenu"
+            role="menu"
+            [style.left.px]="subPos().left"
+            [style.right.px]="subPos().right"
+            [style.top.px]="subPos().top"
+            [style.bottom.px]="subPos().bottom"
+          >
+            @for (c of s.items; track $index) {
+              @if (c.entry; as e) {
+                <button
+                  role="menuitem"
+                  [class.danger]="e.danger"
+                  [class.st-ai]="e.ai"
+                  [disabled]="e.disabled"
+                  [title]="e.title ?? ''"
+                  (click)="run(e)"
+                >
+                  {{ e.label }}
+                  @if (e.kbd) {
+                    <kbd>{{ e.kbd }}</kbd>
+                  }
+                </button>
+              }
+            }
+          </div>
+        }
+      </div>
+    }
+  }
+</div>
