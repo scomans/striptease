@@ -502,6 +502,22 @@ mod tests {
         fs::write(path, contents).unwrap();
     }
 
+    /// Gives a directory a modification time of its own. Right after a scan, a change
+    /// may land in the same mtime tick; a fixed past time differs from any scan's.
+    fn set_dir_mtime(dir: &Path) {
+        let mut o = fs::OpenOptions::new();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_FLAG_BACKUP_SEMANTICS: needed to open a directory.
+            o.write(true).custom_flags(0x0200_0000);
+        }
+        #[cfg(not(windows))]
+        o.read(true);
+        let t = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        o.open(dir).unwrap().set_modified(t).unwrap();
+    }
+
     #[test]
     fn opens_profile_and_reuses_cache() {
         let root = std::env::temp_dir().join(format!("striptease-open-{}", std::process::id()));
@@ -548,8 +564,8 @@ mod tests {
         assert_eq!(p.stats.files, 3);
 
         // A new file in a nested folder invalidates only that mod.
-        std::thread::sleep(Duration::from_millis(20));
         write(&root.join("mods/High/Textures/new.dds"), "");
+        set_dir_mtime(&root.join("mods/High/Textures"));
         let p = open_profile(&root, None, OpenOptions::default()).unwrap();
         assert_eq!((p.stats.cached_origins, p.stats.scanned_origins), (2, 1));
         assert!(
