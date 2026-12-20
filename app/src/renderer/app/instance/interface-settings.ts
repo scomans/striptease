@@ -1,9 +1,10 @@
 // "Interface" part of the settings (PLAN Phase 8 / 4.10): which header tabs show, small
-// toggles (idle Updates/Changes tabs, overwrite warning), keyboard shortcuts and the
+// toggles (idle Updates/Changes tabs, overwrite warning), the app update check, keyboard shortcuts and the
 // layout of the mod list's context menu. Everything is saved right away.
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 
 import type { MenuPref } from '../../../shared/app-api';
+import { AppUpdate, type CheckResult } from '../shell/app-update';
 import { MORE, type MenuCatalog } from '../shell/context-menu';
 import { MENU_CATALOGS } from '../shell/menu-catalogs';
 import { Prefs } from '../shell/prefs';
@@ -71,6 +72,30 @@ const ALWAYS = new Set(['overview', 'mods']);
           <div>
             <button class="st-button" (click)="prefs.update({ modColumns: undefined })">Reset the mod list columns</button>
           </div>
+        </div>
+        <div class="field">
+          <span class="label">App updates</span>
+          @if (updates.applies()) {
+            <label>
+              <input
+                type="checkbox"
+                [checked]="updates.automatic() === true"
+                (change)="updates.setAutomatic($any($event.target).checked)"
+              />
+              Look for a new version at every start
+            </label>
+            <div class="key-row">
+              <button class="st-button" [disabled]="checking()" (click)="checkNow()">Check now</button>
+              @if (checking()) {
+                <span class="muted hint">Checking…</span>
+              } @else if (checkResult(); as r) {
+                <span class="muted hint">{{ checkText[r] }}</span>
+              }
+            </div>
+            <span class="muted hint">Updates are only installed when you click "Update and restart".</span>
+          } @else {
+            <span class="muted hint">This build cannot update itself (development run or unpacked folder).</span>
+          }
         </div>
       </section>
     }
@@ -295,6 +320,7 @@ export class InterfaceSettings {
   /** Which part to show (the settings dialog has one tab per part). */
   readonly part = input.required<'interface' | 'shortcuts' | 'menus'>();
   readonly prefs = inject(Prefs);
+  readonly updates = inject(AppUpdate);
   readonly keys = inject(Shortcuts);
   readonly pages = PAGES;
   readonly always = ALWAYS;
@@ -303,6 +329,19 @@ export class InterfaceSettings {
   readonly more = MORE;
   readonly recording = signal('');
   readonly menuId = signal(MENUS[0]!.id);
+  readonly checking = signal(false);
+  readonly checkResult = signal<CheckResult | null>(null);
+  readonly checkText: Record<CheckResult, string> = {
+    available: 'A new version is available (see the bar at the top).',
+    latest: 'This is the latest version.',
+    failed: 'The check failed (offline?).',
+  };
+
+  async checkNow() {
+    this.checking.set(true);
+    this.checkResult.set(await this.updates.check());
+    this.checking.set(false);
+  }
 
   /** Entries of the chosen menu in their order with their placement. */
   readonly layout = computed(() => {

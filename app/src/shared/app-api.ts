@@ -13,6 +13,8 @@ export interface AppSettings {
   /** Accent color (`#rrggbb`) that overrides the theme's; `null` keeps the theme's. */
   accent: string | null;
   lastInstance: string | null;
+  /** Look for a newer app release at every start; `undefined`: not asked yet (the first start asks). */
+  autoUpdates?: boolean;
   /** Interface preferences (PLAN Phase 8): columns, menus, shortcuts, tabs, small toggles. */
   ui?: UiPrefs;
 }

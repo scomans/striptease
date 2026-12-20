@@ -120,6 +120,7 @@ export function createRouter(deps: RouterDeps) {
             .nullable(),
         )
         .mutation(({ input }) => deps.settings.update({ accent: input })),
+      setAutoUpdates: t.procedure.input(z.boolean()).mutation(({ input }) => deps.settings.update({ autoUpdates: input })),
       /** Interface preferences; replaced as a whole (the renderer owns the shape). */
       setUi: t.procedure.input(z.record(z.string(), z.unknown())).mutation(({ input }) => deps.settings.update({ ui: input as UiPrefs })),
     }),
@@ -130,6 +131,8 @@ export function createRouter(deps: RouterDeps) {
 
     /** App updates from the GitHub releases: check, download (with progress), install and restart. */
     updates: t.router({
+      /** Whether this build can update itself (false in development and unpacked builds). */
+      applies: t.procedure.query(() => deps.updater.applies()),
       check: t.procedure.mutation(() => deps.updater.check()),
       download: t.procedure.subscription(() =>
         observable<UpdateEvent>((emit) =>

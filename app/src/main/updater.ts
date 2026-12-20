@@ -17,11 +17,17 @@ export class Updater {
    */
   constructor(private readonly enabled: boolean) {}
 
+  /**
+   * Whether this build can update itself. isUpdaterActive is false for builds that cannot
+   * (unpacked folder, a Linux build run outside its AppImage or .deb).
+   */
+  applies(): boolean {
+    return this.enabled && autoUpdater.isUpdaterActive();
+  }
+
   /** The newer version on GitHub, or `null` when this one is the latest (or updates do not apply). */
   async check(): Promise<string | null> {
-    // isUpdaterActive is false for builds that cannot update themselves (unpacked folder,
-    // a Linux build run outside its AppImage or .deb).
-    if (!this.enabled || !autoUpdater.isUpdaterActive()) return null;
+    if (!this.applies()) return null;
     const result = await autoUpdater.checkForUpdates();
     return result?.isUpdateAvailable ? result.updateInfo.version : null;
   }

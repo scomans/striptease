@@ -178,6 +178,9 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
     @if (appUpdate.state(); as u) {
       <div class="st-banner app-update" [class.offer]="u.kind !== 'failed'">
         @switch (u.kind) {
+          @case ('ask') {
+            Look for new versions of this app automatically at every start? You can change this later in the settings.
+          }
           @case ('available') {
             Version {{ u.version }} is available.
           }
@@ -189,7 +192,10 @@ const LAZY: Partial<Record<Page, () => Promise<Type<unknown>>>> = {
           }
         }
         <span class="st-spacer"></span>
-        @if (u.kind !== 'downloading') {
+        @if (u.kind === 'ask') {
+          <button class="st-button primary" (click)="appUpdate.setAutomatic(true)">Check automatically</button>
+          <button class="st-button ghost" (click)="appUpdate.setAutomatic(false)">Don't check</button>
+        } @else if (u.kind !== 'downloading') {
           <button
             class="st-button primary"
             title="Download the update, close the app and start the new version"
@@ -602,7 +608,7 @@ export class App {
   private async init() {
     const [info] = await Promise.all([this.trpc.appInfo.query(), this.themes.init()]);
     this.mode.set(info.mode);
-    if (info.mode === 'normal') void this.appUpdate.check();
+    if (info.mode === 'normal') this.appUpdate.start().catch((e: unknown) => console.warn('update start failed', e));
     if (info.mode === 'selftest') await this.runSelftest(info.defaultInstance);
   }
 
