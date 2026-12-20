@@ -9,7 +9,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use serde_json::{Value, json};
-use striptease_changes::ops::{LabelItem, Operation, normalize_tag};
+use striptease_changes::ops::{LabelItem, Operation, Part, normalize_tag};
 
 use crate::analysis::update_annotation;
 use crate::categories::{
@@ -180,7 +180,7 @@ pub(crate) fn unchanged(labels: &[Label]) -> Vec<String> {
 /// Writes the labels. `undo` gets what each mod had before, before anything is written, so a
 /// failure half way can still be reverted.
 pub(crate) fn apply(handle: u32, ops: &[Operation], undo: &mut Vec<Value>) -> napi::Result<()> {
-    if !ops.iter().any(Operation::is_label_op) {
+    if !ops.iter().any(|o| o.part() == Part::Labels) {
         return Ok(());
     }
     let first = session(handle)?;

@@ -6,16 +6,18 @@
 //! change. The YAML file is a regular LOOT userlist: the reasons appear as comments,
 //! libloot loads it for every LOOT sort of the app, and LOOT itself can read it.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use striptease_core::fsutil::write_atomic;
 
+use crate::ops::Operation;
 use crate::{ChangeError, Result, io};
 
-pub const RULES_FILE: &str = "loot-rules.json";
-pub const USERLIST_FILE: &str = "loot-userlist.yaml";
+const RULES_FILE: &str = "loot-rules.json";
+const USERLIST_FILE: &str = "loot-userlist.yaml";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,15 +46,103 @@ pub struct RuleSet {
     pub rules: Vec<LootRule>,
 }
 
-pub fn rules_path(data_dir: &Path) -> PathBuf {
+fn rules_path(data_dir: &Path) -> PathBuf {
     data_dir.join(RULES_FILE)
 }
 
-pub fn userlist_path(data_dir: &Path) -> PathBuf {
+fn userlist_path(data_dir: &Path) -> PathBuf {
     data_dir.join(USERLIST_FILE)
 }
 
+/// The rules after a change set's rule operations, and what changed.
+#[derive(Debug, Clone)]
+pub struct RuleChange {
+    pub rules: RuleSet,
+    /// Rules added or replaced (the last one per plugin).
+    pub added: Vec<LootRule>,
+    /// Plugins whose rule was removed.
+    pub removed: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
 impl RuleSet {
+    /// Applies the `addLootRule` and `removeLootRule` operations of `ops` (others are
+    /// skipped). `known` holds the lower-case names of the plugins in the load order; a
+    /// rule must be for one of them. New rules are recorded as added by `actor` in
+    /// `change_set` at `at` (Unix ms). Fails on invalid names and when the rules would
+    /// form a cycle.
+    pub fn apply(
+        &self,
+        ops: &[Operation],
+        known: &HashSet<String>,
+        actor: &str,
+        change_set: Option<i64>,
+        at: i64,
+    ) -> Result<RuleChange> {
+        let mut rules = self.clone();
+        let mut added: Vec<LootRule> = Vec::new();
+        let mut removed = Vec::new();
+        let mut warnings = Vec::new();
+        for op in ops {
+            match op {
+                Operation::AddLootRule {
+                    plugin,
+                    load_after,
+                    group,
+                    reason,
+                } => {
+                    check_plugin_name(plugin)?;
+                    if !known.contains(&plugin.to_lowercase()) {
+                        return Err(ChangeError::Invalid(format!(
+                            "addLootRule: no plugin named \"{plugin}\""
+                        )));
+                    }
+                    for a in load_after {
+                        check_plugin_name(a)?;
+                        if !known.contains(&a.to_lowercase()) {
+                            warnings.push(format!(
+                                "LOOT rule for {plugin}: {a} is not installed (the rule ignores it until it is)"
+                            ));
+                        }
+                    }
+                    let rule = LootRule {
+                        plugin: plugin.clone(),
+                        load_after: load_after.clone(),
+                        group: group.clone().filter(|g| !g.trim().is_empty()),
+                        reason: reason.trim().to_string(),
+                        source: actor.to_string(),
+                        change_set,
+                        added_at: at,
+                    };
+                    added.retain(|r| !r.plugin.eq_ignore_ascii_case(plugin));
+                    added.push(rule.clone());
+                    rules.upsert(rule);
+                }
+                Operation::RemoveLootRule { plugin, .. } => {
+                    if rules.remove(plugin) {
+                        added.retain(|r| !r.plugin.eq_ignore_ascii_case(plugin));
+                        removed.push(plugin.clone());
+                    } else {
+                        warnings.push(format!("{plugin} has no LOOT rule to remove"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(c) = rules.cycle() {
+            return Err(ChangeError::Invalid(format!(
+                "the LOOT rules would form a cycle: {}",
+                c.join(" → ")
+            )));
+        }
+        Ok(RuleChange {
+            rules,
+            added,
+            removed,
+            warnings,
+        })
+    }
+
     /// Reads the rules (empty when the file is missing).
     pub fn load(data_dir: &Path) -> Result<Self> {
         let path = rules_path(data_dir);
@@ -84,14 +174,8 @@ impl RuleSet {
         write_atomic(&userlist, self.to_yaml().as_bytes()).map_err(io(&userlist))
     }
 
-    pub fn get(&self, plugin: &str) -> Option<&LootRule> {
-        self.rules
-            .iter()
-            .find(|r| r.plugin.eq_ignore_ascii_case(plugin))
-    }
-
     /// Adds a rule, replacing an existing one for the same plugin.
-    pub fn upsert(&mut self, rule: LootRule) {
+    fn upsert(&mut self, rule: LootRule) {
         match self
             .rules
             .iter_mut()
@@ -104,7 +188,7 @@ impl RuleSet {
     }
 
     /// Removes the rule of a plugin; returns whether there was one.
-    pub fn remove(&mut self, plugin: &str) -> bool {
+    fn remove(&mut self, plugin: &str) -> bool {
         let before = self.rules.len();
         self.rules
             .retain(|r| !r.plugin.eq_ignore_ascii_case(plugin));
@@ -113,7 +197,7 @@ impl RuleSet {
 
     /// Checks that the "load after" rules do not form a cycle among themselves (LOOT
     /// would refuse to sort). Returns the cycle as plugin names.
-    pub fn cycle(&self) -> Option<Vec<String>> {
+    fn cycle(&self) -> Option<Vec<String>> {
         use std::collections::HashMap;
         let edges: HashMap<String, Vec<String>> = self
             .rules
@@ -210,7 +294,7 @@ fn quote(s: &str) -> String {
 }
 
 /// `YYYY-MM-DD` (UTC) of a Unix time in milliseconds.
-pub fn date(ms: i64) -> String {
+pub(crate) fn date(ms: i64) -> String {
     // Civil-from-days (Howard Hinnant), valid for the whole i64 day range we use.
     let days = ms.div_euclid(86_400_000);
     let z = days + 719_468;
@@ -226,7 +310,7 @@ pub fn date(ms: i64) -> String {
 }
 
 /// Rejects names that cannot appear in a userlist entry.
-pub fn check_plugin_name(name: &str) -> Result<()> {
+fn check_plugin_name(name: &str) -> Result<()> {
     let lower = name.to_lowercase();
     if name.trim() != name
         || name.is_empty()
@@ -297,5 +381,68 @@ mod tests {
         assert!(check_plugin_name("x.esp").is_ok());
         assert!(check_plugin_name("../x.esp").is_err());
         assert!(check_plugin_name("x.txt").is_err());
+    }
+
+    #[test]
+    fn apply_adds_removes_and_refuses_cycles() {
+        let known: HashSet<String> = ["a.esp", "b.esp"].map(String::from).into();
+        let add = |plugin: &str, after: &[&str]| Operation::AddLootRule {
+            plugin: plugin.into(),
+            load_after: after.iter().map(|s| s.to_string()).collect(),
+            group: Some(" ".into()),
+            reason: " why ".into(),
+        };
+        let remove = |plugin: &str| Operation::RemoveLootRule {
+            plugin: plugin.into(),
+            reason: None,
+        };
+        let c = RuleSet::default()
+            .apply(
+                &[add("A.esp", &["gone.esp"])],
+                &known,
+                "claude",
+                Some(7),
+                42,
+            )
+            .unwrap();
+        assert_eq!(c.added.len(), 1);
+        let r = &c.added[0];
+        assert_eq!((r.group.as_deref(), r.reason.as_str()), (None, "why"));
+        assert_eq!(
+            (r.source.as_str(), r.change_set, r.added_at),
+            ("claude", Some(7), 42)
+        );
+        assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
+
+        let c2 = c
+            .rules
+            .apply(
+                &[remove("a.esp"), remove("b.esp")],
+                &known,
+                "user",
+                None,
+                43,
+            )
+            .unwrap();
+        assert!(c2.rules.rules.is_empty());
+        assert_eq!(c2.removed, ["a.esp"]);
+        assert_eq!(c2.warnings, ["b.esp has no LOOT rule to remove"]);
+
+        let ops = [add("a.esp", &["b.esp"]), add("b.esp", &["a.esp"])];
+        assert!(
+            RuleSet::default()
+                .apply(&ops, &known, "u", None, 0)
+                .is_err()
+        );
+        assert!(
+            RuleSet::default()
+                .apply(&[add("x.esp", &[])], &known, "u", None, 0)
+                .is_err()
+        );
+        assert!(
+            RuleSet::default()
+                .apply(&[add("a.txt", &[])], &known, "u", None, 0)
+                .is_err()
+        );
     }
 }

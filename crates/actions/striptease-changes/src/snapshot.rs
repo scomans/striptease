@@ -44,8 +44,8 @@ const LIST_FILES: &[&str] = &[
 ];
 /// Automatic snapshots kept at least (newest first) and the age below which none is
 /// removed.
-pub const KEEP_AUTO: usize = 30;
-pub const KEEP_AUTO_DAYS: i64 = 14;
+const KEEP_AUTO: usize = 30;
+const KEEP_AUTO_DAYS: i64 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,7 +61,7 @@ pub enum SnapshotKind {
 }
 
 impl SnapshotKind {
-    pub fn is_automatic(self) -> bool {
+    fn is_automatic(self) -> bool {
         matches!(self, SnapshotKind::Auto | SnapshotKind::BeforeRestore)
     }
 }
@@ -178,7 +178,7 @@ fn read_text(p: &Path) -> Option<String> {
 
 /// Mod list of a `modlist.txt` (lowest priority first). Unmanaged entries count as
 /// active.
-pub fn mods_from_modlist(text: &str) -> Vec<Item> {
+fn mods_from_modlist(text: &str) -> Vec<Item> {
     modlist::parse(text)
         .into_iter()
         .map(|e| Item::new(e.name, e.state != EntryState::Disabled))
@@ -367,7 +367,7 @@ impl Store {
     }
 
     /// Our own snapshots of a profile, newest first. Unreadable ones are skipped.
-    pub fn snapshots(&self, profile: &str) -> Result<Vec<Snapshot>> {
+    fn snapshots(&self, profile: &str) -> Result<Vec<Snapshot>> {
         let root = self.profile_root(profile)?;
         let Ok(rd) = fs::read_dir(&root) else {
             return Ok(Vec::new());
@@ -652,8 +652,17 @@ impl Store {
         Ok(self.profile_root(profile)?.join(STATE))
     }
 
+    /// How many MO2 Improved snapshots to offer for the one-time import: the pending
+    /// ones, or 0 once the offer was answered.
+    pub fn mo2_improved_offer(&self, profile_dir: &Path, profile: &str) -> Result<usize> {
+        if self.mo2_improved_offered(profile) {
+            return Ok(0);
+        }
+        Ok(self.mo2_improved_pending(profile_dir, profile)?.len())
+    }
+
     /// Whether the MO2 Improved import was offered for this profile already.
-    pub fn mo2_improved_offered(&self, profile: &str) -> bool {
+    fn mo2_improved_offered(&self, profile: &str) -> bool {
         self.state_path(profile)
             .ok()
             .and_then(|p| fs::read(p).ok())
@@ -671,7 +680,7 @@ impl Store {
     }
 
     /// MO2 Improved snapshots of a profile that are not imported yet.
-    pub fn mo2_improved_pending(&self, profile_dir: &Path, profile: &str) -> Result<Vec<Snapshot>> {
+    fn mo2_improved_pending(&self, profile_dir: &Path, profile: &str) -> Result<Vec<Snapshot>> {
         let imported: HashSet<String> = self
             .snapshots(profile)?
             .into_iter()
@@ -918,22 +927,12 @@ mod tests {
         );
 
         // Import MO2 Improved once; it then shows as an own snapshot.
-        assert!(!store.mo2_improved_offered("Default"));
-        assert_eq!(
-            store.mo2_improved_pending(&prof, "Default").unwrap().len(),
-            1
-        );
+        assert_eq!(store.mo2_improved_offer(&prof, "Default").unwrap(), 1);
         assert_eq!(
             store.import_mo2_improved(&prof, "Default", true).unwrap(),
             1
         );
-        assert!(store.mo2_improved_offered("Default"));
-        assert!(
-            store
-                .mo2_improved_pending(&prof, "Default")
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(store.mo2_improved_offer(&prof, "Default").unwrap(), 0);
         let list = store.list(&prof, "Default").unwrap();
         assert!(!list.iter().any(|b| b.source == BackupSource::Mo2Improved));
         let imp = list

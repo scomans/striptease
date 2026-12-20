@@ -77,7 +77,7 @@ impl Anchor {
 }
 
 /// Most tags one mod gets from a single `labelMods` item.
-pub const MAX_TAGS_PER_MOD: usize = 5;
+const MAX_TAGS_PER_MOD: usize = 5;
 
 /// What `labelMods` adds to one mod. Names, not ids: categories are looked up by name in the
 /// instance's `categories.dat`, tags are free text.
@@ -183,6 +183,22 @@ pub enum Operation {
     },
 }
 
+/// The part of the profile an [`Operation`] changes; applying a change set handles each
+/// part on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The mod list.
+    Mods,
+    /// Plugin order or state (including a LOOT sort).
+    Plugins,
+    /// LOOT user rules.
+    Rules,
+    /// Categories and tags (`meta.ini` and the knowledge base).
+    Labels,
+    /// Downloads and installs a mod update.
+    Update,
+}
+
 impl Operation {
     pub fn reason(&self) -> Option<&str> {
         match self {
@@ -199,39 +215,17 @@ impl Operation {
         }
     }
 
-    /// Touches the mod list.
-    pub fn is_mod_op(&self) -> bool {
-        matches!(
-            self,
-            Operation::EnableMods { .. } | Operation::MoveMods { .. }
-        )
-    }
-
-    /// Touches the plugin order or state (including a LOOT sort).
-    pub fn is_plugin_op(&self) -> bool {
-        matches!(
-            self,
+    /// The part of the profile this operation changes.
+    pub fn part(&self) -> Part {
+        match self {
+            Operation::EnableMods { .. } | Operation::MoveMods { .. } => Part::Mods,
             Operation::ActivatePlugins { .. }
-                | Operation::MovePlugins { .. }
-                | Operation::LootSort { .. }
-        )
-    }
-
-    /// Downloads and installs a mod update.
-    pub fn is_update_op(&self) -> bool {
-        matches!(self, Operation::UpdateMod { .. })
-    }
-
-    /// Adds categories and tags (`meta.ini` and the knowledge base).
-    pub fn is_label_op(&self) -> bool {
-        matches!(self, Operation::LabelMods { .. })
-    }
-
-    pub fn is_rule_op(&self) -> bool {
-        matches!(
-            self,
-            Operation::AddLootRule { .. } | Operation::RemoveLootRule { .. }
-        )
+            | Operation::MovePlugins { .. }
+            | Operation::LootSort { .. } => Part::Plugins,
+            Operation::AddLootRule { .. } | Operation::RemoveLootRule { .. } => Part::Rules,
+            Operation::LabelMods { .. } => Part::Labels,
+            Operation::UpdateMod { .. } => Part::Update,
+        }
     }
 
     /// Short English description for lists and the change history.
@@ -480,7 +474,7 @@ mod tests {
         )
         .unwrap();
         u.check().unwrap();
-        assert!(u.is_update_op() && !u.is_mod_op());
+        assert_eq!(u.part(), Part::Update);
         assert_eq!(u.summary(), "Update SkyUI to 5.3");
         assert_eq!(serde_json::to_value(&u).unwrap()["mod"], "SkyUI");
         let bad: Operation = serde_json::from_str(

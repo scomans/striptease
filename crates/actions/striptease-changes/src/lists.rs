@@ -102,7 +102,7 @@ pub enum Names {
 }
 
 impl Names {
-    pub fn key(self, name: &str) -> String {
+    fn key(self, name: &str) -> String {
         match self {
             Names::Exact => name.to_string(),
             Names::IgnoreCase => name.to_lowercase(),

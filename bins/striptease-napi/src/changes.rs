@@ -24,8 +24,8 @@ use napi_derive::napi;
 use serde_json::{Value, json};
 use striptease_analysis::{AnalysisOptions, ProfileAnalysis};
 use striptease_changes::lists::{self, Item, Names};
-use striptease_changes::ops::{Operation, Place};
-use striptease_changes::rules::{LootRule, RuleSet, check_plugin_name};
+use striptease_changes::ops::{Operation, Part, Place};
+use striptease_changes::rules::{LootRule, RuleSet};
 use striptease_changes::snapshot::{SepRecord, Snapshot, SnapshotKind, Store};
 use striptease_core::layout::{Outline, SepLayout};
 use striptease_core::pluginlist::PluginEntry;
@@ -443,82 +443,6 @@ fn master_problems(a: &ProfileAnalysis, order: &[OrderItem]) -> HashSet<String> 
 
 // ----- rules ------------------------------------------------------------------------------
 
-struct RuleSim {
-    rules: RuleSet,
-    added: Vec<LootRule>,
-    removed: Vec<String>,
-    warnings: Vec<String>,
-}
-
-fn sim_rules(
-    current: &RuleSet,
-    ops: &[Operation],
-    actor: &str,
-    change_set: Option<i64>,
-    known: &HashSet<String>,
-) -> napi::Result<RuleSim> {
-    let mut rules = current.clone();
-    let mut added = Vec::new();
-    let mut removed = Vec::new();
-    let mut warnings = Vec::new();
-    for op in ops {
-        match op {
-            Operation::AddLootRule {
-                plugin,
-                load_after,
-                group,
-                reason,
-            } => {
-                check_plugin_name(plugin).map_err(err)?;
-                if !known.contains(&plugin.to_lowercase()) {
-                    return Err(err(format!("addLootRule: no plugin named \"{plugin}\"")));
-                }
-                for a in load_after {
-                    check_plugin_name(a).map_err(err)?;
-                    if !known.contains(&a.to_lowercase()) {
-                        warnings.push(format!(
-                            "LOOT rule for {plugin}: {a} is not installed (the rule ignores it until it is)"
-                        ));
-                    }
-                }
-                let rule = LootRule {
-                    plugin: plugin.clone(),
-                    load_after: load_after.clone(),
-                    group: group.clone().filter(|g| !g.trim().is_empty()),
-                    reason: reason.trim().to_string(),
-                    source: actor.to_string(),
-                    change_set,
-                    added_at: now_ms(),
-                };
-                added.retain(|r: &LootRule| !r.plugin.eq_ignore_ascii_case(plugin));
-                added.push(rule.clone());
-                rules.upsert(rule);
-            }
-            Operation::RemoveLootRule { plugin, .. } => {
-                if rules.remove(plugin) {
-                    added.retain(|r| !r.plugin.eq_ignore_ascii_case(plugin));
-                    removed.push(plugin.clone());
-                } else {
-                    warnings.push(format!("{plugin} has no LOOT rule to remove"));
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Some(c) = rules.cycle() {
-        return Err(err(format!(
-            "the LOOT rules would form a cycle: {}",
-            c.join(" → ")
-        )));
-    }
-    Ok(RuleSim {
-        rules,
-        added,
-        removed,
-        warnings,
-    })
-}
-
 /// Checks group names against the masterlist (when one is available).
 fn check_groups(
     s: &Session,
@@ -579,7 +503,9 @@ fn compute_preview(
         ),
     );
 
-    let needs_plugins = ops.iter().any(|o| o.is_plugin_op() || o.is_rule_op());
+    let needs_plugins = ops
+        .iter()
+        .any(|o| matches!(o.part(), Part::Plugins | Part::Rules));
     let mut plugin_diff = lists::ListDiff::default();
     let mut rules_added: Vec<LootRule> = Vec::new();
     let mut rules_removed: Vec<String> = Vec::new();
@@ -618,16 +544,18 @@ fn compute_preview(
 
         let data_dir = s.profile.instance.data_dir();
         let current_rules = RuleSet::load(&data_dir).map_err(err)?;
-        let rulesim = sim_rules(&current_rules, ops, actor, None, &known)?;
+        let rulesim = current_rules
+            .apply(ops, &known, actor, None, now_ms())
+            .map_err(err)?;
         warnings.extend(rulesim.warnings);
         check_groups(&s, &a, opts, &rulesim.added)?;
         rules_added = rulesim.added;
         rules_removed = rulesim.removed;
 
-        if ops.iter().any(Operation::is_plugin_op) {
+        if ops.iter().any(|o| o.part() == Part::Plugins) {
             // A LOOT sort sees the candidate rules.
             let preview_list = data_dir.join("loot-userlist.preview.yaml");
-            let userlist = if ops.iter().any(Operation::is_rule_op) {
+            let userlist = if ops.iter().any(|o| o.part() == Part::Rules) {
                 if rulesim.rules.rules.is_empty() {
                     None
                 } else {
@@ -664,7 +592,7 @@ fn compute_preview(
         }
     }
     let mut updates: Vec<Value> = Vec::new();
-    let downloads = if ops.iter().any(Operation::is_update_op) {
+    let downloads = if ops.iter().any(|o| o.part() == Part::Update) {
         crate::install::download_index(&s.profile.instance.downloads_dir)
     } else {
         HashMap::new()
@@ -1044,13 +972,13 @@ fn apply_ops(
     labelled: &mut Vec<Value>,
 ) -> napi::Result<()> {
     // Updates first: the list operations and a LOOT sort then see the new files.
-    let downloads = if ops.iter().any(Operation::is_update_op) {
+    let downloads = if ops.iter().any(|o| o.part() == Part::Update) {
         let s = session(handle)?;
         crate::install::download_index(&s.profile.instance.downloads_dir)
     } else {
         HashMap::new()
     };
-    let progress = UpdateProgress::start(ops.iter().filter(|o| o.is_update_op()).count());
+    let progress = UpdateProgress::start(ops.iter().filter(|o| o.part() == Part::Update).count());
     for op in ops {
         let Operation::UpdateMod {
             mod_name,
@@ -1085,7 +1013,7 @@ fn apply_ops(
     // Labels after the updates: an update rewrites a mod's folder.
     labels::apply(handle, ops, labelled)?;
     let mut mods_changed = updates.iter().any(|u| u.get("trashed").is_some());
-    if ops.iter().any(Operation::is_mod_op) {
+    if ops.iter().any(|o| o.part() == Part::Mods) {
         let first = session(handle)?;
         let shared = first.shared.clone();
         let _guard = shared.serialize_edits()?;
@@ -1097,9 +1025,9 @@ fn apply_ops(
             mods_changed = true;
         }
     }
-    let has_plugin_ops = ops.iter().any(Operation::is_plugin_op);
+    let has_plugin_ops = ops.iter().any(|o| o.part() == Part::Plugins);
     let mut analysis = None;
-    if ops.iter().any(Operation::is_rule_op) {
+    if ops.iter().any(|o| o.part() == Part::Rules) {
         let s = session(handle)?;
         check_writable(&s)?;
         let a = analyze_now(&s, handle, opts, mods_changed)?;
@@ -1108,7 +1036,9 @@ fn apply_ops(
         let known: HashSet<String> = base.iter().map(|o| o.entry.name.to_lowercase()).collect();
         let data_dir = s.profile.instance.data_dir();
         let current = RuleSet::load(&data_dir).map_err(err)?;
-        let sim = sim_rules(&current, ops, actor, Some(id), &known)?;
+        let sim = current
+            .apply(ops, &known, actor, Some(id), now_ms())
+            .map_err(err)?;
         check_groups(&s, &a, opts, &sim.added)?;
         sim.rules.save(&data_dir).map_err(err)?;
         analysis = Some(a);
@@ -1720,14 +1650,9 @@ pub fn backup_restore(
 #[napi(catch_unwind)]
 pub fn mo2_improved_snapshots_offer(handle: u32) -> napi::Result<u32> {
     let s = session(handle)?;
-    let st = store(&s);
-    if st.mo2_improved_offered(&s.profile.profile) {
-        return Ok(0);
-    }
-    Ok(st
-        .mo2_improved_pending(&profile_dir(&s), &s.profile.profile)
-        .map_err(err)?
-        .len() as u32)
+    Ok(store(&s)
+        .mo2_improved_offer(&profile_dir(&s), &s.profile.profile)
+        .map_err(err)? as u32)
 }
 
 #[napi(catch_unwind)]
