@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { type TaskState, startable } from '../../renderer/app/shell/terminal/task-queue';
 import { agentLaunch, agentRunning, agents, setAgent } from '../ai/agents';
 import { claude } from '../ai/agents/claude';
 import { modsToPlace, queueModsToPlace, takeModsToPlace } from '../ai/place-queue';
@@ -95,14 +96,14 @@ function claudeLaunch() {
   const cli = fakeCli('claude');
   const dir = instance('launch');
   equal(agents().selected, 'claude', 'Claude Code is the default');
-  deepStrictEqual(agentLaunch(dir, bridge, null), { command: cli, prompt: null });
+  deepStrictEqual(agentLaunch(dir, bridge, null), { command: cli, task: null });
   deepStrictEqual(agentLaunch(dir, bridge, { task: 'place-new-mods', args: ['A B', "Bob's"] }), {
     command: `${cli} '/place-new-mods "A B" "Bob'\\''s"'`,
-    prompt: `/place-new-mods "A B" "Bob's"`,
+    task: { prompt: `/place-new-mods "A B" "Bob's"`, title: 'Sort in mods: A B +1', changes: true },
   });
   deepStrictEqual(agentLaunch(dir, bridge, { task: 'check-after-update', args: ['1.6.1170'] }), {
     command: `${cli} '/check-after-update 1.6.1170'`,
-    prompt: '/check-after-update 1.6.1170',
+    task: { prompt: '/check-after-update 1.6.1170', title: 'Check game update: 1.6.1170', changes: false },
   });
   ok(existsSync(join(dir, '.claude', 'CLAUDE.md')), 'launch writes the project files');
 }
@@ -130,12 +131,13 @@ function taskFileAgents() {
   const opencodeCli = fakeCli('opencode');
   const call = { task: 'place-new-mods' as const, args: ['A B', "Bob's"] };
   const line = 'Do the task in .striptease/agent-tasks/place-new-mods.md. Arguments: "A B" "Bob\'s"';
+  const info = { prompt: line, title: 'Sort in mods: A B +1', changes: true };
   const quoted = `'Do the task in .striptease/agent-tasks/place-new-mods.md. Arguments: "A B" "Bob'\\''s"'`;
 
   setAgent('codex');
   deepStrictEqual(agentLaunch(dir, bridge, call), {
     command: `${codexCli} -c 'mcp_servers.striptease={command='\\''/opt/bridge'\\'', args=[], env={STRIPTEASE_INSTANCE='\\''${dir}'\\''}}' ${quoted}`,
-    prompt: line,
+    task: info,
   });
   const rules = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
   ok(rules.includes('(`.striptease/agent-tasks/pick-installer-options.md`)'), 'task references name the task file');
@@ -146,14 +148,14 @@ function taskFileAgents() {
   ok(!existsSync(join(dir, '.codex')), 'nothing for Codex outside AGENTS.md and .striptease');
 
   setAgent('gemini');
-  deepStrictEqual(agentLaunch(dir, bridge, call), { command: `${geminiCli} -i ${quoted}`, prompt: line });
+  deepStrictEqual(agentLaunch(dir, bridge, call), { command: `${geminiCli} -i ${quoted}`, task: info });
   const gemini = JSON.parse(readFileSync(join(dir, '.gemini', 'settings.json'), 'utf8')) as { mcpServers: Record<string, unknown> };
   deepStrictEqual(gemini.mcpServers['striptease'], { command: bridge, args: [], env: { STRIPTEASE_INSTANCE: dir } });
   ok(existsSync(join(dir, 'GEMINI.md')));
 
   setAgent('opencode');
-  deepStrictEqual(agentLaunch(dir, bridge, null), { command: opencodeCli, prompt: null });
-  deepStrictEqual(agentLaunch(dir, bridge, call), { command: `${opencodeCli} --prompt ${quoted}`, prompt: line });
+  deepStrictEqual(agentLaunch(dir, bridge, null), { command: opencodeCli, task: null });
+  deepStrictEqual(agentLaunch(dir, bridge, call), { command: `${opencodeCli} --prompt ${quoted}`, task: info });
   const oc = JSON.parse(readFileSync(join(dir, 'opencode.json'), 'utf8')) as { mcp: { servers: Record<string, unknown> } };
   deepStrictEqual(oc.mcp.servers['striptease'], { type: 'local', command: [bridge], environment: { STRIPTEASE_INSTANCE: dir } });
 
@@ -187,12 +189,27 @@ function placeQueue() {
   ok(queueModsToPlace(dir, ['C']), 'a mod after the run started needs a new one');
 }
 
+/** Tasks in terminal tabs: looking side by side, changing one after another. */
+function taskQueue() {
+  const task = (name: string, changes: boolean, state: TaskState = 'queued') => ({ name, changes, state: () => state });
+  const next = (...tasks: ReturnType<typeof task>[]) => startable(tasks).map((t) => t.name);
+  deepStrictEqual(next(task('look', false), task('sort', true), task('label', true)), ['look', 'sort']);
+  deepStrictEqual(next(task('sort', true, 'working'), task('label', true), task('look', false)), ['look'], 'looking overtakes');
+  deepStrictEqual(next(task('sort', true, 'idle'), task('label', true)), ['label'], 'a finished change lets the next one start');
+  deepStrictEqual(
+    next(task('a', false, 'working'), task('b', false, 'working'), task('c', false), task('d', false)),
+    ['c'],
+    'at most three',
+  );
+}
+
 const tests: [string, () => void][] = [
   ['Claude Code project files', claudeFiles],
   ['Claude Code launch', claudeLaunch],
   ['agent selection', selection],
   ['task-file agents', taskFileAgents],
   ['mods to sort in', placeQueue],
+  ['tasks in tabs', taskQueue],
 ];
 let failed = 0;
 for (const [name, run] of tests) {

@@ -1,144 +1,80 @@
-// Terminal panel (PLAN 4.6.8): the user's shell in the instance folder, where they run
-// their own AI CLI. xterm.js is loaded lazily, so it costs nothing until first opened.
+// Terminal panel (PLAN 4.6.8): a bar, the tabs (shell/terminal-tabs.ts) with a terminal each
+// (terminal-view), and the window they can be moved to.
 import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
-  afterNextRender,
-  computed,
   ElementRef,
   Injector,
+  afterNextRender,
+  computed,
   effect,
   inject,
   input,
   signal,
   untracked,
   viewChild,
+  viewChildren,
 } from '@angular/core';
 
-import type { Terminal } from '@xterm/xterm';
-import type { FitAddon } from '@xterm/addon-fit';
+import { Trpc } from '../../shell/services';
+import { type TerminalTab, TerminalTabs } from '../../shell/terminal/terminal-tabs';
+import { Workspace } from '../../shell/workspace';
+import { TerminalView } from '../terminal-view/terminal-view';
+import { openTerminalWindow } from './terminal-window';
 
 const HEIGHT_KEY = 'striptease.terminalHeight';
 const MIN_HEIGHT = 120;
 
-import { TerminalService, Trpc } from '../../shell/services';
-import { Workspace } from '../../shell/workspace';
-import { copyFromTerminal } from './terminal-clipboard';
-import { openTerminalWindow, switchWindow } from './terminal-window';
+const STATE_TEXT = {
+  queued: 'waits for its turn',
+  working: 'working',
+  idle: 'finished, or waiting for you',
+};
 
 @Component({
   selector: 'st-terminal-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [TerminalView],
   host: { '[style.height.px]': 'docked() ? height() : null', '[class.closed]': '!docked()' },
   templateUrl: './terminal-panel.html',
   styleUrl: './terminal-panel.css',
 })
 export class TerminalPanel {
   readonly ws = inject(Workspace);
-  private readonly terminals = inject(TerminalService);
+  readonly tabs = inject(TerminalTabs);
   private readonly trpc = inject(Trpc).client;
   readonly cwd = input.required<string>();
   private readonly injector = inject(Injector);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
-  private readonly host = viewChild.required<ElementRef<HTMLDivElement>>('host');
-
-  readonly exited = signal(false);
-  readonly open = this.ws.terminalOpen;
+  /** Tabs and terminals: what moves to the detached window. */
+  private readonly content = viewChild.required<ElementRef<HTMLDivElement>>('content');
   private readonly bar = viewChild.required<ElementRef<HTMLDivElement>>('bar');
+  private readonly views = viewChildren(TerminalView);
+  private readonly activeView = computed(() => this.views().find((v) => v.tab() === this.tabs.active()));
+
+  readonly stateText = STATE_TEXT;
+  /** A lone shell needs no tab. */
+  readonly showTabs = computed(() => this.tabs.tabs().some((t) => t.task));
 
   /** The terminal is in a window of its own; the panel keeps only its bar. */
   readonly detached = signal(false);
   /** The terminal shows in the panel. */
-  readonly docked = computed(() => this.open() && !this.detached());
+  readonly docked = computed(() => this.tabs.open() && !this.detached());
   private window: Window | null = null;
-
-  /** Shows or hides the panel; a detached terminal comes to the front instead. */
-  toggle() {
-    if (this.detached()) this.focus();
-    else this.open.update((o) => !o);
-  }
-
-  /** Moves the terminal, with everything running in it, to a window of its own. */
-  detach() {
-    if (this.detached()) return;
-    const panel = this.element.nativeElement;
-    const host = this.host().nativeElement;
-    this.window = openTerminalWindow(`Terminal – ${this.cwd()}`, host, () => {
-      panel.append(host);
-      this.window = null;
-      this.detached.set(false);
-      this.moved();
-    });
-    if (!this.window) return;
-    this.detached.set(true);
-    this.open.set(true);
-    this.moved();
-  }
-
-  /** Closes the terminal's window, which brings the terminal back to the panel. */
-  dock() {
-    this.window?.close();
-  }
-
-  /** After the terminal changed windows: xterm and the size observer belong to a window. */
-  private moved() {
-    const host = this.host().nativeElement;
-    if (this.term) switchWindow(this.term, host);
-    this.watchSize();
-    // Rendered first: a panel that is still collapsed cannot take the focus.
-    afterNextRender(() => this.focus(), { injector: this.injector });
-  }
-
-  private watchSize() {
-    const host = this.host().nativeElement;
-    this.size?.disconnect();
-    this.size = new (host.ownerDocument.defaultView ?? window).ResizeObserver(() => this.fit?.fit());
-    this.size.observe(host);
-  }
-
-  private focus() {
-    if (this.window) void this.trpc.focusTerminalWindow.mutate();
-    this.term?.focus();
-  }
 
   /** Height set by dragging the top edge (`null`: the default share of the window). */
   readonly height = signal<number | null>(loadHeight());
-  private term?: Terminal;
-  private fit?: FitAddon;
-  private size?: ResizeObserver;
-  private id?: number;
-  private unlisten?: () => void;
-  private lastSeq = 0;
-  private starting?: Promise<void>;
 
   constructor() {
     // A click anywhere on the bar toggles (its buttons stop their clicks).
     afterNextRender(() => this.bar().nativeElement.addEventListener('click', () => this.toggle()));
-    // The bar is always there; the shell starts when the terminal is first opened.
     effect(() => {
-      const req = this.ws.terminalRequest();
-      if (!this.open()) return;
-      untracked(() => {
-        void this.ensure().then(async () => {
-          if (req && req.seq !== this.lastSeq) {
-            this.lastSeq = req.seq;
-            const t = await this.terminals.ready;
-            if (req.command !== undefined && this.id !== undefined && (await t.agentRunning(this.id))) {
-              // The AI CLI is open: the task goes to its prompt (Enter separately, so it
-              // is not taken as part of a paste).
-              if (req.prompt) {
-                await this.send(req.prompt);
-                await new Promise((r) => setTimeout(r, 150));
-                await this.send('\r');
-              }
-            } else if (req.command) await this.send(req.command + '\r');
-          }
-          this.focus();
-        });
-      });
+      this.tabs.focusSeq();
+      if (this.tabs.open()) untracked(() => this.focusRendered());
+      // The last tab was closed: its window goes too.
+      else untracked(() => this.dock());
     });
-    afterNextRender(() => this.watchSize());
     // Dialogs leave the open terminal free (the overlay ends above it; styles.css), so
     // the user can work with the AI CLI in it while an installer stays open.
     const root = document.documentElement.style;
@@ -148,82 +84,59 @@ export class TerminalPanel {
       panel.disconnect();
       root.removeProperty('--st-terminal-h');
       this.window?.close();
-      this.size?.disconnect();
-      void this.kill();
-      this.term?.dispose();
     });
   }
 
-  private ensure(): Promise<void> {
-    this.starting ??= this.start();
-    return this.starting;
+  /** Shows or hides the panel; a detached terminal comes to the front instead. */
+  toggle() {
+    if (this.docked()) this.tabs.open.set(false);
+    else this.tabs.reopen();
   }
 
-  private async start() {
-    const [{ Terminal }, { FitAddon }, { WebLinksAddon }] = await Promise.all([
-      import('@xterm/xterm'),
-      import('@xterm/addon-fit'),
-      import('@xterm/addon-web-links'),
-    ]);
-    const style = getComputedStyle(document.documentElement);
-    this.term = new Terminal({
-      fontFamily: style.getPropertyValue('--st-font-mono') || 'monospace',
-      fontSize: 13,
-      cursorBlink: true,
-      scrollback: 5000,
-      theme: { background: '#0e0f12' },
-      // OSC 8 links (AI CLIs print them) open in the system browser, not in a new
-      // Electron window and without xterm's confirm dialog.
-      linkHandler: { activate: (_event, uri) => this.openLink(uri), allowNonHttpProtocols: false },
+  /** Moves the terminals, with everything running in them, to a window of their own. */
+  detach() {
+    if (this.detached()) return;
+    if (!this.tabs.open()) this.tabs.reopen();
+    const panel = this.element.nativeElement;
+    const content = this.content().nativeElement;
+    this.window = openTerminalWindow(`Terminal – ${this.cwd()}`, content, () => {
+      panel.append(content);
+      this.window = null;
+      this.detached.set(false);
+      this.moved();
     });
-    this.fit = new FitAddon();
-    this.term.loadAddon(this.fit);
-    this.term.loadAddon(new WebLinksAddon((_event, uri) => this.openLink(uri)));
-    copyFromTerminal(this.term, this.host().nativeElement, (text) => void this.trpc.copyText.mutate(text));
-    this.term.open(this.host().nativeElement);
-    this.fit.fit();
-    this.term.onData((d) => void this.send(d));
-    this.term.onResize(({ cols, rows }) => {
-      if (this.id !== undefined) void this.terminals.ready.then((t) => t.resize(this.id!, cols, rows));
-    });
-    await this.spawn();
-    this.term.focus();
+    if (!this.window) return;
+    this.detached.set(true);
+    this.moved();
   }
 
-  private async spawn() {
-    const t = await this.terminals.ready;
-    const term = this.term!;
-    this.exited.set(false);
-    const id = await t.open(this.cwd(), term.cols, term.rows);
-    this.id = id;
-    this.unlisten?.();
-    this.unlisten = this.terminals.listen(id, (ev) => {
-      if (ev.kind === 'data' && ev.data) term.write(ev.data);
-      if (ev.kind === 'exit') {
-        term.write(`\r\n[process exited with code ${ev.exitCode ?? '?'}]\r\n`);
-        this.exited.set(true);
-        this.id = undefined;
-      }
-    });
+  /** Closes the terminal's window, which brings the terminals back to the panel. */
+  dock() {
+    this.window?.close();
   }
 
-  async restart() {
-    await this.spawn();
-    this.focus();
+  close(tab: TerminalTab) {
+    this.tabs.close(tab, (question) => (this.window ?? window).confirm(question));
   }
 
-  private async send(data: string) {
-    if (this.id === undefined) return;
-    await (await this.terminals.ready).write(this.id, data);
+  restart() {
+    void this.activeView()?.restart();
   }
 
-  private async kill() {
-    this.unlisten?.();
-    if (this.id !== undefined) await (await this.terminals.ready).kill(this.id);
+  private moved() {
+    for (const v of this.views()) v.moved();
+    this.focusRendered();
   }
 
-  private openLink(uri: string) {
-    void this.trpc.openLink.mutate(uri).catch(() => undefined);
+  /** Rendered first: a new tab, or one in a collapsed panel, cannot take the focus. */
+  private focusRendered() {
+    afterNextRender(
+      () => {
+        if (this.window) void this.trpc.focusTerminalWindow.mutate();
+        this.activeView()?.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   startResize(down: PointerEvent) {

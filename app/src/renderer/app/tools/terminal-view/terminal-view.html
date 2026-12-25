@@ -1,0 +1,7 @@
+<div class="term" #host></div>
+@if (tab().queued()) {
+  <div class="waiting">
+    <span>Waits for {{ waitsFor() }} to finish, then starts by itself.</span>
+    <button class="st-button" type="button" (click)="tab().start()">Start now</button>
+  </div>
+}

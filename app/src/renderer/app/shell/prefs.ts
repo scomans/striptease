@@ -16,6 +16,7 @@ export class Prefs {
   readonly hideIdleUpdates = computed(() => this.ui().hideIdleUpdates ?? false);
   readonly hideIdleChanges = computed(() => this.ui().hideIdleChanges ?? false);
   readonly overwriteWarning = computed(() => this.ui().overwriteWarning ?? true);
+  readonly taskTabs = computed(() => this.ui().taskTabs ?? true);
 
   constructor() {
     this.loaded = this.trpc.settings.get

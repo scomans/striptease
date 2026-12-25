@@ -47,6 +47,8 @@ export interface UiPrefs {
   hideIdleChanges?: boolean;
   /** Warn when the overwrite folder has files (Overview and before starting the game). */
   overwriteWarning?: boolean;
+  /** Every task for the AI CLI gets a terminal tab (default); off: all go into one chat. */
+  taskTabs?: boolean;
   modColumns?: ColumnPref[];
   menus?: Record<string, MenuPref>;
   /** Action id → key combination (e.g. `Ctrl+Shift+G`; `''` = none). */

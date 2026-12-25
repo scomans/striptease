@@ -3,7 +3,7 @@
 }
 <!-- The whole bar opens and closes the terminal (see the constructor); the button is
      its keyboard access. -->
-<div #bar class="bar" [title]="detached() ? 'Bring the terminal window to the front' : open() ? 'Hide terminal' : 'Show terminal'">
+<div #bar class="bar" [title]="detached() ? 'Bring the terminal window to the front' : tabs.open() ? 'Hide terminal' : 'Show terminal'">
   <button class="toggle" type="button" [attr.aria-expanded]="docked()" (click)="$event.stopPropagation(); toggle()">
     <span class="st-icon" style="--icon: var(--st-icon-terminal)" aria-hidden="true"></span>
     <strong>Terminal</strong>
@@ -16,7 +16,7 @@
       <button class="st-button" (click)="$event.stopPropagation(); openInstallPage(cli.installUrl)">Installation guide</button>
     }
   }
-  @if (exited()) {
+  @if (tabs.active()?.exited()) {
     <button class="st-button" (click)="$event.stopPropagation(); restart()">New shell</button>
   }
   <button
@@ -48,4 +48,30 @@
     </button>
   }
 </div>
-<div class="term" #host></div>
+<div class="content" #content>
+  @if (showTabs()) {
+    <div class="tabs" role="tablist" aria-label="Terminals">
+      @for (t of tabs.tabs(); track t) {
+        <div class="tab" [class.active]="t === tabs.active()" (auxclick)="$event.button === 1 && close(t)">
+          <button
+            class="name"
+            type="button"
+            role="tab"
+            [attr.aria-selected]="t === tabs.active()"
+            [title]="t.title + ' – ' + stateText[t.state()]"
+            (click)="tabs.show(t)"
+          >
+            <span class="dot" [class]="t.state()"></span>
+            <span class="text">{{ t.title }}</span>
+          </button>
+          <button class="end" type="button" [attr.aria-label]="'Close ' + t.title" title="Close" (click)="close(t)">×</button>
+        </div>
+      }
+    </div>
+  }
+  <div class="views">
+    @for (t of tabs.tabs(); track t) {
+      <st-terminal-view [tab]="t" [cwd]="cwd()" [style.visibility]="t === tabs.active() ? null : 'hidden'" />
+    }
+  </div>
+</div>

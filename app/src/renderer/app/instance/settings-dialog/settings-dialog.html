@@ -122,6 +122,22 @@
               <span class="muted">Looking for installed CLIs…</span>
             }
           </div>
+          <div class="field">
+            <span class="label">Tasks</span>
+            <label>
+              <input type="radio" name="task-tabs" [checked]="prefs.taskTabs()" (change)="prefs.update({ taskTabs: true })" />
+              A terminal tab for each task
+            </label>
+            <span class="muted hint"
+              >Every AI button starts a fresh {{ ws.agentName() }}. Tasks that only look run side by side (up to three), tasks that change
+              something run one after another.</span
+            >
+            <label>
+              <input type="radio" name="task-tabs" [checked]="!prefs.taskTabs()" (change)="prefs.update({ taskTabs: false })" />
+              One chat for everything
+            </label>
+            <span class="muted hint">Every AI button types its task into the same chat, which remembers the earlier ones.</span>
+          </div>
           <ul class="how">
             <li>
               <strong>Your own CLI.</strong> It runs in the terminal panel in the instance folder, with your login and your subscription.

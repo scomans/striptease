@@ -32,6 +32,7 @@ import { Nexus } from './downloads/nexus-service';
 import { TerminalPanel } from './tools/terminal-panel/terminal-panel';
 import { PAGES, Pages, START_PAGE } from './shell/pages';
 import { SelftestProbe } from './shell/selftest-probe';
+import { TerminalTabs } from './shell/terminal/terminal-tabs';
 import { Workspace } from './shell/workspace';
 
 @Component({
@@ -48,6 +49,7 @@ export class App {
   private readonly dialogs = inject(Dialogs);
 
   readonly ws = inject(Workspace);
+  private readonly terminals = inject(TerminalTabs);
   readonly pages = inject(Pages);
   private readonly probe = inject(SelftestProbe);
   readonly prefs = inject(Prefs);
@@ -370,7 +372,7 @@ export class App {
     const s = this.session();
     this.session.set(null);
     this.ws.reset();
-    this.ws.terminalOpen.set(false);
+    this.terminals.closeAll();
     if (s) (await this.backend.ready).closeSession(s.handle);
   }
 

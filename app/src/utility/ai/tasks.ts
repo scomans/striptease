@@ -4,10 +4,14 @@
 //
 // Other tasks are referenced as `{{task:<id>}}`; each adapter renders the reference.
 // `$ARGUMENTS` stands for the arguments the user (or the app) passes with a task.
-import type { TaskId } from '../../shared/backend-api';
+import type { AgentTaskInfo, TaskCall, TaskId } from '../../shared/backend-api';
 
 export interface AgentTask {
   id: TaskId;
+  /** A few words, for the task's terminal tab. */
+  title: string;
+  /** Proposes changes to the setup: such tasks run one after another. */
+  changes?: boolean;
   /** One line: what the task does. */
   description: string;
   /** How to write the arguments, if the task takes any. */
@@ -21,6 +25,7 @@ export interface AgentTask {
 export const TASKS: readonly AgentTask[] = [
   {
     id: 'check-after-update',
+    title: 'Check game update',
     description: 'Check which mods break after a Skyrim update',
     argumentHint: '[game version, default: the next update]',
     body: `Check this instance for a Skyrim update. Target version: $ARGUMENTS (if empty: the
@@ -41,6 +46,7 @@ Finish with a short list: "breaks now", "breaks after the update", "should survi
   },
   {
     id: 'check-load-order',
+    title: 'Check load order',
     description: 'Check plugins and load order for problems',
     body: `Check the plugins of this instance.
 
@@ -56,6 +62,8 @@ propose the fixes that can be made as a change set (\`{{task:sort-plugins}}\`).
   },
   {
     id: 'sort-plugins',
+    title: 'Sort plugins',
+    changes: true,
     description: 'Sort plugins - LOOT rules with reasons for what LOOT does not know',
     body: `Review the plugin load order of this instance and fix what LOOT gets wrong.
 
@@ -76,6 +84,8 @@ Extra instructions from the user (may be empty): $ARGUMENTS
   },
   {
     id: 'sort-mods',
+    title: 'Sort mods',
+    changes: true,
     description: "Sort mod priority - which mod's files should win",
     argumentHint: '[mod or separator to focus on]',
     body: `Review the mod priority (file conflicts) of this instance. Focus: $ARGUMENTS (if empty:
@@ -93,6 +103,8 @@ the mods with the most conflicts).
   },
   {
     id: 'place-new-mods',
+    title: 'Sort in mods',
+    changes: true,
     description: 'Sort mods into the mod list and check what they replace or clash with',
     argumentHint: '[mod names, each in double quotes; empty for the ones waiting in the app]',
     argList: true,
@@ -148,6 +160,7 @@ longer installed is left out.
   },
   {
     id: 'review-install-options',
+    title: 'Review install options',
     description: 'Review installation options (FOMOD) after installing or removing mods',
     body: `Some installed mods' FOMOD installers would now offer other options because of other
 mods (for example a patch for a newly installed mod).
@@ -162,6 +175,7 @@ mods (for example a patch for a newly installed mod).
   },
   {
     id: 'pick-installer-options',
+    title: 'Installer options',
     description: 'Suggest FOMOD installer options for updates that wait for them, or for one archive',
     argumentHint: '[change set id, mod name, or mod name with archive; empty for all]',
     body: `Updates that applied change sets could not install because their FOMOD installer needs
@@ -191,6 +205,8 @@ reinstall it), suggest for that one only, even if it is not a pending update.
   },
   {
     id: 'update-mods',
+    title: 'Plan updates',
+    changes: true,
     description: 'Plan mod updates from Nexus - assess risks, propose safe updates',
     argumentHint: '[mod name, or empty for all]',
     body: `Plan updates for this instance. Scope: $ARGUMENTS (if empty: every mod with an update).
@@ -214,6 +230,7 @@ reinstall it), suggest for that one only, even if it is not a pending update.
   },
   {
     id: 'explain-mod',
+    title: 'Explain mod',
     description: 'Explain a mod - what it does and how it fits in',
     argumentHint: '<mod name>',
     body: `Explain the mod "$ARGUMENTS" in this instance: \`mod_details\` (version, notes, conflicts,
@@ -227,6 +244,7 @@ save a short one with \`save_mod_summary\`.
   },
   {
     id: 'summarize-mods',
+    title: 'Summarize mods',
     description: 'Write short "what is this mod for" summaries for mods that have none',
     argumentHint: '[text filter]',
     body: `Write summaries for mods that have none (or an outdated one):
@@ -245,6 +263,8 @@ save a short one with \`save_mod_summary\`.
   },
   {
     id: 'clean-plugins',
+    title: 'Clean plugins',
+    changes: true,
     description: 'Clean dirty plugins with xEdit (Quick Auto Clean), one by one',
     body: `Find plugins LOOT reports as dirty (\`loot_messages\`, the \`dirty\` entries; \`list_plugins\`
 with mode \`loot\`). Leave out the game's own masters unless LOOT's cleaning info names them
@@ -260,6 +280,7 @@ and list what is still dirty. Every run can be reverted in the app (Tools page).
   },
   {
     id: 'analyze-crash',
+    title: 'Analyze crash',
     description: 'Look at the newest crash log and find likely causes',
     argumentHint: '[crash log name]',
     body: `Summarize the crash log $ARGUMENTS (default: the newest) with \`crash_log_summary\`. For the
@@ -273,6 +294,7 @@ reorder) as a change set only after asking.
   },
   {
     id: 'analyze-freeze',
+    title: 'Analyze freeze',
     description: 'The game hung without a crash log: find what it was doing last',
     body: `Run \`freeze_report\`. If it names a crash log of the same session, it was a crash: continue
 as for crashes (\`crash_log_summary\`). Otherwise look at the SKSE logs written last (their
@@ -286,6 +308,8 @@ after asking.
   },
   {
     id: 'label-mods',
+    title: 'Label mods',
+    changes: true,
     description: 'Suggest categories and tags for mods that have none',
     argumentHint: '["mod name" ...] or [text filter]',
     argList: true,
@@ -309,6 +333,7 @@ a text filter, or is empty (then all unlabelled mods):
   },
   {
     id: 'explain-log',
+    title: 'Explain log',
     description: 'Explain an SKSE plugin log - what the errors and warnings mean',
     argumentHint: '<log name>',
     body: `Explain the log "$ARGUMENTS". Find it with \`skse_logs\` (it names the mod the log belongs
@@ -396,6 +421,13 @@ export function taskById(id: TaskId): AgentTask {
   const t = TASKS.find((x) => x.id === id);
   if (!t) throw new Error(`unknown task: ${id}`);
   return t;
+}
+
+/** What the app shows of a task and how it schedules it (`prompt`: see `AgentTaskInfo`). */
+export function taskInfo(call: TaskCall, prompt: string): AgentTaskInfo {
+  const { title, changes = false } = taskById(call.task);
+  const [first, ...more] = call.args ?? [];
+  return { prompt, title: first ? `${title}: ${first}${more.length ? ` +${more.length}` : ''}` : title, changes };
 }
 
 /** `text` with every `{{task:<id>}}` replaced by `ref(id)`. */

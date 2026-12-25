@@ -1,9 +1,10 @@
 // State of the opened profile shared by the pages: session, analysis summary, and
-// requests to the terminal panel (run a command in it).
+// the tasks handed to the AI CLI in the terminal.
 import { Injectable, computed, inject, signal } from '@angular/core';
 
 import type {
   AgentId,
+  AgentLaunch,
   AgentStatus,
   Agents,
   AiState,
@@ -16,28 +17,21 @@ import type {
   WriteStatus,
 } from '../../../shared/backend-api';
 import { Pages } from './pages';
+import { Prefs } from './prefs';
 import { Backend } from './services';
-
-/** A command for the terminal panel; `seq` makes repeated requests distinct. */
-export interface TerminalRequest {
-  seq: number;
-  /** Typed into the shell: the command line that starts the AI CLI. */
-  command?: string;
-  /** With the AI CLI already running in the terminal: typed into it instead (if any). */
-  prompt?: string;
-}
+import { type TerminalInput, TerminalTabs } from './terminal/terminal-tabs';
 
 @Injectable({ providedIn: 'root' })
 export class Workspace {
   private readonly backend = inject(Backend);
   private readonly pages = inject(Pages);
+  private readonly prefs = inject(Prefs);
+  private readonly terminals = inject(TerminalTabs);
 
   readonly session = signal<OpenResult | null>(null);
   readonly analysis = signal<AnalysisSummary | null>(null);
   readonly analyzing = signal(false);
   readonly analysisError = signal('');
-  readonly terminalOpen = signal(false);
-  readonly terminalRequest = signal<TerminalRequest | null>(null);
   /** The AI CLIs and the selected one (PLAN 4.6.8); null until first loaded. */
   readonly agents = signal<Agents | null>(null);
   /** The selected AI CLI. */
@@ -59,7 +53,6 @@ export class Workspace {
   readonly executablesSeq = signal(0);
   /** Increases when a tool run was started from another page (the Tools page reloads). */
   readonly toolSeq = signal(0);
-  private seq = 0;
   private aiLoop = 0;
   private analyzeTimer?: ReturnType<typeof setTimeout>;
   private statusTimer?: ReturnType<typeof setInterval>;
@@ -215,7 +208,8 @@ export class Workspace {
    * plain shell.
    */
   async runInTerminal(task?: TaskCall | null): Promise<void> {
-    await this.openTerminal(task, true);
+    if (task) await this.runTask(task, 'once');
+    else if (this.session()) this.terminals.chat(task === null ? await this.launch(null) : undefined);
   }
 
   /**
@@ -226,7 +220,7 @@ export class Workspace {
     const s = this.session();
     if (!s || !names.length) return;
     const handOver = await (await this.backend.ready).queueModsToPlace(s.instanceDir, names);
-    await this.openTerminal({ task: 'place-new-mods' }, handOver);
+    await this.runTask({ task: 'place-new-mods' }, handOver ? 'anew' : 'waiting');
   }
 
   /** Forgets the mods waiting to be sorted in. */
@@ -235,19 +229,25 @@ export class Workspace {
     if (s) await (await this.backend.ready).clearModsToPlace(s.instanceDir);
   }
 
-  /** `prompt`: whether an AI CLI that already runs gets the task typed in. */
-  private async openTerminal(task: TaskCall | null | undefined, prompt: boolean): Promise<void> {
+  /**
+   * Hands a task to the AI CLI: in a tab of its own, or in the one chat (settings).
+   * `once`: not again while the same task waits or works; `anew`: in any case; `waiting`:
+   * it was handed over before, so only a CLI that is gone needs it again.
+   */
+  private async runTask(call: TaskCall, how: 'once' | 'anew' | 'waiting'): Promise<void> {
+    const launch = await this.launch(call);
+    if (launch?.task && this.prefs.taskTabs()) this.terminals.run(launch.task, launch.command, how === 'anew');
+    else if (this.session()) this.terminals.chat(launch && { ...launch, prompt: how === 'waiting' ? null : launch.prompt });
+  }
+
+  /** How to start the selected AI CLI; `undefined` when it is not installed. */
+  private async launch(call: TaskCall | null): Promise<(TerminalInput & Pick<AgentLaunch, 'task'>) | undefined> {
     const s = this.session();
-    if (!s) return;
-    let launch: { command?: string; prompt?: string } = {};
-    if (task !== undefined) {
-      const backend = await this.backend.ready;
-      const [agents, started] = await Promise.all([backend.agents(), backend.agentLaunch(s.instanceDir, task)]);
-      this.agents.set(agents);
-      if (started) launch = { command: started.command, prompt: (prompt && started.prompt) || undefined };
-    }
-    this.terminalOpen.set(true);
-    this.terminalRequest.set({ seq: ++this.seq, ...launch });
+    if (!s) return undefined;
+    const backend = await this.backend.ready;
+    const [agents, launch] = await Promise.all([backend.agents(), backend.agentLaunch(s.instanceDir, call)]);
+    this.agents.set(agents);
+    return launch ? { ...launch, prompt: launch.task?.prompt ?? null } : undefined;
   }
 
   reset(): void {

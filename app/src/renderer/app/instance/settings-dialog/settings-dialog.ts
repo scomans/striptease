@@ -8,6 +8,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signa
 
 import { InterfaceSettings } from '../interface-settings/interface-settings';
 import { Nexus } from '../../downloads/nexus-service';
+import { Prefs } from '../../shell/prefs';
 import { Backend, Themes, Trpc } from '../../shell/services';
 import { Workspace } from '../../shell/workspace';
 
@@ -48,6 +49,7 @@ export class SettingsDialog {
   private readonly trpc = inject(Trpc).client;
   private readonly backend = inject(Backend);
   readonly ws = inject(Workspace);
+  readonly prefs = inject(Prefs);
   readonly accents = ACCENTS;
 
   /** The setup goals of the open instance (saved shortly after typing stops). */

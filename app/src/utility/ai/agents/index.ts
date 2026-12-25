@@ -2,6 +2,7 @@
 import type { AgentId, AgentLaunch, AgentStatus, Agents, TaskCall } from '../../../shared/backend-api';
 import { writeProjectFiles } from '../project-files';
 import { readAiSettings, updateAiSettings } from '../settings';
+import { taskInfo } from '../tasks';
 import { claude } from './claude';
 import { codex } from './codex';
 import { gemini } from './gemini';
@@ -41,7 +42,7 @@ export function agentLaunch(instanceDir: string, bridge: string | null, task: Ta
   if (!cli) return null;
   const ctx = { instanceDir, bridge };
   writeProjectFiles(instanceDir, agent.projectFiles(ctx));
-  return { command: agent.launch(cli, task, ctx), prompt: task && agent.prompt(task) };
+  return { command: agent.launch(cli, task, ctx), task: task && taskInfo(task, agent.prompt(task)) };
 }
 
 /** Whether the selected agent is the foreground process (its command line `argv`). */

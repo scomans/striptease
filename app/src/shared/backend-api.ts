@@ -452,8 +452,18 @@ export interface TaskCall {
 export interface AgentLaunch {
   /** Shell command line that starts the CLI, with the task if there is one. */
   command: string;
-  /** What to type into a CLI that already runs; null without a task. */
-  prompt: string | null;
+  /** Null without a task. */
+  task: AgentTaskInfo | null;
+}
+
+/** A task handed to the AI CLI, as the terminal shows and schedules it. */
+export interface AgentTaskInfo {
+  /** What to type into a CLI that already runs. */
+  prompt: string;
+  /** 'Explain mod: SkyUI' */
+  title: string;
+  /** Proposes changes to the setup: not at the same time as another such task. */
+  changes: boolean;
 }
 
 export interface McpInfo {

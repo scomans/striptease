@@ -1,0 +1,22 @@
+/* All tabs keep the full size, also hidden ones: programs in them then draw for it. */
+:host {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.term {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0 0 8px;
+}
+.waiting {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--st-space-3);
+  /* On the terminal's background, which is dark in every theme. */
+  color: #c8cad0;
+}
