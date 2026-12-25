@@ -105,12 +105,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # One checksum file for every asset, in the format `sha256sum -c` reads.
-      - name: Write SHA256SUMS
-        working-directory: dist
-        run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
-      # Plus one next to each installer (<installer>.sha256, same format). Runs after SHA256SUMS so
-      # that file does not list these.
+      # A checksum file next to each installer (<installer>.sha256), in the format `sha256sum -c` reads.
       - name: Write a .sha256 file per installer
         working-directory: dist
         run: |
