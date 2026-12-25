@@ -9,9 +9,9 @@
         <span class="kind">Moved ({{ d.moved.length }})</span>
         <ul>
           @for (m of d.moved.slice(0, shown); track m.name) {
-            <li>
+            <li class="move" (mouseenter)="hoverStart($event, m)" (mouseleave)="hover.set(null)">
               <span class="mono">{{ m.name }}</span>
-              <span class="muted" [title]="'Position ' + (m.from + 1) + ' → ' + (m.to + 1)">{{ moveText(m) }}</span>
+              <span class="muted" [title]="m.around ? '' : 'Position ' + m.from + ' → ' + m.to">{{ moveText(m) }}</span>
             </li>
           }
           @if (d.moved.length > shown) {
@@ -34,4 +34,7 @@
       </div>
     }
   </div>
+}
+@if (hover(); as h) {
+  <st-move-preview [move]="h.move" [moved]="d.moved" [style.left.px]="h.left" [style.top.px]="h.top" [style.bottom.px]="h.bottom" />
 }

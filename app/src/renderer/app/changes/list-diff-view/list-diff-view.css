@@ -26,6 +26,9 @@ li {
   display: flex;
   gap: var(--st-space-2);
 }
+.move:hover {
+  background: var(--st-color-row-hover);
+}
 .small {
   margin: 0;
   font-size: var(--st-font-size-small);

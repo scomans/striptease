@@ -1,9 +1,9 @@
 // Text of change sets: operation summaries, list moves and times.
 import type { ChangeOp, ListMove } from '../../../shared/backend-api';
 
-/** Where a moved entry was and goes: its separator path, else (plugins) its position. */
+/** Where a moved entry was and goes: its separator path, else (plugins) its number in the list. */
 export function moveText(m: ListMove): string {
-  const pos = `${m.from + 1} → ${m.to + 1}`;
+  const pos = `${m.from} → ${m.to}`;
   if (!m.fromPath || !m.toPath) return pos;
   const from = pathText(m.fromPath);
   const to = pathText(m.toPath);

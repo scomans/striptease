@@ -33,6 +33,22 @@ pub struct Lists {
     pub plugins: Option<Vec<Item>>,
 }
 
+/// Rows of the new list shown on each side of a moved entry.
+const AROUND: usize = 2;
+
+/// A row of the new list near a moved entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Row {
+    pub name: String,
+    /// Index in the new list.
+    pub index: u32,
+    pub active: bool,
+    /// Enclosing separators, like [`Moved::to_path`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<Vec<String>>,
+}
+
 /// An entry whose position relative to the others changed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +58,9 @@ pub struct Moved {
     pub from: u32,
     /// Index in the new list.
     pub to: u32,
+    /// The new list around `to`: the entry itself and up to two rows on each side.
+    #[serde(default)]
+    pub around: Vec<Row>,
     /// Enclosing separators at the old position, outermost first (empty = top level).
     /// `None` for lists without nesting (plugins).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,6 +109,9 @@ impl ListDiff {
         for m in &mut self.moved {
             m.from_path = old.get(m.from as usize).cloned();
             m.to_path = new.get(m.to as usize).cloned();
+            for row in &mut m.around {
+                row.path = new.get(row.index as usize).cloned();
+            }
         }
     }
 }
@@ -135,12 +157,23 @@ pub fn diff(old: &[Item], new: &[Item], names: Names) -> ListDiff {
         .filter_map(|(j, it)| old_pos.get(&names.key(&it.name)).map(|&i| (j, i)))
         .collect();
     let keep = lis(&common.iter().map(|&(_, i)| i).collect::<Vec<_>>());
+    let around = |j: usize| {
+        (j.saturating_sub(AROUND)..new.len().min(j + AROUND + 1))
+            .map(|n| Row {
+                name: new[n].name.clone(),
+                index: n as u32,
+                active: new[n].active,
+                path: None,
+            })
+            .collect()
+    };
     for (k, &(j, i)) in common.iter().enumerate() {
         if !keep[k] {
             out.moved.push(Moved {
                 name: new[j].name.clone(),
                 from: i as u32,
                 to: j as u32,
+                around: around(j),
                 from_path: None,
                 to_path: None,
             });
@@ -268,6 +301,15 @@ mod tests {
             .collect()
     }
 
+    fn row(name: &str, index: u32, active: bool) -> Row {
+        Row {
+            name: name.into(),
+            index,
+            active,
+            path: None,
+        }
+    }
+
     #[test]
     fn diff_reports_minimal_moves_and_states() {
         let old = items("A B C D E");
@@ -279,6 +321,13 @@ mod tests {
                 name: "B".into(),
                 from: 1,
                 to: 3,
+                around: vec![
+                    row("C", 1, true),
+                    row("D", 2, true),
+                    row("B", 3, true),
+                    row("E", 4, false),
+                    row("F", 5, true),
+                ],
                 from_path: None,
                 to_path: None,
             }]
@@ -287,15 +336,28 @@ mod tests {
         let path = |p: &str| p.split_whitespace().map(str::to_string).collect::<Vec<_>>();
         located.locate_moves(
             &[vec![], path("Old"), vec![], vec![], vec![]],
-            &[vec![], vec![], vec![], path("New Sub"), vec![]],
+            &[vec![], vec![], path("New"), path("New Sub"), vec![]],
         );
         assert_eq!(located.moved[0].from_path, Some(path("Old")));
         assert_eq!(located.moved[0].to_path, Some(path("New Sub")));
+        assert_eq!(located.moved[0].around[1].path, Some(path("New")));
         assert_eq!(d.disabled, ["E"]);
         assert_eq!(d.added, ["F"]);
         assert!(d.removed.is_empty());
         assert_eq!(d.size(), 3);
         assert!(diff(&old, &old, Names::Exact).is_empty());
+    }
+
+    #[test]
+    fn rows_around_a_move_end_with_the_list() {
+        let around = |old: &str, new: &str| -> Vec<String> {
+            let d = diff(&items(old), &items(new), Names::Exact);
+            assert_eq!(d.moved.len(), 1);
+            d.moved[0].around.iter().map(|r| r.name.clone()).collect()
+        };
+        assert_eq!(around("A B C X", "X A B C"), ["X", "A", "B"]);
+        assert_eq!(around("X A B C", "A B C X"), ["B", "C", "X"]);
+        assert_eq!(around("A X B C D", "A B C X D"), ["B", "C", "X", "D"]);
     }
 
     #[test]

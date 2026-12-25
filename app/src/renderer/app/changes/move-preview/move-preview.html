@@ -1,0 +1,26 @@
+@for (r of rows(); track r.index) {
+  <div
+    class="cols"
+    [class.alt]="r.index % 2"
+    [class.sep]="r.separator"
+    [class.disabled]="!r.separator && !r.active"
+    [class.moved]="r.from !== undefined"
+    [class.current]="r.index === move().to"
+  >
+    <span class="c-check">
+      @if (!r.separator) {
+        <input type="checkbox" tabindex="-1" [checked]="r.active" />
+      }
+    </span>
+    <span class="c-prio muted">{{ r.separator ? '' : r.index }}</span>
+    <span class="c-name" [style.padding-left.px]="r.indent">
+      @if (r.separator) {
+        <span class="twisty">▾</span>
+      }
+      {{ r.title }}
+    </span>
+    @if (r.from !== undefined && !r.separator) {
+      <span class="muted">was {{ r.from }}</span>
+    }
+  </div>
+}

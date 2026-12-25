@@ -1099,10 +1099,25 @@ export type ChangeOp =
     }
   | { op: 'updateMod'; mod: string; modId: number; fileId: number; version?: string; risk?: UpdateRisk; reason?: string };
 
+/** A row of the new list near a moved entry. */
+export interface ListRow {
+  name: string;
+  /** Index in the new list; both lists show it as the entry's number. */
+  index: number;
+  active: boolean;
+  /** Enclosing separators, like `toPath`. */
+  path?: string[];
+}
+
 export interface ListMove {
   name: string;
   from: number;
   to: number;
+  /**
+   * The new list around `to`: the entry itself and up to two rows on each side. Missing in
+   * previews stored by older versions.
+   */
+  around?: ListRow[];
   /** Enclosing separators at the old position, outermost first (empty = top level); mods only. */
   fromPath?: string[];
   /** Enclosing separators at the new position, like `fromPath`. */

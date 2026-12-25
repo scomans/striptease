@@ -1,0 +1,61 @@
+:host {
+  position: fixed;
+  z-index: 1000;
+  width: 380px;
+  overflow: hidden;
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+  background: var(--st-color-bg);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.4);
+  pointer-events: none;
+}
+/* Rows look like the ones of the mod and plugin lists (mod-list-page.css). */
+.cols {
+  display: grid;
+  grid-template-columns: 24px 40px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--st-space-2);
+  height: var(--st-row-height);
+  padding: 0 var(--st-space-3) 0 var(--st-space-2);
+}
+.alt {
+  background: var(--st-color-row-alt);
+}
+.disabled {
+  color: var(--st-color-fg-disabled);
+}
+.sep {
+  background: var(--st-color-separator-bg);
+  color: var(--st-color-separator-fg);
+}
+.sep .c-name {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.moved {
+  box-shadow: inset 3px 0 0 var(--st-color-accent);
+}
+.current {
+  background: var(--st-color-selection);
+}
+.c-check {
+  display: flex;
+  justify-content: center;
+}
+.c-check input {
+  margin: 0;
+}
+.c-prio {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.c-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.twisty {
+  display: inline-block;
+  width: 14px;
+  text-align: center;
+}
