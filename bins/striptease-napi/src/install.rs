@@ -28,7 +28,10 @@ use striptease_installer::download::{
     self, DownloadMeta, KindCache, is_archive, mark_installed, meta_path, name_candidates,
 };
 use striptease_installer::tags::TagStore;
-use striptease_installer::{Archive, FomodPackage, Layout, Mode, install, plan};
+use striptease_installer::{
+    Archive, FomodFiles, FomodPackage, IMAGE_MAX, InstallError, Layout, Mode, ReadProgress,
+    install, plan,
+};
 use striptease_knowledge::{ArchiveInfo, FomodChoice, Knowledge, json_file_name};
 
 use crate::edit::{EditResult, check_writable, commit, result};
@@ -46,6 +49,87 @@ fn now() -> i64 {
 /// Parsed configurations by path, valid while size and modification time match.
 type ConfigCache = HashMap<PathBuf, ((u64, i64), Arc<ModuleConfig>)>;
 static CONFIGS: LazyLock<Mutex<ConfigCache>> = LazyLock::new(Default::default);
+
+/// What was read from an archive for its installer.
+struct InstallerFiles {
+    files: FomodFiles,
+    /// Images read later, by entry. Locked while reading, so that a second request waits
+    /// instead of unpacking the archive again.
+    images: Mutex<HashMap<usize, Vec<u8>>>,
+}
+
+impl InstallerFiles {
+    /// Bytes held by images (0 while they are being read).
+    fn image_bytes(&self) -> usize {
+        let later = self
+            .images
+            .try_lock()
+            .map_or(0, |m| m.values().map(Vec::len).sum());
+        later + self.files.images.values().map(Vec::len).sum::<usize>()
+    }
+}
+
+/// Installer files by archive, valid while size and modification time match: an archive
+/// is inspected first and its installer opened later (after an apply left it, too).
+type FomodCache = HashMap<PathBuf, ((u64, i64), Arc<InstallerFiles>)>;
+static FOMODS: LazyLock<Mutex<FomodCache>> = LazyLock::new(Default::default);
+const FOMODS_MAX: usize = 64;
+const FOMODS_MAX_BYTES: usize = 256 << 20;
+
+/// Archives being read for their installer, by the name the caller gave.
+static READING: LazyLock<Mutex<HashMap<String, Arc<ReadProgress>>>> =
+    LazyLock::new(Default::default);
+
+/// The installer of an archive. `file` names the read for `archive_read_progress`.
+fn load_package(
+    archive: &Archive,
+    layout: &Layout,
+    file: &str,
+) -> Result<(FomodPackage, Arc<InstallerFiles>), InstallError> {
+    let stamp = download::size_mtime(&archive.path);
+    if let Ok(c) = FOMODS.lock()
+        && let Some((st, files)) = c.get(&archive.path)
+        && Some(*st) == stamp
+    {
+        let files = files.clone();
+        drop(c);
+        return Ok((FomodPackage::load(archive, layout, &files.files)?, files));
+    }
+    let progress = Arc::<ReadProgress>::default();
+    if let Ok(mut r) = READING.lock() {
+        r.insert(file.to_string(), progress.clone());
+    }
+    let files = FomodFiles::read(archive, layout, &progress);
+    if let Ok(mut r) = READING.lock() {
+        r.remove(file);
+    }
+    let files = Arc::new(InstallerFiles {
+        files: files?,
+        images: Mutex::default(),
+    });
+    if let (Some(stamp), Ok(mut c)) = (stamp, FOMODS.lock()) {
+        let held: usize = c.values().map(|(_, f)| f.image_bytes()).sum();
+        if c.len() >= FOMODS_MAX || held + files.image_bytes() > FOMODS_MAX_BYTES {
+            c.clear();
+        }
+        c.insert(archive.path.clone(), (stamp, files.clone()));
+    }
+    Ok((FomodPackage::load(archive, layout, &files.files)?, files))
+}
+
+/// How far reading an archive's installer is (`inspectArchive`, `fomodOpen`), in unpacked
+/// bytes; `null` when it is not being read.
+#[napi(
+    catch_unwind,
+    ts_return_type = "{ done: number; total: number } | null"
+)]
+pub fn archive_read_progress(file: String) -> napi::Result<Json> {
+    let p = READING.lock().map_err(err)?.get(&file).cloned();
+    Ok(Json(p.map_or(Value::Null, |p| {
+        let (done, total) = p.get();
+        json!({ "done": done, "total": total })
+    })))
+}
 
 fn load_config(dir: &Path) -> Option<Arc<ModuleConfig>> {
     let path = dir.join("ModuleConfig.xml");
@@ -95,6 +179,25 @@ fn store_record(kb: &mut Knowledge, mod_name: &str, r: &Record) -> napi::Result<
         },
     )
     .map_err(err)
+}
+
+/// Records a mod's installer choices: the record, a copy of the installer configuration
+/// and the FOMOD mark.
+fn remember(
+    s: &Session,
+    kb: &mut Knowledge,
+    mod_name: &str,
+    r: &Record,
+    pkg: &FomodPackage,
+) -> napi::Result<()> {
+    store_record(kb, mod_name, r)?;
+    save_config(
+        &s.profile.instance.data_dir(),
+        mod_name,
+        &pkg.raw_config,
+        pkg.raw_info.as_deref(),
+    );
+    set_fomod_name(s, mod_name, true)
 }
 
 /// `.striptease/fomod-state.json`: dismissed review items and whether the import of
@@ -256,7 +359,7 @@ fn file_name_of(p: &str) -> &str {
     p.rsplit(['/', '\\']).next().unwrap_or(p)
 }
 
-fn file_key(p: &str) -> String {
+pub(crate) fn file_key(p: &str) -> String {
     file_name_of(p).to_lowercase()
 }
 
@@ -430,7 +533,7 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
         cache.set(&path, layout.kind());
         cache.save();
         let fomod = match &layout {
-            Layout::Fomod { .. } => FomodPackage::load(&a, &layout).ok(),
+            Layout::Fomod { .. } => load_package(&a, &layout, &file).ok().map(|(p, _)| p),
             _ => None,
         };
         let fomod_name = fomod.as_ref().map(|p| {
@@ -447,23 +550,20 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let mods = &s.profile.mods;
-        let by_name = |n: &str| {
+        // The installed mod this download belongs to: the one with the suggested name, else
+        // the one installed from this file, else an earlier version under another name.
+        let find = |f: &dyn Fn(&striptease_index::ModRow) -> bool| {
             mods.iter()
-                .position(|m| !m.is_separator && m.name.eq_ignore_ascii_case(n))
+                .position(|m| !m.is_separator && m.state != EntryState::Unmanaged && f(m))
         };
-        let from_file = mods.iter().position(|m| {
-            !m.is_separator && file_key(&m.meta.installation_file) == file_name.to_lowercase()
-        });
-        let existing: Vec<Value> = mods
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| {
-                !m.is_separator
-                    && m.state != EntryState::Unmanaged
-                    && candidates.iter().any(|c| c.eq_ignore_ascii_case(&m.name))
-            })
-            .map(|(i, m)| json!({ "index": i, "name": m.name }))
-            .collect();
+        let installed = find(&|m| m.name.eq_ignore_ascii_case(&suggested))
+            .or_else(|| find(&|m| file_key(&m.meta.installation_file) == file_name.to_lowercase()))
+            .or_else(|| {
+                let d = meta.as_ref().filter(|d| d.mod_id > 0)?;
+                find(&|m| {
+                    m.meta.mod_id == Some(d.mod_id) && download::is_earlier_version(d, &m.name)
+                })
+            });
         let mut folders = a.folders();
         folders.truncate(2000);
         let root = match &layout {
@@ -490,9 +590,7 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
             "fomodVersion": fomod.as_ref().map(|p| p.version()),
             "suggested": suggested,
             "candidates": candidates,
-            "sameName": by_name(&suggested).map(|i| json!({ "index": i, "name": mods[i].name })),
-            "fromFile": from_file.map(|i| json!({ "index": i, "name": mods[i].name })),
-            "existing": existing,
+            "installed": installed.map(|i| json!({ "index": i, "name": mods[i].name })),
             "files": a.file_count(),
             "size": total,
             "meta": meta,
@@ -508,7 +606,7 @@ struct Wizard {
     archive: Archive,
     pkg: FomodPackage,
     ctx: TreeContext,
-    images: Mutex<HashMap<String, Option<String>>>,
+    files: Arc<InstallerFiles>,
 }
 
 static WIZARDS: LazyLock<Mutex<HashMap<u32, Arc<Wizard>>>> = LazyLock::new(Default::default);
@@ -571,7 +669,7 @@ pub fn fomod_open(handle: u32, file: String, mod_name: Option<String>) -> AsyncT
         let path = archive_path(&s, &file);
         let archive = Archive::open(&path).map_err(err)?;
         let layout = archive.layout();
-        let pkg = FomodPackage::load(&archive, &layout).map_err(err)?;
+        let (pkg, files) = load_package(&archive, &layout, &file).map_err(err)?;
         let ctx = TreeContext::new(&s, mod_name.as_deref());
         let previous = mod_name.as_deref().and_then(|n| stored_record(&s, n));
         let cfg = &pkg.config;
@@ -605,6 +703,7 @@ pub fn fomod_open(handle: u32, file: String, mod_name: Option<String>) -> AsyncT
                 "sameInstaller": !r.config_hash.is_empty() && r.config_hash == cfg.hash,
                 "hasChoices": r.has_choices(),
                 "marks": marks,
+                "none": r.chose_none(cfg),
                 "choices": from_choices(&r.choices(cfg)).into_iter().map(|c| json!({
                     "step": c.step, "group": c.group, "plugins": c.plugins,
                 })).collect::<Vec<_>>(),
@@ -630,7 +729,7 @@ pub fn fomod_open(handle: u32, file: String, mod_name: Option<String>) -> AsyncT
                 archive,
                 pkg,
                 ctx,
-                images: Mutex::default(),
+                files,
             }),
         );
         let mut view = view;
@@ -696,36 +795,36 @@ pub(crate) fn base64(data: &[u8]) -> String {
 pub fn fomod_images(id: u32, paths: Vec<String>) -> AsyncTask<Job<Json>> {
     Job::new(move || {
         let w = wizard(id)?;
-        let mut out = serde_json::Map::new();
-        let mut todo: Vec<(String, usize)> = Vec::new();
-        {
-            let cache = w.images.lock().map_err(err)?;
-            for p in &paths {
-                match cache.get(p) {
-                    Some(v) => {
-                        out.insert(p.clone(), json!(v));
-                    }
-                    None => match w.pkg.entry(p) {
-                        Some(i) => todo.push((p.clone(), i)),
-                        None => {
-                            out.insert(p.clone(), Value::Null);
-                        }
-                    },
-                }
-            }
+        let shown = |p: &str| {
+            w.pkg
+                .entry(p)
+                .filter(|&i| w.archive.entry(i).is_some_and(|e| e.size <= IMAGE_MAX))
+        };
+        let first = &w.files.files.images;
+        let mut later = w.files.images.lock().map_err(err)?;
+        let missing = |i: &usize| !first.contains_key(i) && !later.contains_key(i);
+        let mut todo: Vec<usize> = paths
+            .iter()
+            .filter_map(|p| shown(p))
+            .filter(missing)
+            .collect();
+        // One pass through a solid archive for the images of all steps, not one per step.
+        if todo.iter().any(|&i| !w.archive.is_independent(i)) {
+            let plugins = w.pkg.config.steps.iter().flat_map(|s| &s.groups);
+            let all = plugins
+                .flat_map(|g| &g.plugins)
+                .filter_map(|p| p.image.as_deref());
+            todo.extend(all.filter_map(shown).filter(missing));
         }
         if !todo.is_empty() {
-            let wanted: Vec<usize> = todo.iter().map(|(_, i)| *i).collect();
-            let data = w.archive.read(&wanted).map_err(err)?;
-            let mut cache = w.images.lock().map_err(err)?;
-            for (p, i) in todo {
-                let url = data
-                    .get(&i)
-                    .filter(|d| d.len() <= 16 << 20)
-                    .map(|d| format!("data:{};base64,{}", mime(&p), base64(d)));
-                cache.insert(p.clone(), url.clone());
-                out.insert(p, json!(url));
-            }
+            later.extend(w.archive.read(&todo).map_err(err)?);
+        }
+        let mut out = serde_json::Map::new();
+        for p in paths {
+            let url = shown(&p)
+                .and_then(|i| first.get(&i).or_else(|| later.get(&i)))
+                .map(|d| format!("data:{};base64,{}", mime(&p), base64(d)));
+            out.insert(p, json!(url));
         }
         Ok(Json(Value::Object(out)))
     })
@@ -921,14 +1020,7 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
         if existing.is_none() {
             return Err(err(format!("there is no mod named '{title}'")));
         }
-        store_record(&mut kb, &name, r)?;
-        save_config(
-            &data_dir,
-            &name,
-            &w.pkg.raw_config,
-            w.pkg.raw_info.as_deref(),
-        );
-        set_fomod_name(s, &name, true)?;
+        remember(s, &mut kb, &name, r, &w.pkg)?;
         refresh_flags(handle)?;
         let s = session(handle)?;
         return Ok(InstallResult {
@@ -1007,16 +1099,7 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
         },
     );
     match (&record, &wiz) {
-        (Some(r), Some(w)) => {
-            store_record(&mut kb, &name, r)?;
-            save_config(
-                &data_dir,
-                &name,
-                &w.pkg.raw_config,
-                w.pkg.raw_info.as_deref(),
-            );
-            set_fomod_name(s, &name, true)?;
-        }
+        (Some(r), Some(w)) => remember(s, &mut kb, &name, r, &w.pkg)?,
         // A non-FOMOD install replaces a FOMOD one: the old choices no longer apply.
         _ if mode == Mode::Replace => {
             let _ = kb.clear_fomod(&name);
@@ -1182,6 +1265,58 @@ pub fn set_fomod_marker(handle: u32, indices: Vec<u32>, on: bool) -> AsyncTask<J
     })
 }
 
+/// Choices the user made (in an installer, or imported from one), not worked out later.
+fn made_by_user(r: &Record) -> bool {
+    r.has_choices() && r.source != RecordSource::Reconstructed
+}
+
+/// Stores choices that were worked out for an installed mod (nothing is installed):
+/// only the given groups, checked against the open installer. The user's own choices are
+/// kept unless `force`. Returns `{ status: "saved" | "kept" }`.
+#[napi(ts_return_type = "Promise<any>")]
+pub fn fomod_save_choices(
+    id: u32,
+    mod_name: String,
+    choices: Vec<GroupChoice>,
+    force: bool,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let w = wizard(id)?;
+        let s = session(w.handle)?;
+        check_writable(&s)?;
+        if !s
+            .profile
+            .mods
+            .iter()
+            .any(|m| !m.is_separator && m.name == mod_name)
+        {
+            return Err(err(format!("there is no mod named '{mod_name}'")));
+        }
+        if !force
+            && stored_record(&s, &mod_name)
+                .as_ref()
+                .is_some_and(made_by_user)
+        {
+            return Ok(Json(json!({ "mod": mod_name, "status": "kept" })));
+        }
+        let known = to_choices(&choices);
+        let eval = evaluate(&w.pkg.config, &w.ctx, &known);
+        let mut r = Record::from_known(&w.pkg.config, &eval, &known);
+        if !r.has_choices() {
+            return Err(err(
+                "nothing to save: the installer shows none of these groups",
+            ));
+        }
+        r.version = w.pkg.version();
+        r.archive = file_name_of(&w.path.to_string_lossy()).to_string();
+        let mut kb = Knowledge::open(&s.profile.instance.data_dir()).map_err(err)?;
+        remember(&s, &mut kb, &mod_name, &r, &w.pkg)?;
+        drop(kb);
+        refresh_flags(w.handle)?;
+        Ok(Json(json!({ "mod": mod_name, "status": "saved" })))
+    })
+}
+
 /// One mod's reconstruction: list index, report, record to store.
 type Reconstructed = (usize, Value, Option<(Record, FomodPackage)>);
 
@@ -1217,11 +1352,7 @@ pub fn fomod_reconstruct(handle: u32, indices: Vec<u32>, force: bool) -> AsyncTa
                     }
                     v
                 };
-                if !force
-                    && existing
-                        .get(&m.name)
-                        .is_some_and(|r| r.has_choices() && r.source != RecordSource::Reconstructed)
-                {
+                if !force && existing.get(&m.name).is_some_and(made_by_user) {
                     return (i, out("kept", json!({})), None);
                 }
                 let file = file_name_of(&m.meta.installation_file).to_string();
@@ -1234,8 +1365,8 @@ pub fn fomod_reconstruct(handle: u32, indices: Vec<u32>, force: bool) -> AsyncTa
                     Err(e) => return (i, out("error", json!({ "error": e.to_string() })), None),
                 };
                 let layout = a.layout();
-                let pkg = match FomodPackage::load(&a, &layout) {
-                    Ok(p) => p,
+                let pkg = match load_package(&a, &layout, &path.to_string_lossy()) {
+                    Ok((p, _)) => p,
                     Err(_) => return (i, out("notFomod", json!({})), None),
                 };
                 let ctx = TreeContext::new(&s, Some(&m.name));
@@ -1271,9 +1402,7 @@ pub fn fomod_reconstruct(handle: u32, indices: Vec<u32>, force: bool) -> AsyncTa
         for (i, v, rec) in results {
             if let Some((r, pkg)) = rec {
                 let name = &s.profile.mods[i].name;
-                store_record(&mut kb, name, &r)?;
-                save_config(&data_dir, name, &pkg.raw_config, pkg.raw_info.as_deref());
-                set_fomod_name(&s, name, true)?;
+                remember(&s, &mut kb, name, &r, &pkg)?;
             }
             list.push(v);
         }
@@ -1569,7 +1698,7 @@ pub(crate) fn install_update(handle: u32, mod_name: &str, file: &str) -> napi::R
     };
     match &layout {
         Layout::Fomod { .. } => {
-            let pkg = FomodPackage::load(&archive, &layout).map_err(err)?;
+            let (pkg, files) = load_package(&archive, &layout, file).map_err(err)?;
             let ctx = TreeContext::new(&s, Some(mod_name));
             let Some(rec) = stored_record(&s, mod_name).filter(Record::has_choices) else {
                 return needs_choices(
@@ -1620,7 +1749,7 @@ pub(crate) fn install_update(handle: u32, mod_name: &str, file: &str) -> napi::R
                     archive,
                     pkg,
                     ctx,
-                    images: Mutex::default(),
+                    files,
                 }),
             );
             opts.wizard = Some(id);

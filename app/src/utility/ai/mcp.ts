@@ -542,6 +542,12 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       case 'queued':
         return 'Approved, but MO2 has the instance open; it is applied as soon as MO2 is closed.';
       case 'applied':
+        if (cs.result?.updates?.some((u) => u.needsChoices))
+          return (
+            'Applied, except the updates with needsChoices: they are downloaded but NOT installed. The app opens their ' +
+            'installers for the user now. Options you know can be preselected with suggest_installer_choices; choices ' +
+            'the installed version was made with are recorded with save_installer_choices.'
+          );
         return 'Applied. A snapshot was taken before; the user can undo it in the app.';
       case 'rejected':
         return 'The user rejected it' + (cs.error ? `: ${cs.error}` : '.') + ' Ask why before proposing again.';
@@ -814,7 +820,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       description:
         'Updates that applied change sets could not install because their FOMOD installer needs new choices ' +
         '(the stored ones do not fit). Per update: change set, mod, archive, why, and whether you already ' +
-        'suggested choices. Use update_installer and suggest_installer_choices for each.',
+        'suggested choices. Use update_installer and suggest_installer_choices for each, also when nothing needs to change.',
       inputSchema: { instanceDir },
     },
     tool(async ({ instanceDir }) => text(await fomodSuggest.pending(dirOf(instanceDir)))),
@@ -844,7 +850,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         'user opens the installer, and shows your reason next to each option. Give every group you decide on ' +
         '(step and group numbers from update_installer, option names exactly as listed) and a reason per option, ' +
         "based on the installed mods and the user's setup goals (instance_summary). Groups you leave out keep the " +
-        "installer's default. Returns what the installer makes of the choices; fix and call again on warnings.",
+        "installer's default. Call it also when your choices equal last time's or the defaults: only stored choices " +
+        'are marked as picked by you in the app. Returns what the installer makes of the choices; fix and call again on warnings.',
       inputSchema: {
         instanceDir,
         mod: z.string(),
@@ -862,6 +869,39 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     tool(async ({ instanceDir, mod, file, summary, choices }) =>
       text(await fomodSuggest.suggest(dirOf(instanceDir), mod, file, choices, summary)),
     ),
+  );
+
+  server.registerTool(
+    'save_installer_choices',
+    {
+      title: "Save an installed mod's installer choices",
+      description:
+        'Records which FOMOD options an installed mod was installed with, so its next update or reinstall reuses ' +
+        'them (updates without a record are left for the user: "no recorded installer choices"). Installs and ' +
+        "changes nothing in the mod. Without `choices` the app works them out from the mod's download and its " +
+        'files: check `confidence` and settle the `uncertain` groups. When that fails (status noArchive) or is ' +
+        'uncertain, compare the installed files with the installer yourself (update_installer on any version of ' +
+        'the archive, the new one too) and pass `file` and `choices`: only groups you are sure of, options exactly ' +
+        'as listed (none for a group where nothing was chosen). Groups left out stay unknown, so the user is asked ' +
+        'about them. Status "kept": the user made choices in an installer; replace them only when the user asks.',
+      inputSchema: {
+        instanceDir,
+        mod: z.string().describe('Installed mod (name as in the mod list)'),
+        file: z.string().optional().describe('With `choices`: archive in the downloads folder whose installer they are from'),
+        choices: z
+          .array(z.object({ step: z.number().int(), group: z.number().int(), options: z.array(z.string()) }))
+          .min(1)
+          .optional(),
+        replaceUserChoices: z.boolean().default(false),
+      },
+    },
+    tool(async ({ instanceDir, mod, file, choices, replaceUserChoices }) => {
+      if (!file !== !choices) throw new Error('give `file` and `choices` together, or neither');
+      const { s, index } = await modIndex(instanceDir, undefined, mod);
+      const picks =
+        file && choices ? { file, choices: choices.map((c) => ({ ...c, options: c.options.map((name) => ({ name })) })) } : undefined;
+      return text(await fomodSuggest.saveInstalled(s, index, mod, picks, replaceUserChoices));
+    }),
   );
 
   server.registerTool(
@@ -964,7 +1004,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         'savegame needed, new requirements, SKSE/game version), a risk level, FOMOD installer, and whether the mod ' +
         'has broken SKSE DLLs that the update may fix. Use it to plan updates, then propose them with ' +
         'propose_change_set operations {op:"updateMod", mod, modId, fileId, version, risk, reason}. Updates always ' +
-        "wait for the user's approval; FOMOD mods reuse their stored installer choices, or ask the user.",
+        "wait for the user's approval; FOMOD mods reuse their stored installer choices, or ask the user. `fomod` is " +
+        'only known for mods with a FOMOD record: without it the file can still have an installer.',
       inputSchema: {
         instanceDir,
         profile,

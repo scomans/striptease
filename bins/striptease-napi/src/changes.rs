@@ -28,12 +28,14 @@ use striptease_changes::ops::{Operation, Part, Place};
 use striptease_changes::rules::{LootRule, RuleSet};
 use striptease_changes::snapshot::{SepRecord, Snapshot, SnapshotKind, Store};
 use striptease_core::layout::{Outline, SepLayout};
+use striptease_core::meta::ModMeta;
 use striptease_core::pluginlist::PluginEntry;
 use striptease_core::{EntryState, ModEntry};
 use striptease_knowledge::{ChangeStatus, Knowledge};
 
 use crate::analysis::analyze_now;
 use crate::edit::{check_writable, commit, move_entries};
+use crate::install::file_key;
 use crate::labels;
 use crate::manage::{OrderItem, normalize, plugin_order, write_plugins};
 use crate::{Job, Json, Session, err, session};
@@ -658,6 +660,73 @@ fn compute_preview(
     }))
 }
 
+/// What is installed now, to tell which updates an apply left (installer choices, failed
+/// downloads) were installed since: by a later change set, the downloads panel or MO2.
+/// Worked out when change sets are read, so it also holds after an undo.
+struct Installed<'a> {
+    by_name: HashMap<String, &'a ModMeta>,
+    files: HashSet<String>,
+}
+
+impl<'a> Installed<'a> {
+    fn new(s: &'a Session) -> Self {
+        let mods = s.profile.mods.iter().filter(|m| !m.is_separator);
+        Installed {
+            by_name: mods
+                .clone()
+                .map(|m| (m.name.to_lowercase(), &m.meta))
+                .collect(),
+            files: mods
+                .map(|m| file_key(&m.meta.installation_file))
+                .filter(|f| !f.is_empty())
+                .collect(),
+        }
+    }
+
+    /// The update's archive is installed (under any name), or the mod has this file of
+    /// the Nexus page or a newer one.
+    fn has(&self, update: &Value) -> bool {
+        let text = |k: &str| update.get(k).and_then(Value::as_str).unwrap_or_default();
+        let id = |k: &str| update.get(k).and_then(Value::as_i64).filter(|&i| i > 0);
+        if self.files.contains(&text("file").to_lowercase()) {
+            return true;
+        }
+        let (Some(mod_id), Some(file_id)) = (id("modId"), id("fileId")) else {
+            return false;
+        };
+        self.by_name
+            .get(&text("mod").to_lowercase())
+            .is_some_and(|m| {
+                m.installed_files
+                    .iter()
+                    .any(|f| f.mod_id == mod_id && f.file_id >= file_id)
+            })
+    }
+
+    /// Marks updates of an applied change set that are installed by now as done.
+    fn settle(&self, rec: &mut striptease_knowledge::ChangeSetRecord) {
+        if rec.status != ChangeStatus::Applied {
+            return;
+        }
+        let updates = rec
+            .result
+            .as_mut()
+            .and_then(|r| r.get_mut("updates"))
+            .and_then(Value::as_array_mut);
+        for u in updates.into_iter().flatten() {
+            let left = u.get("needsChoices").or(u.get("skipped"));
+            if left.is_some_and(|l| !l.is_null())
+                && self.has(u)
+                && let Some(o) = u.as_object_mut()
+            {
+                o.remove("needsChoices");
+                o.remove("skipped");
+                o.insert("installedSince".into(), json!(true));
+            }
+        }
+    }
+}
+
 fn record_json(rec: &striptease_knowledge::ChangeSetRecord) -> napi::Result<Json> {
     serde_json::to_value(rec).map(Json).map_err(err)
 }
@@ -749,19 +818,23 @@ pub fn change_set_refresh(
 pub fn change_sets(handle: u32, open_only: bool, limit: u32) -> napi::Result<Json> {
     let s = session(handle)?;
     let kb = knowledge(&s)?;
-    serde_json::to_value(kb.change_sets(open_only, limit).map_err(err)?)
-        .map(Json)
-        .map_err(err)
+    let mut sets = kb.change_sets(open_only, limit).map_err(err)?;
+    let installed = Installed::new(&s);
+    for rec in &mut sets {
+        installed.settle(rec);
+    }
+    serde_json::to_value(sets).map(Json).map_err(err)
 }
 
 #[napi(catch_unwind, ts_return_type = "unknown")]
 pub fn change_set_get(handle: u32, id: i64) -> napi::Result<Json> {
     let s = session(handle)?;
     let kb = knowledge(&s)?;
-    let rec = kb
+    let mut rec = kb
         .change_set(id)
         .map_err(err)?
         .ok_or_else(|| err(format!("no change set {id}")))?;
+    Installed::new(&s).settle(&mut rec);
     record_json(&rec)
 }
 

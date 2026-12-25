@@ -14,11 +14,11 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
-pub use archive::{Archive, Entry, Format};
+pub use archive::{Archive, Entry, Format, ReadProgress};
 pub use download::{DownloadMeta, KindCache};
 pub use install::{Mode, Outcome};
 pub use layout::Layout;
-pub use plan::FomodPackage;
+pub use plan::{FomodFiles, FomodPackage, IMAGE_MAX};
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {

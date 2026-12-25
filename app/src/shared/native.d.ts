@@ -29,6 +29,12 @@ export declare function analyzeSession(handle: number, masterlist?: string | und
  */
 export declare function archiveFiles(handle: number, name: string, filter: string, limit: number): Array<string>
 
+/**
+ * How far reading an archive's installer is (`inspectArchive`, `fomodOpen`), in unpacked
+ * bytes; `null` when it is not being read.
+ */
+export declare function archiveReadProgress(file: string): { done: number; total: number } | null
+
 export interface ArchiveRow {
   name: string
   path: string
@@ -509,6 +515,13 @@ export declare function fomodReview(handle: number): Promise<any>
 
 /** Hides review items of a mod until they change. */
 export declare function fomodReviewDismiss(handle: number, modName: string, keys: Array<string>): void
+
+/**
+ * Stores choices that were worked out for an installed mod (nothing is installed):
+ * only the given groups, checked against the open installer. The user's own choices are
+ * kept unless `force`. Returns `{ status: "saved" | "kept" }`.
+ */
+export declare function fomodSaveChoices(id: number, modName: string, choices: Array<GroupChoice>, force: boolean): Promise<any>
 
 /**
  * Freeze without a crash log (PLAN Phase 9): the SKSE plugin logs written last in the

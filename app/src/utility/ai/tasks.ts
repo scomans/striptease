@@ -173,11 +173,16 @@ reinstall it), suggest for that one only, even if it is not a pending update.
 2. For each update (or the named archive): \`update_installer\` shows the steps, options
    with descriptions, their type for this profile (Required / Recommended / NotUsable
    come from the installed files), the default and what was chosen last time.
+   When nothing was recorded for an installed mod, run \`save_installer_choices\` first: it
+   works out what the installed version was made with, for this and later updates.
 3. Decide per group. Prefer what was chosen last time unless something changed; take
    compatibility patches only for mods that are installed and active (\`search\`,
    \`list_mods\`); follow the setup goals for looks, gameplay and performance options.
    When the choice is pure taste and the goals do not settle it, ask with \`ask_user\`.
-4. \`suggest_installer_choices\` with a reason per option and a short summary. On
+4. \`suggest_installer_choices\` for every installer you looked at, with every group
+   (no options = none) and a reason per option, and a short summary. Also when your
+   choices equal last time's, the defaults or what is installed already: the app shows
+   that you picked only when they are stored, otherwise it looks as if you did nothing. On
    warnings (a step not shown, a group rule), fix the choices and call it again.
 5. Report per mod what you chose. Nothing is installed: the user opens the installer in
    the app (Changes page, Apply tab, or where they started it), sees your choices
@@ -362,6 +367,8 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   can revert it. Never start them from the shell. Reinstalling mods (FOMOD options)
   is done by the user in the app. For updates waiting for installer choices you can
   suggest the options (\`{{task:pick-installer-options}}\`); the app preselects them.
+  Options an installed mod was made with are not lost in the chat: record them with
+  \`save_installer_choices\`, and the next update reuses them.
 - Mod updates from Nexus: \`nexus_updates\` (after \`check_updates\` when the last check
   is old) gives candidates, changelog, warning signs and risk. Propose updates as
   \`updateMod\` operations in a change set; they always wait for the user's approval.

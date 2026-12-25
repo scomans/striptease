@@ -1,5 +1,4 @@
-// The FOMOD wizard (PLAN Phase 5) with recorded choices (green: chosen last time,
-// yellow: differs from last time) and the AI CLI's suggestions.
+// The FOMOD wizard (PLAN Phase 5) with recorded choices (green: chosen last time) and the AI CLI's suggestions.
 import { DialogRef, DIALOG_DATA } from '@angular/cdk/dialog';
 import {
   ChangeDetectionStrategy,
@@ -32,6 +31,9 @@ export interface WizardResult {
   saveOnly: boolean;
 }
 
+/** The "None" row of choose-one-or-none groups, in place of an option index. */
+const NONE = -1;
+
 const TYPE_HINT: Partial<Record<FomodPluginType, string>> = {
   Required: 'required',
   Recommended: 'recommended',
@@ -51,6 +53,7 @@ export class FomodWizardDialog {
   private readonly backend = inject(Backend);
   readonly ws = inject(Workspace);
   readonly view = this.data.view;
+  readonly none = NONE;
   /** The AI CLI's choices for this archive (preselected), also when they arrive while open. */
   readonly suggestion = signal(this.data.suggestion ?? null);
   /** The AI CLI was asked in the terminal and its choices have not arrived yet. */
@@ -61,7 +64,10 @@ export class FomodWizardDialog {
   readonly pos = signal(0);
   readonly hover = signal<{ step: number; group: number; plugin: number } | null>(null);
   readonly images = signal<Record<string, string | null>>({});
-  private readonly marks = new Map<string, number>();
+  /** Images being read from the archive (a solid one is unpacked for them). */
+  readonly loadingImages = signal<ReadonlySet<string>>(new Set());
+  /** What was chosen last time, by `step:group:option` (option `none`: nothing). */
+  private readonly previous = new Set<string>();
   private evalSeq = 0;
 
   readonly visibleSteps = computed(() => {
@@ -122,9 +128,24 @@ export class FomodWizardDialog {
       this.current();
       untracked(() => void this.loadImages());
     });
-    for (const [s, g, p, on] of this.view.previous?.marks ?? []) this.marks.set(`${s}:${g}:${p}`, on);
+    for (const [s, g, p, on] of this.view.previous?.marks ?? []) if (on) this.previous.add(`${s}:${g}:${p}`);
+    for (const [s, g] of this.view.previous?.none ?? []) this.previous.add(`${s}:${g}:${NONE}`);
+    // The AI CLI's choices come first, then last time's, then the installer's defaults.
     if (this.suggestion()) this.useSuggestion();
+    else if (this.view.previous?.hasChoices) this.usePrevious();
     else void this.evaluate();
+  }
+
+  /** Options the AI CLI picked (or `NONE`), whether or not it gave a reason or changed anything. */
+  private readonly picked = computed(
+    () =>
+      new Set(
+        (this.suggestion()?.choices ?? []).flatMap((c) => (c.plugins.length ? c.plugins : [NONE]).map((p) => `${c.step}:${c.group}:${p}`)),
+      ),
+  );
+
+  pickedByAgent(s: number, g: number, p: number): boolean {
+    return this.picked().has(`${s}:${g}:${p}`);
   }
 
   /** The AI CLI's reason for an option it chose (empty: none). */
@@ -176,9 +197,9 @@ export class FomodWizardDialog {
     return `Choices from ${this.sourceLabel(p.source)}${p.confidence !== null ? `, ${this.pct(p.confidence)} certain` : ''}`;
   }
 
-  /** 1 = chosen last time, 0 = not chosen, -1 = unknown group. */
-  mark(s: number, g: number, p: number): number {
-    return this.marks.get(`${s}:${g}:${p}`) ?? -1;
+  /** Was the option (or `none`) chosen last time? */
+  chosenBefore(s: number, g: number, p: number): boolean {
+    return this.previous.has(`${s}:${g}:${p}`);
   }
 
   single(kind: string): boolean {
@@ -189,7 +210,7 @@ export class FomodWizardDialog {
     return (
       {
         SelectExactlyOne: 'choose one',
-        SelectAtMostOne: 'choose one or none',
+        SelectAtMostOne: 'choose one',
         SelectAtLeastOne: 'choose at least one',
         SelectAll: 'all',
         SelectAny: 'any',
@@ -201,6 +222,7 @@ export class FomodWizardDialog {
     return TYPE_HINT[t] ?? '';
   }
 
+  /** Selects an option, or nothing (`none`). */
   pick(step: number, group: number, plugin: number) {
     const g = this.view.steps[step]?.groups[group];
     const ge = this.evaluation()?.steps[step]?.groups[group];
@@ -209,9 +231,10 @@ export class FomodWizardDialog {
     if (type === 'NotUsable' || type === 'Required' || g.kind === 'SelectAll') return this.resync();
     const cur = ge.selected;
     // Already selected in a choose-one group: the click checked the box again; done.
-    if (this.single(g.kind) && g.kind !== 'SelectAtMostOne' && cur.includes(plugin)) return;
+    if (this.single(g.kind) && cur.includes(plugin)) return;
     let next: number[];
-    if (this.single(g.kind)) next = g.kind === 'SelectAtMostOne' && cur.includes(plugin) ? [] : [plugin];
+    if (plugin === NONE) next = [];
+    else if (this.single(g.kind)) next = [plugin];
     else next = cur.includes(plugin) ? cur.filter((x) => x !== plugin) : [...cur, plugin].sort((a, b) => a - b);
     const m = new Map(this.explicit());
     m.set(`${step}:${group}`, next);
@@ -228,6 +251,11 @@ export class FomodWizardDialog {
     const m = new Map<string, number[]>();
     for (const c of this.view.previous?.choices ?? []) m.set(`${c.step}:${c.group}`, c.plugins);
     this.explicit.set(m);
+    void this.evaluate();
+  }
+
+  useDefaults() {
+    this.explicit.set(new Map());
     void this.evaluate();
   }
 
@@ -259,8 +287,13 @@ export class FomodWizardDialog {
     if (!missing.length) return;
     // Mark as requested so a second evaluation does not ask again.
     this.images.set({ ...have, ...Object.fromEntries(missing.map((p) => [p, null])) });
-    const got = await (await this.backend.ready).fomodImages(this.view.id, missing);
-    this.images.update((m) => ({ ...m, ...got }));
+    this.loadingImages.update((s) => new Set([...s, ...missing]));
+    try {
+      const got = await (await this.backend.ready).fomodImages(this.view.id, missing);
+      this.images.update((m) => ({ ...m, ...got }));
+    } finally {
+      this.loadingImages.update((s) => new Set([...s].filter((p) => !missing.includes(p))));
+    }
   }
 
   /** The current (normalized) selection of every visible group. */

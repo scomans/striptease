@@ -81,18 +81,40 @@ pub struct Record {
 impl Record {
     /// Builds a record from an evaluation (visible steps only).
     pub fn from_eval(cfg: &ModuleConfig, eval: &Evaluation) -> Self {
+        Self::from_groups(cfg, eval, |_| true)
+    }
+
+    /// The record of an existing installation whose choices were worked out afterwards:
+    /// only the groups in `known`. The others stay unknown (not "default chosen"), so an
+    /// update still asks about them.
+    pub fn from_known(cfg: &ModuleConfig, eval: &Evaluation, known: &Choices) -> Self {
+        let mut r = Self::from_groups(cfg, eval, |g| known.contains_key(&g));
+        r.steps.retain(|s| !s.groups.is_empty());
+        r.source = RecordSource::Reconstructed;
+        r
+    }
+
+    /// The visible steps with the groups `keep` accepts (by step and group index).
+    fn from_groups(
+        cfg: &ModuleConfig,
+        eval: &Evaluation,
+        keep: impl Fn((usize, usize)) -> bool,
+    ) -> Self {
         let steps = cfg
             .steps
             .iter()
             .zip(&eval.steps)
-            .filter(|(_, e)| e.visible)
-            .map(|(s, e)| RecordStep {
+            .enumerate()
+            .filter(|(_, (_, e))| e.visible)
+            .map(|(si, (s, e))| RecordStep {
                 name: s.name.clone(),
                 groups: s
                     .groups
                     .iter()
                     .zip(&e.groups)
-                    .map(|(g, ge)| RecordGroup {
+                    .enumerate()
+                    .filter(|(gi, _)| keep((si, *gi)))
+                    .map(|(_, (g, ge))| RecordGroup {
                         name: g.name.clone(),
                         chosen: ge
                             .selected
@@ -167,6 +189,23 @@ impl Record {
                     })
                     .collect();
                 out.insert((si, gi), sel);
+            }
+        }
+        out
+    }
+
+    /// Groups of `cfg` where the record says that nothing was chosen. (A chosen option the
+    /// installer no longer has does not count: something was chosen then.)
+    pub fn chose_none(&self, cfg: &ModuleConfig) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        for (si, s) in cfg.steps.iter().enumerate() {
+            for (gi, g) in s.groups.iter().enumerate() {
+                if self
+                    .group_for(&s.name, &g.name)
+                    .is_some_and(|rg| rg.chosen.is_empty())
+                {
+                    out.push((si, gi));
+                }
             }
         }
         out

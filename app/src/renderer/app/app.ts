@@ -27,6 +27,7 @@ import { Prefs } from './shell/prefs';
 import { ProfilesDialog, type ProfilesData } from './instance/profiles-dialog/profiles-dialog';
 import { Backend, Themes, Trpc } from './shell/services';
 import { Shortcuts, ShortcutsHelp } from './shell/shortcuts/shortcuts';
+import { Installer } from './downloads/installer';
 import { Nexus } from './downloads/nexus-service';
 import { TerminalPanel } from './tools/terminal-panel/terminal-panel';
 import { PAGES, Pages, START_PAGE } from './shell/pages';
@@ -53,6 +54,7 @@ export class App {
   private readonly shortcuts = inject(Shortcuts);
   /** Polls the download queue and NXM link results (links from the browser). */
   readonly nexus = inject(Nexus);
+  readonly installer = inject(Installer);
   readonly appUpdate = inject(AppUpdate);
   readonly mode = signal<StartMode | null>(null);
   readonly session = this.ws.session;

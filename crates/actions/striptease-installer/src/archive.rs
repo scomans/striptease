@@ -38,12 +38,44 @@ pub struct Entry {
     pub is_dir: bool,
 }
 
+/// Unpacked bytes from which one 7z block is worth decoding on several threads.
+const THREADS_FROM: u64 = 128 << 20;
+
+/// How far a read is, in unpacked bytes. In solid archives that includes the files before
+/// the wanted ones, which have to be decoded too. Another thread may watch it.
+#[derive(Debug, Default)]
+pub struct ReadProgress {
+    done: AtomicU64,
+    total: AtomicU64,
+}
+
+impl ReadProgress {
+    /// (done, total); the total is 0 until the read has started.
+    pub fn get(&self) -> (u64, u64) {
+        (
+            self.done.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        )
+    }
+
+    fn expect(&self, bytes: u64) {
+        self.total.store(bytes, Ordering::Relaxed);
+    }
+
+    fn add(&self, bytes: usize) {
+        self.done.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+}
+
 pub struct Archive {
     pub path: PathBuf,
     pub format: Format,
     entries: Vec<Entry>,
     /// Entry index → index in the format's own listing.
     raw: Vec<usize>,
+    /// Entry index → block of entries that only decode one after another (7z blocks,
+    /// solid rar); `None`: independent.
+    block: Vec<Option<usize>>,
 }
 
 impl Archive {
@@ -60,6 +92,31 @@ impl Archive {
     /// The files (no folders) with their entry index, the handle `extract` and `read` take.
     pub fn files(&self) -> impl Iterator<Item = (usize, &Entry)> {
         self.entries.iter().enumerate().filter(|(_, e)| !e.is_dir)
+    }
+
+    /// Files that are decoded on the way to `wanted`, so reading them too costs nothing.
+    pub fn on_the_way(&self, wanted: &[usize]) -> Vec<usize> {
+        let mut last: HashMap<usize, usize> = HashMap::new();
+        for &i in wanted {
+            if let Some(b) = self.block.get(i).copied().flatten() {
+                let l = last.entry(b).or_insert(i);
+                *l = i.max(*l);
+            }
+        }
+        self.files()
+            .filter(|(_, e)| e.size > 0)
+            .map(|(i, _)| i)
+            .filter(|&i| {
+                self.block[i]
+                    .and_then(|b| last.get(&b))
+                    .is_some_and(|l| i < *l)
+            })
+            .collect()
+    }
+
+    /// Whether the entry can be read without decoding others.
+    pub fn is_independent(&self, index: usize) -> bool {
+        self.block.get(index).is_none_or(Option::is_none)
     }
 
     pub fn file_count(&self) -> usize {
@@ -151,7 +208,13 @@ impl Archive {
         let fail = arc_err(&p2);
         let mut entries = Vec::new();
         let mut raw = Vec::new();
-        let mut push = |i: usize, name: &str, size: u64, crc: Option<u32>, is_dir: bool| {
+        let mut block = Vec::new();
+        let mut push = |i: usize,
+                        in_block: Option<usize>,
+                        name: &str,
+                        size: u64,
+                        crc: Option<u32>,
+                        is_dir: bool| {
             if let Some(p) = clean(name).filter(|p| !p.is_empty()) {
                 entries.push(Entry {
                     path: p,
@@ -160,6 +223,7 @@ impl Archive {
                     is_dir,
                 });
                 raw.push(i);
+                block.push(in_block);
             }
         };
         match format {
@@ -170,18 +234,20 @@ impl Archive {
                 for i in 0..z.len() {
                     let e = z.by_index_raw(i).map_err(|e| fail(e.to_string()))?;
                     let name = e.name().map(|n| n.into_owned()).unwrap_or_default();
-                    push(i, &name, e.size(), Some(e.crc32()), e.is_dir());
+                    push(i, None, &name, e.size(), Some(e.crc32()), e.is_dir());
                 }
             }
             Format::SevenZip => {
                 let a = sevenz_turbo::Archive::open(&path).map_err(|e| fail(e.to_string()))?;
                 for (i, e) in a.files.iter().enumerate() {
                     let crc = e.has_crc.then_some(e.crc as u32);
-                    push(i, e.name(), e.size(), crc, e.is_directory());
+                    let b = a.stream_map.file_block_index.get(i).copied().flatten();
+                    push(i, b, e.name(), e.size(), crc, e.is_directory());
                 }
             }
             Format::Rar => {
                 let a = rars::ArchiveReader::read_path(&path).map_err(|e| fail(e.to_string()))?;
+                let solid = a.is_solid().then_some(0);
                 for (i, m) in a.members().enumerate() {
                     let name = m.meta.name_lossy();
                     let crc = match &m.detail {
@@ -189,7 +255,14 @@ impl Archive {
                         rars::ArchiveMemberDetail::Rar15To40 { crc32, .. } => Some(*crc32),
                         _ => None,
                     };
-                    push(i, &name, m.meta.unpacked_size, crc, m.meta.is_directory);
+                    push(
+                        i,
+                        solid,
+                        &name,
+                        m.meta.unpacked_size,
+                        crc,
+                        m.meta.is_directory,
+                    );
                 }
             }
         }
@@ -198,30 +271,28 @@ impl Archive {
             format,
             entries,
             raw,
+            block,
         })
     }
 
     /// Reads entries into memory (FOMOD configs and images).
     pub fn read(&self, wanted: &[usize]) -> Result<HashMap<usize, Vec<u8>>, InstallError> {
+        self.read_watched(wanted, &Arc::default())
+    }
+
+    /// `read`, reporting to `progress`.
+    pub fn read_watched(
+        &self,
+        wanted: &[usize],
+        progress: &Arc<ReadProgress>,
+    ) -> Result<HashMap<usize, Vec<u8>>, InstallError> {
         if self.format == Format::Rar {
-            let out = Arc::new(Mutex::new(HashMap::new()));
-            let o2 = out.clone();
-            self.rar(wanted, move |i| {
-                Box::new(MemWriter {
-                    index: i,
-                    buf: Vec::new(),
-                    out: o2.clone(),
-                })
-            })?;
-            let mut m = out
-                .lock()
-                .map_err(|_| arc_err(&self.path)("poisoned".into()))?;
-            return Ok(std::mem::take(&mut *m));
+            return self.read_rar(wanted, progress);
         }
         let mut out: HashMap<usize, Vec<u8>> = HashMap::new();
         let sinks: Vec<(usize, Vec<PathBuf>)> = wanted.iter().map(|&i| (i, Vec::new())).collect();
         let collected = std::sync::Mutex::new(&mut out);
-        self.run(&sinks, &|i, r: &mut dyn Read| {
+        self.run(&sinks, progress, &|i, r: &mut dyn Read| {
             let mut v = Vec::with_capacity(self.entries[i].size.min(1 << 26) as usize);
             r.read_to_end(&mut v)?;
             collected
@@ -282,7 +353,7 @@ impl Archive {
             return Ok(written.load(Ordering::Relaxed));
         }
         let written = AtomicU64::new(0);
-        self.run(targets, &|i, r: &mut dyn Read| {
+        self.run(targets, &ReadProgress::default(), &|i, r: &mut dyn Read| {
             let Some(d) = dests.get(&i) else {
                 return Ok(());
             };
@@ -310,6 +381,7 @@ impl Archive {
     fn run(
         &self,
         wanted: &[(usize, Vec<PathBuf>)],
+        progress: &ReadProgress,
         sink: &(dyn Fn(usize, &mut dyn Read) -> io::Result<()> + Sync),
     ) -> Result<(), InstallError> {
         let fail = arc_err(&self.path);
@@ -329,6 +401,7 @@ impl Archive {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         match self.format {
             Format::Zip => {
+                progress.expect(wanted.iter().map(|&i| self.entries[i].size).sum());
                 let chunk = wanted.len().div_ceil(threads).max(16);
                 wanted.par_chunks(chunk).try_for_each(|part| {
                     let f = File::open(&self.path).map_err(InstallError::io(&self.path))?;
@@ -336,7 +409,7 @@ impl Archive {
                         .map_err(|e| fail(e.to_string()))?;
                     for &i in part {
                         let mut e = z.by_index(self.raw[i]).map_err(|e| fail(e.to_string()))?;
-                        sink(i, &mut e).map_err(|e| fail(e.to_string()))?;
+                        sink(i, &mut Watched(&mut e, progress)).map_err(|e| fail(e.to_string()))?;
                     }
                     Ok(())
                 })
@@ -357,8 +430,36 @@ impl Archive {
                 }
                 blocks.sort_unstable();
                 blocks.dedup();
+                // Solid blocks decode sequentially: stop after the last wanted file (FOMOD
+                // configs and images without the rest of the block).
+                let block_of = |raw: usize| map.file_block_index.get(raw).copied().flatten();
+                let mut last_in: HashMap<usize, usize> = HashMap::new();
+                for &raw in by_raw.keys() {
+                    if let Some(b) = block_of(raw) {
+                        let last = last_in.entry(b).or_insert(raw);
+                        *last = raw.max(*last);
+                    }
+                }
+                let needed: u64 = a
+                    .files
+                    .iter()
+                    .enumerate()
+                    .filter(|(raw, _)| {
+                        block_of(*raw)
+                            .and_then(|b| last_in.get(&b))
+                            .is_some_and(|last| raw <= last)
+                    })
+                    .map(|(_, f)| f.size())
+                    .sum();
+                progress.expect(needed);
                 let groups = threads.min(blocks.len()).max(1);
-                let per_block_threads = (threads / groups).max(1) as u32;
+                // Several threads decode far ahead and finish that even when the read stops
+                // early: seconds for the first megabyte of a large block.
+                let per_block_threads = if needed < THREADS_FROM {
+                    1
+                } else {
+                    (threads / groups).max(1) as u32
+                };
                 let chunk = blocks.len().div_ceil(groups);
                 blocks.par_chunks(chunk.max(1)).try_for_each(|part| {
                     let mut r = sevenz_turbo::ArchiveReader::open(
@@ -369,21 +470,13 @@ impl Archive {
                     .with_threads(per_block_threads);
                     for &b in part {
                         let first = r.archive().stream_map.block_first_file_index[b];
-                        // Solid blocks decode sequentially: stop after the last wanted
-                        // file (FOMOD configs and images without the rest of the block).
-                        let last = by_raw
-                            .keys()
-                            .copied()
-                            .filter(|&raw| {
-                                map.file_block_index.get(raw).copied().flatten() == Some(b)
-                            })
-                            .max()
-                            .unwrap_or(usize::MAX);
+                        let last = last_in.get(&b).copied().unwrap_or(usize::MAX);
                         let mut k = 0usize;
                         let dec = r.block_decoder(b).map_err(|e| fail(e.to_string()))?;
                         dec.for_each_entries(&mut |_entry, rd| {
                             let raw = first + k;
                             k += 1;
+                            let rd: &mut dyn Read = &mut Watched(rd, progress);
                             if let Some(&i) = by_raw.get(&raw) {
                                 sink(i, rd).map_err(sevenz_turbo::Error::from)?;
                             } else {
@@ -398,6 +491,58 @@ impl Archive {
             }
             Format::Rar => Err(fail("internal: rar goes through Archive::rar".into())),
         }
+    }
+
+    /// Reads rar members into memory: only the wanted ones, in solid archives also those
+    /// before them (`extract_to_parallel_buffered` would decode the whole archive).
+    fn read_rar(
+        &self,
+        wanted: &[usize],
+        progress: &Arc<ReadProgress>,
+    ) -> Result<HashMap<usize, Vec<u8>>, InstallError> {
+        let fail = arc_err(&self.path);
+        let a = rars::ArchiveReader::read_path(&self.path).map_err(|e| fail(e.to_string()))?;
+        let by_raw: HashMap<usize, usize> = wanted
+            .iter()
+            .filter(|&&i| i < self.entries.len() && !self.entries[i].is_dir)
+            .map(|&i| (self.raw[i], i))
+            .collect();
+        let Some(&last) = by_raw.keys().max() else {
+            return Ok(HashMap::new());
+        };
+        let solid = a.is_solid();
+        progress.expect(
+            a.members()
+                .enumerate()
+                .take(last + 1)
+                .filter(|(raw, _)| solid || by_raw.contains_key(raw))
+                .map(|(_, m)| m.meta.unpacked_size)
+                .sum(),
+        );
+        let out = Arc::new(Mutex::new(HashMap::new()));
+        let mut next = 0usize;
+        a.extract_with_control(rars::ArchiveReadOptions::new(), |m| {
+            let raw = next;
+            next += 1;
+            let to: Box<dyn Write> = match by_raw.get(&raw) {
+                _ if raw > last => return Ok(rars::ExtractionDecision::Stop),
+                _ if !m.meta.has_payload() => return Ok(rars::ExtractionDecision::Skip),
+                Some(&index) => Box::new(MemWriter {
+                    index,
+                    buf: Vec::new(),
+                    out: out.clone(),
+                }),
+                None if solid => Box::new(io::sink()),
+                None => return Ok(rars::ExtractionDecision::Skip),
+            };
+            Ok(rars::ExtractionDecision::Extract(Box::new(WatchedWriter(
+                to,
+                progress.clone(),
+            ))))
+        })
+        .map_err(|e| fail(e.to_string()))?;
+        let mut m = out.lock().map_err(|_| fail("poisoned".into()))?;
+        Ok(std::mem::take(&mut *m))
     }
 
     /// Runs a rar extraction: `open(entry)` gives the writer for each wanted entry.
@@ -431,6 +576,32 @@ impl Archive {
             })
         })
         .map_err(|e| fail(e.to_string()))
+    }
+}
+
+/// Reports what is read through it.
+struct Watched<'a>(&'a mut dyn Read, &'a ReadProgress);
+
+impl Read for Watched<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.0.read(buf)?;
+        self.1.add(n);
+        Ok(n)
+    }
+}
+
+/// Reports what is written through it.
+struct WatchedWriter(Box<dyn Write>, Arc<ReadProgress>);
+
+impl Write for WatchedWriter {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        let n = self.0.write(b)?;
+        self.1.add(n);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
     }
 }
 

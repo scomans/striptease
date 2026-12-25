@@ -32,6 +32,9 @@ h2 {
 .type.ai-tag {
   color: var(--st-color-accent);
 }
+legend .ai-tag {
+  margin-left: var(--st-space-2);
+}
 .ai-note {
   padding: var(--st-space-2);
   border-left: 3px solid var(--st-color-accent);
@@ -43,6 +46,9 @@ h2 {
   gap: 4px;
   color: var(--st-color-fg-muted);
   font-size: var(--st-font-size-small);
+}
+.group .legend {
+  margin-left: var(--st-space-2);
 }
 .steps {
   display: flex;
@@ -87,11 +93,13 @@ h2 {
   border-radius: var(--st-radius);
   cursor: pointer;
 }
+/* The browser's uneven margins push the box off the middle of its text. */
+.option input {
+  flex: none;
+  margin: 0;
+}
 .option:hover {
   background: var(--st-color-row-hover);
-}
-.option.changed {
-  background: color-mix(in srgb, var(--st-color-warning) 14%, transparent);
 }
 .option.unusable {
   color: var(--st-color-fg-disabled);
@@ -106,14 +114,16 @@ h2 {
 .mark.prev {
   background: var(--st-color-success);
 }
-.mark.changed {
-  background: var(--st-color-warning);
-}
-.mark.prev.changed {
-  background: linear-gradient(90deg, var(--st-color-success) 50%, var(--st-color-warning) 50%);
+.default {
+  color: var(--st-color-info);
+  line-height: 1;
 }
 .pname {
   flex: 1;
+  font-weight: 600;
+}
+.pname.none {
+  font-weight: normal;
 }
 .type {
   font-size: var(--st-font-size-small);
@@ -153,4 +163,13 @@ footer {
 }
 .warn {
   color: var(--st-color-warning);
+}
+.loading {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+}
+.loading progress {
+  width: 120px;
+  accent-color: var(--st-color-accent);
 }

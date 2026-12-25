@@ -148,3 +148,21 @@ main {
   place-items: center;
   height: 100%;
 }
+.reading {
+  background: color-mix(in srgb, var(--st-color-info) 18%, transparent);
+}
+.reading .what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reading progress {
+  flex: 1;
+  min-width: 120px;
+  max-width: 400px;
+  accent-color: var(--st-color-accent);
+}
+.reading .percent {
+  min-width: 5ch;
+  font-variant-numeric: tabular-nums;
+}

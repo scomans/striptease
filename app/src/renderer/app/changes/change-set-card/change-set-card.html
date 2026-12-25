@@ -198,7 +198,7 @@
                 Let {{ ws.agentName() }} pick the options
               </button>
               @if (choicesLeft().length > 1) {
-                <button class="st-button primary" [disabled]="!!installing()" (click)="installAll()">
+                <button class="st-button primary" [disabled]="!!installer.asking()" (click)="left.install(c.id, choicesLeft())">
                   Install them one after another…
                 </button>
               }
@@ -213,15 +213,21 @@
                 <span [title]="u.mod">{{ u.mod }}</span>
                 <span class="what" [class.bad]="!!u.skipped" [class.attn]="!!u.needsChoices" [title]="u.skipped || u.needsChoices || ''">
                   @if (u.needsChoices) {
-                    @if (installing() === u.mod) {
-                      <span class="tag busy">installing…</span>
-                    } @else if (u.file) {
-                      <button class="st-button" [disabled]="!!installing()" (click)="installByHand(u)">Install with choices…</button>
+                    @if (installer.updates().get(u.mod); as state) {
+                      <span class="tag busy">{{ state }}…</span>
+                    } @else {
+                      @if (u.file) {
+                        <button class="st-button" [disabled]="!!installer.asking()" (click)="left.install(c.id, [u])">
+                          Install with choices…
+                        </button>
+                      }
+                      @if (suggestions.for(u); as sg) {
+                        <span class="tag ai st-ai" [title]="sg.summary">{{ ws.agentName() }} picked</span>
+                      }
+                      needs installer choices: {{ u.needsChoices }}
                     }
-                    @if (suggested()[u.mod]?.file === u.file) {
-                      <span class="tag ai st-ai" [title]="suggested()[u.mod]?.summary ?? ''">{{ ws.agentName() }} picked</span>
-                    }
-                    needs installer choices: {{ u.needsChoices }}
+                  } @else if (u.installedSince) {
+                    <span title="Not by this change set, but this file or a newer one is installed by now">installed since</span>
                   } @else if (u.byHand) {
                     installed with installer choices
                   } @else if (u.skipped) {

@@ -28,8 +28,6 @@ export class ModUpdates {
   readonly results = signal<AppliedUpdate[]>([]);
   /** The running or last update run: the mods with their versions (from → to). */
   readonly run = signal<{ mods: Map<string, UpdateRunMod> } | null>(null);
-  /** The mod being installed by hand (installer dialogs, then the install). */
-  readonly installing = signal('');
   /** Increases after a run (the Updates page reloads its list). */
   readonly seq = signal(0);
 
@@ -88,13 +86,9 @@ export class ModUpdates {
   /** An update whose FOMOD installer needs new choices: the normal install dialog. */
   async installByHand(r: AppliedUpdate) {
     if (!r.file) return;
-    this.installing.set(r.mod);
-    try {
-      const done = await this.installer.installUpdate(r.file, r.mod);
-      if (done) this.results.update((l) => l.map((x) => (x === r ? { ...x, needsChoices: undefined } : x)));
-    } finally {
-      this.installing.set('');
+    await this.installer.installUpdate(r.file, r.mod, async () => {
+      this.results.update((l) => l.map((x) => (x === r ? { ...x, needsChoices: undefined } : x)));
       this.seq.update((n) => n + 1);
-    }
+    });
   }
 }

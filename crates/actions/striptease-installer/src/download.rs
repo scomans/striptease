@@ -192,6 +192,17 @@ pub fn name_candidates(
     (tidy_name(&suggested), out)
 }
 
+/// Could an installed mod named `mod_name`, from the same Nexus page, be an earlier version
+/// of this download? Main files go by the page's name or their title. Optional files only
+/// by their title: the page's name is the main mod, which they must not replace.
+pub fn is_earlier_version(meta: &DownloadMeta, mod_name: &str) -> bool {
+    let is = |s: &str| {
+        let s = tidy_name(s);
+        !s.is_empty() && s.eq_ignore_ascii_case(mod_name)
+    };
+    is(&meta.name) || (meta.is_main && is(&meta.mod_name))
+}
+
 // ----- archive kind cache ------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -360,6 +371,12 @@ mod tests {
             ..meta.clone()
         };
         assert_eq!(name_candidates(p, Some(&opt), None).0, "1Atronach");
+        // Installed under the file's title or the page's name: both are the main file.
+        assert!(is_earlier_version(&meta, "1atronach"));
+        assert!(is_earlier_version(&meta, "Flame Atronach SE"));
+        assert!(!is_earlier_version(&meta, "Something else"));
+        assert!(is_earlier_version(&opt, "1Atronach"));
+        assert!(!is_earlier_version(&opt, "Flame Atronach SE"));
         assert_eq!(
             name_candidates(p, None, Some("Fomod: Name")).0,
             "Fomod Name"

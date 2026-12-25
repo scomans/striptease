@@ -1,23 +1,13 @@
 // A change set on the Changes page.
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  effect,
-  inject,
-  input,
-  linkedSignal,
-  output,
-  signal,
-  untracked,
-} from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal, output, untracked } from '@angular/core';
 
-import type { AppliedUpdate, ChangeSet, FomodSuggestion } from '../../../../shared/backend-api';
+import type { ChangeSet } from '../../../../shared/backend-api';
 import { ApplyProgress } from '../apply-progress/apply-progress';
 import { opSummary, when } from '../change-text';
 import { ListDiffView } from '../list-diff-view/list-diff-view';
 import { Installer } from '../../downloads/installer';
-import { Backend } from '../../shell/services';
+import { InstallerSuggestions } from '../../downloads/installer-suggestions';
+import { LeftUpdates, leftUpdates } from '../left-updates';
 import { Workspace } from '../../shell/workspace';
 
 export type ChangeAction = 'apply' | 'reject' | 'undo' | 'refresh';
@@ -60,15 +50,14 @@ export class ChangeSetCard {
   /** Whether the details (tabs, actions) start shown; a running action shows them. */
   readonly expanded = input(true);
   readonly open = linkedSignal(() => this.expanded() || !!this.working());
-  /** The mod whose update is being installed with installer choices. */
-  readonly installing = signal('');
-  /** Updates the apply left for installer choices that have an archive. */
   /** What a label adds to a mod: the entries of `after` it did not have before. */
   added(l: { before: string[]; after: string[] }): string {
     return l.after.filter((x) => !l.before.includes(x)).join(', ');
   }
 
-  readonly choicesLeft = computed(() => (this.set().result?.updates ?? []).filter((u) => u.needsChoices && u.file));
+  readonly installer = inject(Installer);
+  /** Updates the apply left for installer choices, without those already being installed. */
+  readonly choicesLeft = computed(() => leftUpdates(this.set()).filter((u) => !this.installer.updates().has(u.mod)));
   readonly tab = linkedSignal(() => this.startTab());
   /** Some updates were not installed (skipped or need installer choices). */
   readonly applyBad = computed(
@@ -79,44 +68,13 @@ export class ChangeSetCard {
   readonly summary = opSummary;
   readonly when = when;
 
-  private readonly installer = inject(Installer);
-  private readonly backend = inject(Backend);
+  readonly left = inject(LeftUpdates);
   readonly ws = inject(Workspace);
-  /** Installer choices the AI CLI suggested in this instance, by mod. */
-  readonly suggested = signal<Record<string, FomodSuggestion>>({});
-  readonly suggestedCount = computed(() => {
-    const sg = this.suggested();
-    return this.choicesLeft().filter((u) => sg[u.mod]?.file === u.file).length;
-  });
-
-  /** Installs one update with the installer dialogs; false when it was not installed. */
-  async installByHand(u: AppliedUpdate): Promise<boolean> {
-    const dir = this.ws.session()?.instanceDir;
-    if (!u.file || !dir) return false;
-    this.installing.set(u.mod);
-    try {
-      const done = await this.installer.installUpdate(u.file, u.mod);
-      if (!done) return false;
-      await this.ws.aiAction(async () => (await this.backend.ready).changeSetUpdateByHand(dir, this.set().id, u.mod));
-      return true;
-    } finally {
-      this.installing.set('');
-    }
-  }
-
-  /** Goes through every update that needs choices; stops when one is cancelled. */
-  async installAll() {
-    for (const u of this.choicesLeft()) if (!(await this.installByHand(u))) break;
-  }
+  /** Installer choices the AI CLI picked, also when they equal last time's. */
+  readonly suggestions = inject(InstallerSuggestions);
+  readonly suggestedCount = computed(() => this.choicesLeft().filter((u) => this.suggestions.for(u)).length);
 
   constructor() {
-    // Suggestions arrive through the AI state's change counter; only sets that wait for choices ask.
-    effect(() => {
-      this.ws.ai();
-      const dir = this.ws.session()?.instanceDir;
-      if (!dir || !this.choicesLeft().length) return;
-      void untracked(async () => this.suggested.set(await (await this.backend.ready).fomodSuggestions(dir)));
-    });
     // Applying or undoing shows its progress (and then the result) in the Apply tab.
     effect(() => {
       const w = this.working();

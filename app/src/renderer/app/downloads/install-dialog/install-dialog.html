@@ -45,8 +45,18 @@
       >
     </fieldset>
   }
-  @if (info.fromFile && !exists() && !data.reinstall) {
-    <div class="muted small">Already installed from this file as „{{ info.fromFile.name }}“.</div>
+  @if (otherName(); as other) {
+    @if (exists()) {
+      <div class="muted small">
+        This mod is already installed under this name. To keep it and install a second copy, use another name, e.g.
+        <button type="button" class="st-button ghost" (click)="name.set(info.suggested)">{{ info.suggested }}</button>
+      </div>
+    } @else {
+      <div class="st-banner">
+        Already installed as „{{ other }}“: this name adds a second mod.
+        <button type="button" class="st-button" (click)="name.set(other)">Update „{{ other }}“ instead</button>
+      </div>
+    }
   }
 
   @if (info.kind === 'fomod') {

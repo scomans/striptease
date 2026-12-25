@@ -7,7 +7,7 @@
 // instance, key or Nexus server is involved.
 //
 //   STRIPTEASE_CONFIG_DIR=/tmp/cfg pnpm test:nexus
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { type IncomingMessage, createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -20,7 +20,7 @@ if (!process.env.STRIPTEASE_CONFIG_DIR) {
 process.env.STRIPTEASE_CUSTOM_CONFIG = '1';
 process.env.STRIPTEASE_NEXUS_MEMORY_KEY = '1';
 
-import type { ChangeSet, DownloadRow, ModUpdate, QueueItem, UpdateCheckResult } from '../../shared/backend-api';
+import type { ChangeSet, DownloadRow, FomodRecordInfo, FomodView, ModUpdate, QueueItem, UpdateCheckResult } from '../../shared/backend-api';
 import { zip } from './test-zip';
 
 // ----- mock Nexus ------------------------------------------------------------------------------
@@ -170,6 +170,39 @@ const server = createServer((req, res) => {
   send(404, { message: 'Not found' });
 });
 
+// ----- a mod with a FOMOD installer ------------------------------------------------------------
+
+/** An installer with one choice (body A or B) and, in newer versions, an extra group. */
+function fomodZip(version: string, extraGroup: boolean): Buffer {
+  const group = (name: string, options: [string, string][]) =>
+    `<group name="${name}" type="SelectExactlyOne"><plugins order="Explicit">${options
+      .map(
+        ([n, src]) =>
+          `<plugin name="${n}"><description/><files><file source="${src}" destination="${name}.txt"/></files>` +
+          '<typeDescriptor><type name="Optional"/></typeDescriptor></plugin>',
+      )
+      .join('')}</plugins></group>`;
+  const extra = extraGroup
+    ? group('Extra', [
+        ['None', 'x.txt'],
+        ['Some', 'y.txt'],
+      ])
+    : '';
+  const body = group('Body', [
+    ['A', 'a.txt'],
+    ['B', 'b.txt'],
+  ]);
+  return zip({
+    'fomod/ModuleConfig.xml':
+      '<config><moduleName>Skeleton</moduleName><installSteps order="Explicit"><installStep name="Main">' +
+      `<optionalFileGroups order="Explicit">${body}${extra}</optionalFileGroups></installStep></installSteps></config>`,
+    'a.txt': `A ${version}`,
+    'b.txt': `B, ${version}`,
+    'x.txt': 'x',
+    'y.txt': 'yy',
+  });
+}
+
 // ----- checks ---------------------------------------------------------------------------------
 
 let failed = 0;
@@ -208,7 +241,21 @@ async function main() {
   const other = join(inst, 'mods', 'OtherMod');
   mkdirSync(other, { recursive: true });
   writeFileSync(join(other, 'meta.ini'), '[General]\ngameName=SkyrimSE\nmodid=1234\nversion=2.0\nrepository=Nexus\n');
-  writeFileSync(join(inst, 'profiles', 'Default', 'modlist.txt'), '+TestMod\n+OtherMod\n');
+  // Installed by another manager with option B: no installer choices are recorded.
+  const skeleton = join(inst, 'mods', 'Skeleton');
+  mkdirSync(skeleton, { recursive: true });
+  writeFileSync(join(skeleton, 'Body.txt'), 'B, v1');
+  writeFileSync(join(skeleton, 'meta.ini'), '[General]\ngameName=SkyrimSE\nversion=1.0\ninstallationFile=Skeleton-1.zip\n');
+  const downloads = join(inst, 'downloads');
+  mkdirSync(downloads, { recursive: true });
+  for (const [v, extra] of [
+    [2, false],
+    [3, true],
+  ] as const) {
+    writeFileSync(join(downloads, `Skeleton-${v}.zip`), fomodZip(`v${v}`, extra));
+    writeFileSync(join(downloads, `Skeleton-${v}.zip.meta`), `[General]\ngameName=SkyrimSE\nmodID=77\nfileID=${v}\nversion=${v}.0\n`);
+  }
+  writeFileSync(join(inst, 'profiles', 'Default', 'modlist.txt'), '+TestMod\n+OtherMod\n+Skeleton\n');
   console.log(`instance: ${inst}`);
 
   initNexus();
@@ -319,6 +366,65 @@ async function main() {
   await native.installArchive(s.handle, { file: 'TestMod-1234-2-0.zip', name: 'TestMod', mode: 'replace', enable: true });
   const after = ((await native.nexusUpdates(s.handle, false)) as { mods: ModUpdate[] }).mods.map((m) => m.name);
   check('manual install of the update clears the entry', before.includes('TestMod') && !after.includes('TestMod'), { before, after });
+
+  // FOMOD update without recorded choices: left for the installer, until the choices the
+  // installed version was made with are saved.
+  const { saveInstalled } = await import('../ai/fomod-suggest');
+  const { edited } = await import('../sessions');
+  const updateSkeleton = async (fileId: number) => {
+    const set = await changes.propose(inst, undefined, 'user', 'Update Skeleton', '', [
+      { op: 'updateMod', mod: 'Skeleton', modId: 77, fileId, version: `${fileId}.0`, risk: 'low' },
+    ]);
+    return (await changes.apply(inst, set.id, 'user')).result?.updates?.[0];
+  };
+  const body = () => readFileSync(join(skeleton, 'Body.txt'), 'utf8');
+  const save = async (options?: string[], force = false) => {
+    const at = native.modIndex(s.handle, 'Skeleton')!;
+    const picks = options && {
+      file: 'Skeleton-2.zip',
+      choices: [{ step: 0, group: 0, options: options.map((name) => ({ name })) }],
+    };
+    return saveInstalled(s, at, 'Skeleton', picks, force);
+  };
+  const asked = await updateSkeleton(2);
+  check(
+    'FOMOD update without a record waits for the installer',
+    /no recorded/.test(asked?.needsChoices ?? '') && asked?.file === 'Skeleton-2.zip' && body() === 'B, v1',
+    asked,
+  );
+  check('without the old archive nothing is reconstructed', (await save()).status === 'noArchive');
+  const wrong = await save(['C']).then(
+    () => '',
+    (e: Error) => e.message,
+  );
+  check('unknown options are refused', /no option "C"/.test(wrong), wrong);
+  check('choices named by the AI are saved', (await save(['B'])).status === 'saved' && body() === 'B, v1');
+  const reused = await updateSkeleton(2);
+  check('the next update reuses them', !reused?.needsChoices && !reused?.skipped && body() === 'B, v2', { reused, body: body() });
+  check("the user's own choices are kept", (await save(['A'])).status === 'kept');
+  check('unless replacing them is asked for', (await save(['A'], true)).status === 'saved');
+  const grown = await updateSkeleton(3);
+  check('new options of an update still ask', /new options: Main › Extra/.test(grown?.needsChoices ?? '') && body() === 'B, v2', grown);
+  const open = async () => (await changes.list(inst, false)).flatMap((c) => c.result?.updates ?? []).filter((u) => u.needsChoices);
+  check(
+    'only the update that is not installed yet stays open',
+    (await open()).map((u) => u.file).join() === 'Skeleton-3.zip',
+    await open(),
+  );
+  const wiz = (await native.fomodOpen(s.handle, 'Skeleton-3.zip', 'Skeleton')) as FomodView;
+  await native.installArchive(s.handle, { file: 'Skeleton-3.zip', name: 'Skeleton', mode: 'replace', wizard: wiz.id, choices: [] });
+  edited(s.handle, null);
+  check('installed another way, it is no longer open', (await open()).length === 0, await open());
+  rmSync(join(skeleton, 'Extra.txt'));
+  writeFileSync(join(downloads, 'Skeleton-1.zip'), fomodZip('v1', false));
+  writeFileSync(join(skeleton, 'Body.txt'), 'B, v1');
+  const meta1 = readFileSync(join(skeleton, 'meta.ini'), 'utf8').replace(/installationFile=.*/, 'installationFile=Skeleton-1.zip');
+  writeFileSync(join(skeleton, 'meta.ini'), meta1);
+  const s2 = await openUiSession(inst);
+  const rebuilt = await saveInstalled(s2, native.modIndex(s2.handle, 'Skeleton')!, 'Skeleton', undefined, true);
+  check('choices are reconstructed from the old archive', rebuilt.status === 'saved' && rebuilt.confidence === 1, rebuilt);
+  const record = native.fomodRecord(s2.handle, native.modIndex(s2.handle, 'Skeleton')!) as FomodRecordInfo;
+  check('the record names option B', record.record?.steps[0]?.groups[0]?.chosen.join() === 'B', record.record);
 
   // NXM link (with a key, as from "Mod Manager Download").
   const expires = Math.floor(Date.now() / 1000) + 3600;

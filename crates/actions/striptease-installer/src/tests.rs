@@ -71,6 +71,15 @@ fn lists_and_extracts_zip_and_7z() {
     sevenz_turbo::compress_to_path(&src, &sz).unwrap();
     let a = Archive::open(&sz).unwrap();
     assert_eq!(a.format, Format::SevenZip);
+    let (foo, _) = a
+        .files()
+        .find(|(_, e)| e.path.ends_with("Foo.esp"))
+        .unwrap();
+    let progress = std::sync::Arc::default();
+    let data = a.read_watched(&[foo], &progress).unwrap();
+    assert_eq!(data[&foo], b"plugin");
+    let (done, total) = progress.get();
+    assert!(done == total && total >= 6, "{done} of {total}");
     let plan = plan::simple(&a, "Data");
     assert_eq!(plan.len(), 3);
     let out = d.join("out");
@@ -82,6 +91,21 @@ fn lists_and_extracts_zip_and_7z() {
     assert_eq!(read(&out.join("Foo.esp")), "plugin");
     assert_eq!(read(&out.join("textures/a.dds")), "tex");
     assert_eq!(read(&out.join("empty.txt")), "");
+
+    // The rest of a solid block before a file comes for free; what lies behind it does not.
+    let solid = d.join("solid.7z");
+    let mut w = sevenz_turbo::ArchiveWriter::create(&solid).unwrap();
+    w.push_source_path(&src, |_| true).unwrap();
+    w.finish().unwrap();
+    assert!(a.files().all(|(i, _)| a.on_the_way(&[i]).is_empty()));
+    let a = Archive::open(&solid).unwrap();
+    let order: Vec<usize> = a
+        .files()
+        .filter(|(_, e)| e.size > 0)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(a.on_the_way(&[order[1]]), [order[0]]);
+    assert!(a.on_the_way(&[order[0]]).is_empty());
     let _ = fs::remove_dir_all(&d);
 }
 
@@ -199,7 +223,12 @@ fn fomod_install_and_reconstruction() {
     );
     let a = Archive::open(&zip).unwrap();
     let layout = a.layout();
-    let pkg = FomodPackage::load(&a, &layout).unwrap();
+    let pkg = FomodPackage::load(
+        &a,
+        &layout,
+        &FomodFiles::read(&a, &layout, &Default::default()).unwrap(),
+    )
+    .unwrap();
     assert_eq!(pkg.config.name, "Zip Fomod");
     assert_eq!(pkg.version(), "2.0");
     assert_eq!(
@@ -261,6 +290,16 @@ fn real_archives_match_7zip() {
             .map(|(dst, i)| (*i, vec![d.join("ours").join(dst)]))
             .collect();
         a.extract(&targets).unwrap();
+        // Reading single files gives the same bytes, and the progress ends at its total.
+        let pick: Vec<usize> = files.iter().map(|(_, i)| *i).step_by(97).collect();
+        let progress = std::sync::Arc::default();
+        let read = a.read_watched(&pick, &progress).unwrap();
+        for (dst, i) in files.iter().filter(|(_, i)| pick.contains(i)) {
+            let ours = fs::read(d.join("ours").join(dst)).unwrap();
+            assert!(read.get(i).cloned().unwrap_or_default() == ours, "{dst}");
+        }
+        let (done, total) = progress.get();
+        assert_eq!(done, total);
         let st = std::process::Command::new("7z")
             .arg("x")
             .arg("-y")

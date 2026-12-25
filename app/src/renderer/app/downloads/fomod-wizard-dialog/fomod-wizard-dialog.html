@@ -8,8 +8,11 @@
     @if (view.previous; as prev) {
       @if (prev.hasChoices) {
         <span class="legend"><span class="mark prev"></span>chosen last time</span>
-        <span class="legend"><span class="mark changed"></span>differs from last time</span>
+        <span class="legend"><span class="default" aria-hidden="true">★</span>installer's default</span>
         <button class="st-button" type="button" [title]="previousTitle()" (click)="usePrevious()">Use previous choices</button>
+        <button class="st-button" type="button" title="Start from what the installer preselects" (click)="useDefaults()">
+          Use defaults
+        </button>
       }
     }
     @if (!suggestion() && data.ai) {
@@ -65,16 +68,19 @@
           <fieldset class="group">
             <legend>
               {{ g.name }} <span class="muted small">{{ kindHint(g.kind) }}</span>
+              @if (g.kind === 'SelectAny' && chosenBefore(si.step, gi, none)) {
+                <span class="legend"><span class="mark prev"></span>none chosen last time</span>
+              }
+              @if (g.kind === 'SelectAny' && pickedByAgent(si.step, gi, none)) {
+                <span class="type ai-tag st-ai">{{ ws.agentName() }} picked none</span>
+              }
             </legend>
             @for (p of g.plugins; track pi; let pi = $index) {
               @let type = ge?.types?.[pi] ?? 'Optional';
               @let on = !!ge?.selected?.includes(pi);
-              @let prev = mark(si.step, gi, pi);
               <label
                 class="option"
                 [class.on]="on"
-                [class.prev]="prev === 1"
-                [class.changed]="prev !== -1 && (prev === 1) !== on"
                 [class.unusable]="type === 'NotUsable'"
                 (mouseenter)="hover.set({ step: si.step, group: gi, plugin: pi })"
                 (focusin)="hover.set({ step: si.step, group: gi, plugin: pi })"
@@ -87,13 +93,41 @@
                   [disabled]="type === 'NotUsable' || type === 'Required' || g.kind === 'SelectAll'"
                   (click)="pick(si.step, gi, pi)"
                 />
-                <span class="mark" [class.prev]="prev === 1" [class.changed]="prev !== -1 && (prev === 1) !== on"></span>
-                <span class="pname">{{ p.name }}</span>
-                @if (note(si.step, gi, pi)) {
-                  <span class="type ai-tag st-ai" [title]="note(si.step, gi, pi)">{{ ws.agentName() }}</span>
+                <span class="mark" [class.prev]="chosenBefore(si.step, gi, pi)"></span>
+                <span class="pname"
+                  >{{ p.name }}
+                  @if (g.kind !== 'SelectAll' && ge?.defaults?.includes(pi)) {
+                    <span class="default" title="The installer's default" aria-label="the installer's default">★</span>
+                  }
+                </span>
+                @if (pickedByAgent(si.step, gi, pi)) {
+                  <span class="type ai-tag st-ai" [title]="note(si.step, gi, pi)">{{ ws.agentName() }} picked</span>
                 }
                 @if (typeHint(type); as t) {
                   <span class="type" [class]="'type ' + type">{{ t }}</span>
+                }
+              </label>
+            }
+            @if (g.kind === 'SelectAtMostOne') {
+              @let on = ge?.selected?.length === 0;
+              <label class="option" (mouseenter)="hover.set(null)" (focusin)="hover.set(null)">
+                <input
+                  type="radio"
+                  [name]="'g' + si.step + '-' + gi"
+                  [checked]="on"
+                  [attr.data-on]="on ? 1 : 0"
+                  [disabled]="!!ge?.types?.includes('Required')"
+                  (click)="pick(si.step, gi, none)"
+                />
+                <span class="mark" [class.prev]="chosenBefore(si.step, gi, none)"></span>
+                <span class="pname none"
+                  >None
+                  @if (ge?.defaults?.length === 0) {
+                    <span class="default" title="The installer's default" aria-label="the installer's default">★</span>
+                  }
+                </span>
+                @if (pickedByAgent(si.step, gi, none)) {
+                  <span class="type ai-tag st-ai">{{ ws.agentName() }} picked</span>
                 }
               </label>
             }
@@ -105,6 +139,8 @@
       @if (shown(); as p) {
         @if (p.image && images()[p.image]) {
           <img [src]="images()[p.image]" alt="" />
+        } @else if (p.image && loadingImages().has(p.image)) {
+          <p class="muted loading" role="status">Loading the picture… <progress></progress></p>
         }
         <h2>{{ p.name }}</h2>
         @if (hoverNote(); as n) {

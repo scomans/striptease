@@ -246,6 +246,7 @@ const api: BackendApi = {
   downloadsList: (h) => native.downloadsList(h),
   detectDownloadKinds: (h, files) => native.detectDownloadKinds(h, files),
   inspectArchive: async (h, file) => (await native.inspectArchive(h, file)) as ArchiveInspection,
+  archiveReadProgress: (file) => native.archiveReadProgress(file),
   fomodOpen: async (h, file, modName) => (await native.fomodOpen(h, file, modName)) as FomodView,
   fomodEvaluate: (id, choices) => native.fomodEvaluate(id, choices) as FomodEvaluation,
   fomodImages: (id, paths) => native.fomodImages(id, paths),

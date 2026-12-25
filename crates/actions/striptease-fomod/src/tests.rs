@@ -464,6 +464,42 @@ fn reconstruction_reports_partial_matches() {
 }
 
 #[test]
+fn known_choices_leave_other_groups_unknown() {
+    let c = cfg();
+    let mut known = Choices::new();
+    known.insert((0, 0), vec![0]);
+    let e = evaluate(&c, &EmptyContext, &known);
+    let rec = Record::from_known(&c, &e, &known);
+    assert_eq!(rec.source, RecordSource::Reconstructed);
+    assert_eq!(rec.choices(&c), known);
+    // The step's other group and the other steps were not given: nothing is claimed.
+    let (s0, s1) = (&c.steps[0], &c.steps[1]);
+    assert!(rec.group_for(&s0.name, &s0.groups[1].name).is_none());
+    assert_eq!(rec.step_seen(&s1.name), Some(false));
+}
+
+#[test]
+fn choosing_nothing_differs_from_a_removed_option() {
+    let c = cfg();
+    let mut known = Choices::new();
+    known.insert((0, 1), vec![]);
+    known.insert((0, 0), vec![0]);
+    let e = evaluate(&c, &EmptyContext, &known);
+    let mut rec = Record::from_known(&c, &e, &known);
+    assert_eq!(rec.chose_none(&c), [(0, 1)]);
+    // The defaults stay known next to the choice.
+    let plain = evaluate(&c, &EmptyContext, &Choices::new());
+    assert_eq!(e.steps[0].groups[0].selected, [0]);
+    assert_eq!(
+        e.steps[0].groups[0].defaults,
+        plain.steps[0].groups[0].selected
+    );
+    // The option chosen then is gone from the installer: not "nothing chosen".
+    rec.steps[0].groups[1].chosen = vec!["Removed".into()];
+    assert!(rec.chose_none(&c).is_empty());
+}
+
+#[test]
 fn review_finds_new_recommendations_removed_targets_and_new_steps() {
     let c = cfg();
     // Installed without Lux, with JK's patch chosen while JK was active.

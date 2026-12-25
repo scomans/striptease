@@ -155,6 +155,9 @@
             <span class="muted ver">{{ r.mods.get(u.mod)?.from || '?' }} ➔ {{ r.mods.get(u.mod)?.to || '?' }}</span>
             <span class="what" [title]="u.skipped || u.needsChoices || ''">
               @if (u.needsChoices) {
+                @if (suggestions.for(u); as sg) {
+                  <span class="tag ai st-ai" [title]="sg.summary">{{ ws.agentName() }} picked</span>
+                }
                 needs installer choices: {{ u.needsChoices }}
               } @else if (u.skipped) {
                 {{ u.skipped }}
@@ -164,10 +167,10 @@
               }
             </span>
             <span class="act">
-              @if (installing() === u.mod) {
-                <span class="tag busy">installing…</span>
+              @if (installer.updates().get(u.mod); as state) {
+                <span class="tag busy">{{ state }}…</span>
               } @else if (u.needsChoices && u.file) {
-                <button class="st-button" [disabled]="readOnly() || !!installing()" (click)="installByHand(u)">
+                <button class="st-button" [disabled]="readOnly() || !!installer.asking()" (click)="installByHand(u)">
                   Install with choices…
                 </button>
               }

@@ -2,7 +2,15 @@
 // through the install dialog and the FOMOD wizard, and keeps review and import state.
 import { Injectable, inject, signal } from '@angular/core';
 
-import type { BackendApi, FomodImportOffer, GroupChoice, InstallResult, ModRow, ReviewEntry } from '../../../shared/backend-api';
+import type {
+  BackendApi,
+  FomodImportOffer,
+  GroupChoice,
+  InstallOptions,
+  InstallResult,
+  ModRow,
+  ReviewEntry,
+} from '../../../shared/backend-api';
 import type { Client } from '../../../shared/rpc';
 import { FomodWizardDialog, type WizardData, type WizardResult } from './fomod-wizard-dialog/fomod-wizard-dialog';
 import { InstallDialog, type InstallChoice, type InstallDialogData } from './install-dialog/install-dialog';
@@ -15,6 +23,13 @@ import { Workspace } from '../shell/workspace';
 export interface Placement {
   target?: number;
   into?: number;
+}
+
+/** An install the user went through the dialogs for, ready to run. */
+interface Planned {
+  handle: number;
+  options: InstallOptions;
+  choice: InstallChoice;
 }
 
 /** Runs installs (one after another) and keeps review and import state. */
@@ -32,6 +47,15 @@ export class Installer {
   readonly busy = signal('');
   /** Increases when downloads change (installed markers). */
   readonly downloadsSeq = signal(0);
+  /** The archive whose installer is being read (solid archives take a while); shown by the app. */
+  readonly reading = signal<{ file: string; percent: number | null } | null>(null);
+  /** The mod whose update the user is choosing options for ('' = none). */
+  readonly asking = signal('');
+  /** Updates the user chose options for: installed one after another in the background. */
+  readonly updates = signal<ReadonlyMap<string, 'waiting' | 'installing'>>(new Map());
+  private updateQueue: Promise<unknown> = Promise.resolve();
+  /** Dialogs of this service open one at a time, also while installs run. */
+  private dialogTurn: Promise<unknown> = Promise.resolve();
 
   private async api(): Promise<Client<BackendApi>> {
     return this.backend.ready;
@@ -121,11 +145,70 @@ export class Installer {
     }
   }
 
-  /** Installs a downloaded update over a mod by hand (installer choices needed). */
-  async installUpdate(file: string, modName: string): Promise<InstallResult | undefined> {
-    // `installOne` shows the busy text while it installs (not while the dialogs are open).
-    const r = await this.installOne(file, {}, { reinstall: modName });
-    if (r) void this.refreshReview();
+  /**
+   * Installs a downloaded update over a mod by hand (installer choices needed). Resolves
+   * once the user went through the dialogs (false: cancelled); the install then runs in the
+   * background, so the next installer can be opened meanwhile. `installed` runs after it,
+   * unless it failed or only the choices were saved.
+   */
+  async installUpdate(file: string, modName: string, installed: () => Promise<unknown>): Promise<boolean> {
+    this.asking.set(modName);
+    let plan: Planned | undefined;
+    try {
+      plan = await this.ask(file, {}, modName);
+    } finally {
+      this.asking.set('');
+    }
+    if (!plan) return false;
+    const planned = plan;
+    this.setUpdate(modName, 'waiting');
+    const run = this.updateQueue.then(async () => {
+      this.setUpdate(modName, 'installing');
+      if (!(await this.run(planned))) return;
+      void this.refreshReview();
+      if (!planned.options.saveOnly) await installed();
+    });
+    this.updateQueue = run
+      .catch((e: unknown) => this.ws.editError.set(`${modName}: ${(e as Error).message}`))
+      .finally(() => this.setUpdate(modName, null));
+    return true;
+  }
+
+  private setUpdate(mod: string, state: 'waiting' | 'installing' | null) {
+    this.updates.update((m) => {
+      const n = new Map(m);
+      if (state) n.set(mod, state);
+      else n.delete(mod);
+      return n;
+    });
+  }
+
+  /** Runs `f`, which reads an archive's installer, and shows how far it is when it takes longer. */
+  private async whileReading<T>(file: string, f: (api: Client<BackendApi>) => Promise<T>): Promise<T | undefined> {
+    const api = await this.api();
+    let busy = true;
+    const poll = async () => {
+      const p = await api.archiveReadProgress(file);
+      if (busy && p) {
+        // Large blocks arrive in pieces: no number until the first one is there.
+        const percent = p.done ? Math.min(100, Math.floor((100 * p.done) / p.total)) : null;
+        this.reading.set({ file: file.split(/[\\/]/).pop() ?? file, percent });
+      }
+    };
+    const timer = setInterval(() => void poll().catch(() => undefined), 300);
+    try {
+      return await this.ws.edit(() => f(api));
+    } finally {
+      busy = false;
+      clearInterval(timer);
+      this.reading.set(null);
+    }
+  }
+
+  /** Runs `f` (which opens dialogs) once no other dialog of this service is open. */
+  private inTurn<T>(f: () => Promise<T>): Promise<T> {
+    const r = this.dialogTurn.then(f);
+    this.dialogTurn = r.catch(() => undefined);
     return r;
   }
 
@@ -141,7 +224,7 @@ export class Installer {
     if (res?.error) this.ws.editError.set(`The plugins are active, but LOOT could not place them: ${res.error}`);
     this.ws.afterEdit(undefined, 0);
     if (res?.plugins?.length) {
-      const show = await this.dialogs.open<'show', PluginPlacementData>(PluginPlacementDialog, { mod, result: res });
+      const show = await this.inTurn(() => this.dialogs.open<'show', PluginPlacementData>(PluginPlacementDialog, { mod, result: res }));
       if (show) {
         this.pages.showPlugins(res.plugins.map((p) => p.name));
       }
@@ -154,10 +237,22 @@ export class Installer {
     place: Placement,
     { reinstall, toPlace }: { reinstall?: string; toPlace?: string[] },
   ): Promise<InstallResult | undefined> {
+    const plan = await this.ask(file, place, reinstall);
+    const r = plan && (await this.run(plan));
+    if (r && plan.choice.aiPlace && !reinstall && !plan.options.saveOnly) toPlace?.push(r.name);
+    return r;
+  }
+
+  /** The install dialogs of an archive; undefined when cancelled or not installable. */
+  private ask(file: string, place: Placement, reinstall?: string): Promise<Planned | undefined> {
+    return this.inTurn(() => this.askNow(file, place, reinstall));
+  }
+
+  private async askNow(file: string, place: Placement, reinstall?: string): Promise<Planned | undefined> {
     const h = this.handle();
     if (h === undefined) return undefined;
     const api = await this.api();
-    const info = await this.ws.edit(() => api.inspectArchive(h, file));
+    const info = await this.whileReading(file, (a) => a.inspectArchive(h, file));
     if (!info) return undefined;
     if (info.kind === 'broken' || info.kind === 'empty') {
       this.ws.editError.set(`${info.file}: ${info.kind === 'empty' ? 'the archive is empty' : 'the archive cannot be read'}.`);
@@ -182,7 +277,7 @@ export class Installer {
     let choices: GroupChoice[] | undefined;
     let saveOnly = false;
     if (choice.wizard) {
-      const view = await this.ws.edit(() => api.fomodOpen(h, file, choice.mode === 'new' ? undefined : choice.name));
+      const view = await this.whileReading(file, (a) => a.fomodOpen(h, file, choice.mode === 'new' ? undefined : choice.name));
       if (!view) return undefined;
       const dir = this.ws.session()?.instanceDir;
       const suggestion = dir ? ((await api.fomodSuggestions(dir))[choice.name] ?? null) : null;
@@ -200,30 +295,38 @@ export class Installer {
       choices = res.choices;
       saveOnly = res.saveOnly;
     }
+    const options: InstallOptions = {
+      file,
+      name: choice.name,
+      mode: choice.mode,
+      dataRoot: choice.dataRoot,
+      packages: choice.packages,
+      wizard,
+      choices,
+      saveOnly,
+      target: place.target,
+      into: place.into,
+      enable: choice.enable || tagEnable,
+    };
+    return { handle: h, options, choice };
+  }
+
+  private async run({ handle, options, choice }: Planned): Promise<InstallResult | undefined> {
+    const api = await this.api();
+    if (this.handle() !== handle) {
+      this.ws.editError.set(`${options.name} was not installed: another profile or instance was opened meanwhile.`);
+      if (options.wizard !== undefined) api.fomodClose(options.wizard);
+      return undefined;
+    }
     const before = this.busy();
-    this.busy.set(`${choice.mode === 'new' ? 'Installing' : 'Updating'} ${choice.name}…`);
-    const r = await this.ws.edit(() =>
-      api.installArchive(h, {
-        file,
-        name: choice.name,
-        mode: choice.mode,
-        dataRoot: choice.dataRoot,
-        packages: choice.packages,
-        wizard,
-        choices,
-        saveOnly,
-        target: place.target,
-        into: place.into,
-        enable: choice.enable || tagEnable,
-      }),
-    );
+    this.busy.set(`${options.mode === 'new' ? 'Installing' : 'Updating'} ${options.name}…`);
+    const r = await this.ws.edit(() => api.installArchive(handle, options));
     this.busy.set(before);
-    if (wizard !== undefined && !r) api.fomodClose(wizard);
+    if (options.wizard !== undefined && !r) api.fomodClose(options.wizard);
     if (!r) return undefined;
     this.ws.afterEdit(r.edit);
     this.downloadsSeq.update((n) => n + 1);
     if (choice.plugins && r.plugins.length) await this.activatePlugins(r.name, r.plugins, choice.lootPlace);
-    if (choice.aiPlace && !reinstall && !saveOnly) toPlace?.push(r.name);
     return r;
   }
 }

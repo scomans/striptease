@@ -64,6 +64,29 @@ lto = "thin"
 codegen-units = 1
 debug = "line-tables-only"
 
+# Unpacking is unusably slow without optimization (a minute instead of seconds for the
+# installer of a large mod), also when only trying the app with a debug build.
+[profile.dev.package.sevenz-turbo]
+opt-level = 3
+[profile.dev.package.lzma-turbo]
+opt-level = 3
+[profile.dev.package.ppmd-turbo]
+opt-level = 3
+[profile.dev.package.bzip2-turbo]
+opt-level = 3
+[profile.dev.package.crc-turbo]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.rars]
+opt-level = 3
+[profile.dev.package.zip]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
 # See vendor/README.md.
 [patch.crates-io]
 stacker = { path = "vendor/stacker" }

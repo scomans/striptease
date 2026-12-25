@@ -810,10 +810,8 @@ export interface ArchiveInspection {
   /** Suggested mod name: main files → mod name, optional files → file title. */
   suggested: string;
   candidates: string[];
-  sameName: ModRef | null;
-  /** A mod installed from this very file. */
-  fromFile: ModRef | null;
-  existing: ModRef[];
+  /** The installed mod this download is a copy or another version of. */
+  installed: ModRef | null;
   files: number;
   size: number;
   meta: { modName: string; name: string; version: string; modId: number; isMain: boolean } | null;
@@ -842,6 +840,8 @@ export interface FomodView {
     sameInstaller: boolean;
     hasChoices: boolean;
     marks: [number, number, number, number][];
+    /** Groups where nothing was chosen: [step, group]. */
+    none: [number, number][];
     choices: N.GroupChoice[];
   } | null;
 }
@@ -867,7 +867,7 @@ export interface PendingChoice {
 }
 
 export interface FomodEvaluation {
-  steps: { visible: boolean; groups: { types: FomodPluginType[]; selected: number[]; defaulted: boolean }[] }[];
+  steps: { visible: boolean; groups: { types: FomodPluginType[]; selected: number[]; defaults: number[]; defaulted: boolean }[] }[];
   flags: Record<string, string>;
   dependenciesMet: boolean;
   files: number;
@@ -1211,6 +1211,8 @@ export interface AppliedUpdate {
   needsChoices?: string;
   /** Installed afterwards with the installer dialogs (it needed choices). */
   byHand?: boolean;
+  /** Left by this change set, but installed by now some other way (this file or a newer one). */
+  installedSince?: boolean;
   skipped?: string;
   trashed?: string | null;
   files?: number;
@@ -1503,6 +1505,8 @@ export type BackendApi = {
   downloadsList(handle: number): Promise<N.DownloadRow[]>;
   detectDownloadKinds(handle: number, files: string[]): Promise<string[]>;
   inspectArchive(handle: number, file: string): Promise<ArchiveInspection>;
+  /** Reading the installer of `file` for `inspectArchive` or `fomodOpen` (unpacked bytes). */
+  archiveReadProgress(file: string): { done: number; total: number } | null;
   fomodOpen(handle: number, file: string, modName?: string): Promise<FomodView>;
   fomodEvaluate(id: number, choices: N.GroupChoice[]): FomodEvaluation;
   fomodImages(id: number, paths: string[]): Promise<Record<string, string | null>>;

@@ -1,15 +1,17 @@
 // Installer choices the AI suggests for updates that need them (the apply left them for
 // the user). A suggestion only preselects options in the FOMOD wizard: the user still
 // goes through it and installs. Stored per mod in `.striptease/fomod-suggestions.json`.
+// Also the choices an installed mod was made with (`saveInstalled`): those go into the
+// mod's installer record, which later updates and reinstalls reuse.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { FomodEvaluation, FomodSuggestion, FomodView, PendingChoice } from '../../shared/backend-api';
+import type { FomodEvaluation, FomodSuggestion, FomodView, OpenResult, PendingChoice, ReconstructResult } from '../../shared/backend-api';
 import * as changes from './changes';
 import * as events from '../events';
 import { native } from '../native';
 import { writeAtomic } from '../paths';
-import { mcpSession } from '../sessions';
+import { edited, mcpSession } from '../sessions';
 
 /** Longest option description handed to the AI (the rest is cut). */
 const DESC_MAX = 600;
@@ -50,11 +52,11 @@ export async function pending(dir: string): Promise<PendingChoice[]> {
 }
 
 /** Opens the installer of an archive, runs `f` and closes it again. */
-async function withInstaller<T>(dir: string, mod: string, archive: string, f: (v: FomodView) => T): Promise<T> {
+async function withInstaller<T>(dir: string, mod: string, archive: string, f: (v: FomodView) => T | Promise<T>): Promise<T> {
   const s = await mcpSession(dir);
   const view = (await native.fomodOpen(s.handle, archive, mod)) as FomodView;
   try {
-    return f(view);
+    return await f(view);
   } finally {
     native.fomodClose(view.id);
   }
@@ -69,6 +71,7 @@ export async function installer(dir: string, mod: string, archive: string) {
   return withInstaller(dir, mod, archive, (v) => {
     const ev = native.fomodEvaluate(v.id, []) as FomodEvaluation;
     const prev = new Set((v.previous?.marks ?? []).filter((m) => m[3]).map(([s, g, p]) => `${s}:${g}:${p}`));
+    const none = new Set((v.previous?.none ?? []).map(([s, g]) => `${s}:${g}`));
     return {
       mod,
       file: archive,
@@ -84,6 +87,7 @@ export async function installer(dir: string, mod: string, archive: string) {
           group: gi,
           name: g.name,
           kind: g.kind,
+          choseNoneLastTime: none.has(`${si}:${gi}`) || undefined,
           options: g.plugins.map((p, pi) => ({
             name: p.name,
             description: p.description.length > DESC_MAX ? p.description.slice(0, DESC_MAX) + '…' : p.description,
@@ -103,47 +107,84 @@ export interface PickInput {
   options: { name: string; reason?: string }[];
 }
 
+/** Picks by option name as choices of the installer, and what it makes of them. Throws on unknown names. */
+function resolvePicks(v: FomodView, picks: PickInput[]) {
+  const problems: string[] = [];
+  const notes: Record<string, string> = {};
+  const choices = picks.flatMap((p) => {
+    const g = v.steps[p.step]?.groups[p.group];
+    if (!g) {
+      problems.push(`step ${p.step} has no group ${p.group}`);
+      return [];
+    }
+    const plugins: number[] = [];
+    for (const o of p.options) {
+      const i = g.plugins.findIndex((x) => x.name === o.name);
+      if (i < 0) {
+        problems.push(`"${g.name}" has no option "${o.name}"`);
+        continue;
+      }
+      plugins.push(i);
+      if (o.reason) notes[`${p.step}:${p.group}:${i}`] = o.reason;
+    }
+    return [{ step: p.step, group: p.group, plugins: plugins.sort((a, b) => a - b) }];
+  });
+  if (problems.length) throw new Error(`nothing stored: ${problems.join('; ')}`);
+  const ev = native.fomodEvaluate(v.id, choices) as FomodEvaluation;
+  // What the installer did not take as given (hidden steps, rules of the group).
+  const warnings: string[] = [];
+  for (const c of choices) {
+    const s = ev.steps[c.step];
+    const name = `${v.steps[c.step]?.name} / ${v.steps[c.step]?.groups[c.group]?.name}`;
+    if (!s?.visible) warnings.push(`step "${v.steps[c.step]?.name}" is not shown with these choices`);
+    else if (JSON.stringify(s.groups[c.group]?.selected) !== JSON.stringify(c.plugins))
+      warnings.push(`"${name}": the installer selects ${JSON.stringify(s.groups[c.group]?.selected)} instead`);
+  }
+  return { choices, notes, ev, warnings };
+}
+
 /**
  * Stores the AI's choices for an update's installer after checking them against it.
  * Returns what the installer makes of them (steps shown, files, problems).
  */
 export async function suggest(dir: string, mod: string, archive: string, picks: PickInput[], summary: string) {
   return withInstaller(dir, mod, archive, (v) => {
-    const problems: string[] = [];
-    const notes: Record<string, string> = {};
-    const choices = picks.flatMap((p) => {
-      const g = v.steps[p.step]?.groups[p.group];
-      if (!g) {
-        problems.push(`step ${p.step} has no group ${p.group}`);
-        return [];
-      }
-      const plugins: number[] = [];
-      for (const o of p.options) {
-        const i = g.plugins.findIndex((x) => x.name === o.name);
-        if (i < 0) {
-          problems.push(`"${g.name}" has no option "${o.name}"`);
-          continue;
-        }
-        plugins.push(i);
-        if (o.reason) notes[`${p.step}:${p.group}:${i}`] = o.reason;
-      }
-      return [{ step: p.step, group: p.group, plugins: plugins.sort((a, b) => a - b) }];
-    });
-    if (problems.length) throw new Error(`nothing stored: ${problems.join('; ')}`);
-    const ev = native.fomodEvaluate(v.id, choices) as FomodEvaluation;
-    // What the installer did not take as given (hidden steps, rules of the group).
-    const warnings: string[] = [];
-    for (const c of choices) {
-      const s = ev.steps[c.step];
-      const name = `${v.steps[c.step]?.name} / ${v.steps[c.step]?.groups[c.group]?.name}`;
-      if (!s?.visible) warnings.push(`step "${v.steps[c.step]?.name}" is not shown with these choices`);
-      else if (JSON.stringify(s.groups[c.group]?.selected) !== JSON.stringify(c.plugins))
-        warnings.push(`"${name}": the installer selects ${JSON.stringify(s.groups[c.group]?.selected)} instead`);
-    }
+    const { choices, notes, ev, warnings } = resolvePicks(v, picks);
     const all = readAll(dir);
     all[mod] = { file: archive, choices, notes, summary, at: Date.now() };
     writeAtomic(file(dir), JSON.stringify(all, null, 2) + '\n');
     events.notifyUi();
     return { stored: true, files: ev.files, missingSources: ev.missing, requirementsMet: ev.dependenciesMet, warnings };
+  });
+}
+
+/** Choices worked out by the AI: the archive whose installer names them, and the options. */
+export interface InstalledPicks {
+  file: string;
+  choices: PickInput[];
+}
+
+/**
+ * Records the choices an installed mod was made with; nothing is installed. Without
+ * `picks` they are reconstructed from the mod's download and its files. Choices the user
+ * made in an installer are kept unless `force`.
+ */
+export async function saveInstalled(s: OpenResult, index: number, mod: string, picks: InstalledPicks | undefined, force: boolean) {
+  const saved = async (r: ReconstructResult): Promise<ReconstructResult> => {
+    if (r.status !== 'saved') return r;
+    edited(s.handle, null);
+    events.markEdited(s.instanceDir);
+    return r;
+  };
+  if (!picks) {
+    const [r] = (await native.fomodReconstruct(s.handle, [index], force)) as ReconstructResult[];
+    if (!r) throw new Error(`"${mod}" is not an installed mod`);
+    return saved(r);
+  }
+  return withInstaller(s.instanceDir, mod, picks.file, async (v) => {
+    const { choices, warnings } = resolvePicks(v, picks.choices);
+    // A record must say what is installed, so what the installer would change is refused.
+    if (warnings.length) throw new Error(`nothing stored: ${warnings.join('; ')}`);
+    return saved((await native.fomodSaveChoices(v.id, mod, choices, force)) as ReconstructResult);
   });
 }

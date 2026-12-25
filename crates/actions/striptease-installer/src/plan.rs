@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
+use std::sync::Arc;
 
 use striptease_fomod::{
     Context, Evaluation, Info, ModuleConfig, SourceEntry, SourceIndex, file_items, plan,
 };
 
 use crate::InstallError;
-use crate::archive::Archive;
+use crate::archive::{Archive, ReadProgress};
 use crate::layout::Layout;
 
 /// Strips `root/` from a path (case-insensitive); `None` if it is not below `root`.
@@ -50,6 +51,60 @@ pub fn bain(archive: &Archive, packages: &[String]) -> Vec<(String, usize)> {
     out
 }
 
+/// The installer files of a FOMOD archive as stored. Reading them can mean unpacking most
+/// of a solid archive, so callers keep them.
+#[derive(Debug, Clone)]
+pub struct FomodFiles {
+    config: Vec<u8>,
+    info: Option<Vec<u8>>,
+    /// Images that lie before the installer files in a solid archive, by entry: kept, since
+    /// showing them would otherwise mean unpacking all of it again.
+    pub images: HashMap<usize, Vec<u8>>,
+}
+
+/// Larger images are not shown.
+pub const IMAGE_MAX: u64 = 16 << 20;
+/// Images kept from one archive, in bytes.
+const IMAGES_MAX: u64 = 200 << 20;
+
+fn is_image(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ext)| {
+        ["png", "jpg", "jpeg", "bmp", "gif", "webp"]
+            .iter()
+            .any(|x| ext.eq_ignore_ascii_case(x))
+    })
+}
+
+impl FomodFiles {
+    pub fn read(
+        archive: &Archive,
+        layout: &Layout,
+        progress: &Arc<ReadProgress>,
+    ) -> Result<Self, InstallError> {
+        let Layout::Fomod { config, info, .. } = layout else {
+            return Err(InstallError::NotFomod);
+        };
+        let mut wanted = vec![*config];
+        wanted.extend(info);
+        let mut room = IMAGES_MAX;
+        for i in archive.on_the_way(&wanted) {
+            if let Some(e) = archive.entry(i)
+                && is_image(&e.path)
+                && e.size <= IMAGE_MAX.min(room)
+            {
+                room -= e.size;
+                wanted.push(i);
+            }
+        }
+        let mut data = archive.read_watched(&wanted, progress)?;
+        Ok(FomodFiles {
+            config: data.remove(config).unwrap_or_default(),
+            info: info.and_then(|i| data.remove(&i)),
+            images: data,
+        })
+    }
+}
+
 /// A FOMOD archive, ready for the wizard.
 pub struct FomodPackage {
     pub config: ModuleConfig,
@@ -65,17 +120,22 @@ pub struct FomodPackage {
 }
 
 impl FomodPackage {
-    pub fn load(archive: &Archive, layout: &Layout) -> Result<Self, InstallError> {
-        let Layout::Fomod { root, config, info } = layout else {
+    pub fn load(
+        archive: &Archive,
+        layout: &Layout,
+        files: &FomodFiles,
+    ) -> Result<Self, InstallError> {
+        let Layout::Fomod { root, .. } = layout else {
             return Err(InstallError::NotFomod);
         };
-        let mut wanted = vec![*config];
-        wanted.extend(info);
-        let data = archive.read(&wanted)?;
-        let raw_config = data.get(config).cloned().unwrap_or_default();
-        let raw_info = info.and_then(|i| data.get(&i).cloned());
-        let config = ModuleConfig::parse(&raw_config).map_err(InstallError::Fomod)?;
-        Ok(Self::new(archive, root, config, raw_config, raw_info))
+        let config = ModuleConfig::parse(&files.config).map_err(InstallError::Fomod)?;
+        Ok(Self::new(
+            archive,
+            root,
+            config,
+            files.config.clone(),
+            files.info.clone(),
+        ))
     }
 
     /// From a configuration read elsewhere (the copy kept with the mod).

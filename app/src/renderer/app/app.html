@@ -147,6 +147,13 @@
       <button class="st-button ghost" (click)="nexus.dismissNotice(n.at)">Dismiss</button>
     </div>
   }
+  @if (installer.reading(); as r) {
+    <div class="st-banner info reading" role="status">
+      <span class="what" [title]="r.file">Reading the installer of {{ r.file }}…</span>
+      <progress [attr.value]="r.percent" max="100"></progress>
+      <span class="percent">{{ r.percent === null ? '' : r.percent + ' %' }}</span>
+    </div>
+  }
   <st-ai-questions />
   @if (ws.ai()?.requested?.length && pages.current() !== 'changes') {
     <div class="st-banner waiting st-ai">

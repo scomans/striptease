@@ -45,6 +45,8 @@ pub type Flags = BTreeMap<String, String>;
 pub struct GroupEval {
     pub types: Vec<PluginType>,
     pub selected: Vec<usize>,
+    /// What the installer preselects, whatever was chosen.
+    pub defaults: Vec<usize>,
     /// No explicit choice: `selected` holds the defaults.
     pub defaulted: bool,
 }
@@ -224,13 +226,15 @@ pub fn evaluate(cfg: &ModuleConfig, ctx: &dyn Context, choices: &Choices) -> Eva
                 .iter()
                 .map(|p| plugin_type(&p.type_descriptor, &flags, ctx))
                 .collect();
+            let defaults = defaults(g.kind, &types);
             let (selected, defaulted) = match choices.get(&(si, gi)) {
                 Some(c) => (normalize(g.kind, &types, c), false),
-                None => (defaults(g.kind, &types), true),
+                None => (defaults.clone(), true),
             };
             groups.push(GroupEval {
                 types,
                 selected,
+                defaults,
                 defaulted,
             });
         }

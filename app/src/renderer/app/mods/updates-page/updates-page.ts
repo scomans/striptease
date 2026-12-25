@@ -7,6 +7,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 
 import type { GithubCheckResult, ModUpdate, NexusIdCandidates, UpdateCheckResult, UpdateRisk } from '../../../../shared/backend-api';
 import { Installer } from '../../downloads/installer';
+import { InstallerSuggestions } from '../../downloads/installer-suggestions';
 import { ModUpdates } from '../mod-updates';
 import { SafeHtmlPipe } from '../../shell/safe-html';
 import { Nexus } from '../../downloads/nexus-service';
@@ -57,6 +58,7 @@ export class UpdatesPage {
   private readonly trpc = inject(Trpc).client;
   private readonly dialogs = inject(Dialogs);
   readonly installer = inject(Installer);
+  readonly suggestions = inject(InstallerSuggestions);
   private readonly themes = inject(Themes);
 
   readonly all = signal<ModUpdate[]>([]);
@@ -76,7 +78,6 @@ export class UpdatesPage {
   readonly updater = inject(ModUpdates);
   readonly busy = this.updater.busy;
   readonly results = this.updater.results;
-  readonly installing = this.updater.installing;
   readonly run = this.updater.run;
   /**
    * A change set being applied that this page did not start here (the Changes page, the

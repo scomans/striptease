@@ -6,6 +6,7 @@ import type { Autonomy, BackupInfo, ChangeSet, LootRules, RestoreParts, ToolRun 
 import { type ChangeAction, ChangeSetCard } from '../change-set-card/change-set-card';
 import { when, whenFull } from '../change-text';
 import { RestoreDialog, type RestoreDialogData } from '../restore-dialog/restore-dialog';
+import { LeftUpdates, leftUpdates } from '../left-updates';
 import { buildTimeline } from '../timeline';
 import { Dialogs } from '../../shell/dialogs';
 import { Backend } from '../../shell/services';
@@ -45,6 +46,7 @@ export class ChangesPage {
   readonly ws = inject(Workspace);
   private readonly backend = inject(Backend);
   private readonly dialogs = inject(Dialogs);
+  private readonly left = inject(LeftUpdates);
 
   readonly source = SOURCE;
   readonly kind = KIND;
@@ -198,9 +200,15 @@ export class ChangesPage {
     const backend = await this.backend.ready;
     const dir = s.instanceDir;
     switch (action) {
-      case 'apply':
-        await this.during(c, action, () => backend.changeSetApply(dir, c.id));
+      case 'apply': {
+        const done = await this.during(c, action, () => backend.changeSetApply(dir, c.id));
+        const left = done ? leftUpdates(done) : [];
+        if (!left.length || this.ws.session()?.instanceDir !== dir) return;
+        // The set is in the history now: show it there, for installers the user cancels.
+        this.tab.set('history');
+        await this.left.install(c.id, left);
         break;
+      }
       case 'refresh':
         await this.during(c, action, () => backend.changeSetRefresh(dir, c.id));
         break;

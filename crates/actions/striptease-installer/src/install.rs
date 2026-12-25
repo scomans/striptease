@@ -182,7 +182,15 @@ pub fn install(req: Request<'_>) -> Result<Outcome, InstallError> {
             (Mode::Replace, true) => {
                 let trash = req.data_dir.join("trash").join("mods");
                 fs::create_dir_all(&trash).map_err(InstallError::io(&trash))?;
-                let old = trash.join(format!("{}-{}", req.name, stamp() / 1000));
+                // The next free second: the mod may have been replaced just before.
+                let mut second = stamp() / 1000;
+                let old = loop {
+                    let p = trash.join(format!("{}-{second}", req.name));
+                    if !p.exists() {
+                        break p;
+                    }
+                    second += 1;
+                };
                 fs::rename(&target, &old).map_err(InstallError::io(&target))?;
                 for k in KEEP_ON_REPLACE {
                     if old.join(k).is_file() && !staging.join(k).exists() {

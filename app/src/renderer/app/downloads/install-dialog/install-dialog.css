@@ -79,3 +79,16 @@ h1 {
   justify-content: flex-end;
   gap: var(--st-space-2);
 }
+/* The browser's uneven margins push the box off the middle of its text. */
+.check input,
+.modes input,
+.packages input {
+  flex: none;
+  margin: 0;
+}
+.modes label,
+.packages label {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+}

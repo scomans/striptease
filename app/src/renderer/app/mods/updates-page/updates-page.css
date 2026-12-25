@@ -211,7 +211,8 @@
   font-size: var(--st-font-size-small);
   white-space: nowrap;
 }
-.tag.busy {
+.tag.busy,
+.tag.ai {
   color: var(--st-color-accent);
 }
 .res .act {

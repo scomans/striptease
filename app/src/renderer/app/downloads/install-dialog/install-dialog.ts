@@ -60,10 +60,10 @@ export class InstallDialog {
   readonly info = this.data.info;
   readonly ws = inject(Workspace);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
-  readonly name = signal(this.data.reinstall ?? this.info.suggested);
+  readonly name = signal(this.data.reinstall ?? this.info.installed?.name ?? this.info.suggested);
   private readonly lower = new Set(this.data.names.map((n) => n.toLowerCase()));
   readonly exists = computed(() => this.lower.has(this.name().trim().toLowerCase()));
-  readonly mode = signal<InstallMode>(this.data.reinstall || this.info.sameName ? 'replace' : 'new');
+  readonly mode = signal<InstallMode>('replace');
   readonly plain = signal(false);
   readonly root = signal(this.info.root ?? '');
   /** The archive's folders as a tree: each row shows only its own name, indented by depth. */
@@ -89,7 +89,12 @@ export class InstallDialog {
   /** The AI CLI is installed (not known yet counts as installed; the terminal says otherwise). */
   readonly agentFound = computed(() => this.ws.agent()?.found !== false);
   /** New unless the name exists; then replace or merge. */
-  readonly effectiveMode = computed<InstallMode>(() => (this.exists() ? (this.mode() === 'new' ? 'replace' : this.mode()) : 'new'));
+  readonly effectiveMode = computed<InstallMode>(() => (this.exists() ? this.mode() : 'new'));
+  /** The mod is installed under another name than the download suggests (which stays available). */
+  readonly otherName = computed(() => {
+    const i = this.info.installed;
+    return !this.data.reinstall && i && i.name.toLowerCase() !== this.info.suggested.toLowerCase() ? i.name : null;
+  });
   readonly wizard = computed(() => this.info.kind === 'fomod' && !this.plain());
   readonly showRoot = computed(
     () => this.info.kind === 'simple' || this.info.kind === 'unknown' || (this.info.kind === 'fomod' && this.plain()),
