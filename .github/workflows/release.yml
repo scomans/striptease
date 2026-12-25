@@ -109,6 +109,14 @@ jobs:
       - name: Write SHA256SUMS
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      # Plus one next to each installer (<installer>.sha256, same format). Runs after SHA256SUMS so
+      # that file does not list these.
+      - name: Write a .sha256 file per installer
+        working-directory: dist
+        run: |
+          for f in *.exe *.AppImage *.deb; do
+            sha256sum -- "$f" > "$f.sha256"
+          done
       # The notes open with direct download links (--generate-notes appends the changelog).
       - name: Create the release
         env:
