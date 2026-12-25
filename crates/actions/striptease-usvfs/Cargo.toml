@@ -7,5 +7,5 @@ license.workspace = true
 rust-version.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-libloading = "0.8"
+libloading = "0.9"
 thiserror.workspace = true

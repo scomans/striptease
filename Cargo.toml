@@ -41,7 +41,7 @@ serde_json = "1"
 rustc-hash = "2"
 hashbrown = "0.17"
 smallvec = "1"
-rusqlite = "0.43"
+rusqlite = "0.44"
 striptease-core = { path = "crates/data/striptease-core" }
 striptease-tree = { path = "crates/data/striptease-tree" }
 striptease-skse = { path = "crates/data/striptease-skse" }

@@ -20,7 +20,7 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 striptease-usvfs = { path = "../../crates/actions/striptease-usvfs" }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 striptease-deploy = { path = "../../crates/actions/striptease-deploy" }

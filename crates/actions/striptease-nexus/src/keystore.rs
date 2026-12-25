@@ -51,6 +51,10 @@ impl KeyringStore {
     }
 
     fn entry(&self) -> Result<keyring::Entry> {
+        // `Entry::new` hides why there is no keyring behind a generic error; this is the cause.
+        if let Err(e) = keyring::Entry::store_status() {
+            return Err(NexusError::Keyring(e.to_string()));
+        }
         keyring::Entry::new(&self.service, &self.account)
             .map_err(|e| NexusError::Keyring(e.to_string()))
     }
