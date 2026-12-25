@@ -17,6 +17,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { BackupInfo, ChangeSet } from '../../shared/backend-api';
 import * as changes from '../ai/changes';
 import { startMcpServer } from '../ai/mcp';
+import { queueModsToPlace } from '../ai/place-queue';
 import { native } from '../native';
 import { openUiSession } from '../sessions';
 
@@ -100,12 +101,22 @@ async function main() {
     'ask_user',
     'list_backups',
     'save_mod_summary',
+    'take_mods_to_place',
   ];
   check(
     'tools listed',
     wanted.every((t) => tools.includes(t)),
     wanted.filter((t) => !tools.includes(t)),
   );
+
+  // ----- mods to sort in: taken once, all together ----------------------------------------
+  queueModsToPlace(dir, ['First']);
+  queueModsToPlace(dir, ['Second']);
+  check('UI state lists the mods to sort in', (await changes.state(dir)).modsToPlace.join() === 'First,Second');
+  const taken = (await call('take_mods_to_place', {})).json;
+  check('mods to sort in taken together', JSON.stringify(taken?.['mods']) === '["First","Second"]', taken);
+  const again = (await call('take_mods_to_place', {})).json;
+  check('mods to sort in taken once', JSON.stringify(again?.['mods']) === '[]', again);
 
   // ----- pick two neighbouring enabled mods and two active plugins ------------------------
   const before = modlist(profileDir);

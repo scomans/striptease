@@ -694,8 +694,7 @@ export class ModListPage implements AfterViewInit, MeasuredList {
 
   /** Lets the AI CLI sort the selected mods into the list (one change set). */
   aiPlace(indices: number[]) {
-    const names = this.placeable(indices);
-    if (names.length) void this.ws.runInTerminal({ task: 'place-new-mods', args: names });
+    void this.ws.placeMods(this.placeable(indices));
   }
 
   /** Lets the AI CLI suggest categories and tags for the selected mods (one change set). */

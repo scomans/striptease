@@ -155,6 +155,23 @@
       <button class="st-button primary" (click)="pages.go('changes')">Review</button>
     </div>
   }
+  @if (ws.ai()?.modsToPlace; as mods) {
+    @if (mods.length) {
+      <div class="st-banner st-ai" [title]="mods.join('\n')">
+        {{ mods.length }} {{ mods.length === 1 ? 'mod waits' : 'mods wait' }} for {{ ws.agentName() }} to sort
+        {{ mods.length === 1 ? 'it' : 'them' }} in.
+        <span class="st-spacer"></span>
+        <button
+          class="st-button"
+          title="When the task was cancelled or lost in the terminal"
+          (click)="ws.runInTerminal({ task: 'place-new-mods' })"
+        >
+          Ask again
+        </button>
+        <button class="st-button ghost" title="The mods stay where they are" (click)="ws.clearModsToPlace()">Do not sort in</button>
+      </div>
+    }
+  }
 }
 @if (overwriteWarning(); as n) {
   <div class="st-banner warn-overwrite">

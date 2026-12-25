@@ -43,6 +43,7 @@ import { bbcodeToText } from './bbcode';
 import * as fomodSuggest from './fomod-suggest';
 import * as goals from './goals';
 import * as changes from './changes';
+import { takeModsToPlace } from './place-queue';
 import { native } from '../native';
 import { mcpStateFile, writeAtomic } from '../paths';
 import { analyze, mcpSession } from '../sessions';
@@ -692,6 +693,24 @@ function buildServer(defaultInstance: string | undefined): McpServer {
             'Call apply_change_set again to wait for the result; do not propose it again.',
         });
       return text({ ...brief(cs), next: nextStep(cs) });
+    }),
+  );
+
+  server.registerTool(
+    'take_mods_to_place',
+    {
+      title: 'Mods to sort in',
+      description:
+        'The mods the user wants sorted into the mod list (task place-new-mods without names), collected by the app ' +
+        'since the last call. Takes them off the list: call it once at the start of the task and handle all of them ' +
+        'in one change set.',
+      inputSchema: { instanceDir },
+    },
+    tool(async ({ instanceDir }) => {
+      const mods = takeModsToPlace(dirOf(instanceDir));
+      return text(
+        mods.length ? { mods } : { mods, next: 'Nothing is waiting: an earlier run took these mods. Say so in one line and stop.' },
+      );
     }),
   );
 

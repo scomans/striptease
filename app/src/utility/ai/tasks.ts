@@ -94,10 +94,14 @@ the mods with the most conflicts).
   {
     id: 'place-new-mods',
     description: 'Sort mods into the mod list and check what they replace or clash with',
-    argumentHint: '<mod names, each in double quotes>',
+    argumentHint: '[mod names, each in double quotes; empty for the ones waiting in the app]',
     argList: true,
     body: `The user asked you to sort these mods into the existing mod list (freshly installed, or
 picked in the mod list): $ARGUMENTS
+
+If no mods are named here, call \`take_mods_to_place\` once: it returns the mods waiting in
+the app and takes them off its list. Handle all of them in this run. A mod that is no
+longer installed is left out.
 
 1. \`instance_summary\` for the setup goals; \`list_mods\` to see the separators and
    the order around where the mods sit now.

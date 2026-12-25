@@ -1,5 +1,5 @@
 // Test of the AI CLI adapters (PLAN 4.6.8) on a fake instance folder with fake CLIs:
-// Claude Code's project files byte for byte as before the adapters existed, the move of
+// Claude Code's project files byte for byte, the mods to sort in, the move of
 // the hash track file, user edits that stay, merged JSON files, launch commands and the
 // agent selection in `ai.json`.
 //
@@ -14,7 +14,9 @@ import { join } from 'node:path';
 
 import { agentLaunch, agentRunning, agents, setAgent } from '../ai/agents';
 import { claude } from '../ai/agents/claude';
+import { modsToPlace, queueModsToPlace, takeModsToPlace } from '../ai/place-queue';
 import { writeProjectFiles } from '../ai/project-files';
+import { seq } from '../events';
 
 const root = process.env.STRIPTEASE_TEST_ROOT ?? '';
 if (!root || !process.env.STRIPTEASE_CONFIG_DIR) {
@@ -24,8 +26,8 @@ if (!root || !process.env.STRIPTEASE_CONFIG_DIR) {
 const bin = join(root, 'bin');
 const bridge = '/opt/bridge';
 
-/** Hash of Claude Code's project files as the app wrote them before the adapters. */
-const CLAUDE_FILES_SHA = '52c92da549cfbf5d88ab127c1be63332960b7741da9d60189945821e2f0ecea2';
+/** Hash of Claude Code's project files; update it when a task or the rules change on purpose. */
+const CLAUDE_FILES_SHA = '541e50d90951eaa9ba9fec32bb16073a7625599b78dbcdf28cf93825ecff7330';
 
 function instance(name: string): string {
   const dir = join(root, name);
@@ -73,7 +75,7 @@ function claudeFiles() {
   const mcp = JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')) as { mcpServers: Record<string, unknown> };
   deepStrictEqual(mcp.mcpServers['other'], { command: 'x' }, 'other MCP servers stay');
 
-  // Byte for byte what the app wrote before (with `.mcp.json` as it is in a fresh folder).
+  // Byte for byte the expected files (with `.mcp.json` as it is in a fresh folder).
   const fresh = instance('claude-fresh');
   writeProjectFiles(fresh, claude.projectFiles({ instanceDir: fresh, bridge }));
   const h = createHash('sha256');
@@ -168,11 +170,29 @@ function taskFileAgents() {
   setAgent('claude');
 }
 
+/** Mods to sort in: one hand-over until the CLI takes the list, per instance. */
+function placeQueue() {
+  const dir = instance('place');
+  const other = instance('place-other');
+  ok(!queueModsToPlace(dir, []), 'nothing to hand over');
+  ok(queueModsToPlace(dir, ['A']), 'the first mod hands the task over');
+  ok(!queueModsToPlace(dir, ['B', 'A']), 'the task already waits');
+  ok(queueModsToPlace(other, ['X']), 'instances are separate');
+  deepStrictEqual(modsToPlace(dir), ['A', 'B']);
+  const before = seq();
+  deepStrictEqual(takeModsToPlace(dir), ['A', 'B']);
+  ok(seq() > before, 'the UI learns that the list was taken');
+  deepStrictEqual(takeModsToPlace(dir), []);
+  deepStrictEqual(modsToPlace(other), ['X']);
+  ok(queueModsToPlace(dir, ['C']), 'a mod after the run started needs a new one');
+}
+
 const tests: [string, () => void][] = [
   ['Claude Code project files', claudeFiles],
   ['Claude Code launch', claudeLaunch],
   ['agent selection', selection],
   ['task-file agents', taskFileAgents],
+  ['mods to sort in', placeQueue],
 ];
 let failed = 0;
 for (const [name, run] of tests) {

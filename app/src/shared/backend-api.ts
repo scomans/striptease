@@ -1231,6 +1231,8 @@ export interface AiState {
   /** Open change sets being applied right now, with their update downloads (queue ids). */
   applying: { id: number; downloads: number[] }[];
   questions: Question[];
+  /** Mods waiting for the AI CLI to sort them in (it has not started on them yet). */
+  modsToPlace: string[];
   autonomy: Autonomy;
 }
 
@@ -1569,6 +1571,13 @@ export type BackendApi = {
   aiState(dir: string): Promise<AiState>;
   /** Long poll: resolves with the event counter once it exceeds `since` (or on timeout). */
   aiWait(since: number, timeoutMs: number): Promise<number>;
+  /**
+   * Adds mods the AI CLI should sort in. Returns whether the task place-new-mods must be
+   * handed to it; false when it already waits there and will take these mods too.
+   */
+  queueModsToPlace(dir: string, names: string[]): boolean;
+  /** Forgets the mods waiting to be sorted in. */
+  clearModsToPlace(dir: string): void;
   changeSets(dir: string, openOnly: boolean, limit: number): Promise<ChangeSet[]>;
   changeSetApply(dir: string, id: number): Promise<ChangeSet>;
   /** Stops a running apply (downloads cancelled, installs rolled back; the set stays pending). */

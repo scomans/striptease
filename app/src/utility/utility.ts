@@ -59,6 +59,7 @@ import { serve, type Endpoint } from '../shared/rpc';
 import * as fomodSuggest from './ai/fomod-suggest';
 import * as goals from './ai/goals';
 import * as changes from './ai/changes';
+import { queueModsToPlace, takeModsToPlace } from './ai/place-queue';
 import * as events from './events';
 import { agentLaunch, agents, setAgent } from './ai/agents';
 import { masterlistFiles, masterlistStatus, updateMasterlist } from './masterlist';
@@ -308,6 +309,8 @@ const api: BackendApi = {
 
   aiState: (dir) => changes.state(dir),
   aiWait: (since, timeoutMs) => events.waitEvents(since, timeoutMs),
+  queueModsToPlace: (dir, names) => queueModsToPlace(dir, names),
+  clearModsToPlace: (dir) => void takeModsToPlace(dir),
   changeSets: (dir, openOnly, limit) => changes.list(dir, openOnly, limit),
   changeSetApply: (dir, id) => changes.apply(dir, id, 'user'),
   changeSetCancelApply: (dir, id) => changes.cancelApply(dir, id),

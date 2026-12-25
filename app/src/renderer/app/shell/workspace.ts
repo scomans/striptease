@@ -215,6 +215,28 @@ export class Workspace {
    * plain shell.
    */
   async runInTerminal(task?: TaskCall | null): Promise<void> {
+    await this.openTerminal(task, true);
+  }
+
+  /**
+   * Lets the AI CLI sort mods into the list. While it has not started on the mods handed
+   * over before, these join them (one run for all); a closed CLI is started again.
+   */
+  async placeMods(names: string[]): Promise<void> {
+    const s = this.session();
+    if (!s || !names.length) return;
+    const handOver = await (await this.backend.ready).queueModsToPlace(s.instanceDir, names);
+    await this.openTerminal({ task: 'place-new-mods' }, handOver);
+  }
+
+  /** Forgets the mods waiting to be sorted in. */
+  async clearModsToPlace(): Promise<void> {
+    const s = this.session();
+    if (s) await (await this.backend.ready).clearModsToPlace(s.instanceDir);
+  }
+
+  /** `prompt`: whether an AI CLI that already runs gets the task typed in. */
+  private async openTerminal(task: TaskCall | null | undefined, prompt: boolean): Promise<void> {
     const s = this.session();
     if (!s) return;
     let launch: { command?: string; prompt?: string } = {};
@@ -222,7 +244,7 @@ export class Workspace {
       const backend = await this.backend.ready;
       const [agents, started] = await Promise.all([backend.agents(), backend.agentLaunch(s.instanceDir, task)]);
       this.agents.set(agents);
-      if (started) launch = { command: started.command, prompt: started.prompt ?? undefined };
+      if (started) launch = { command: started.command, prompt: (prompt && started.prompt) || undefined };
     }
     this.terminalOpen.set(true);
     this.terminalRequest.set({ seq: ++this.seq, ...launch });

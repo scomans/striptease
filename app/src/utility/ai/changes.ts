@@ -16,6 +16,7 @@ import { masterlistFiles } from '../masterlist';
 import { fetchUpdates } from '../nexus';
 import { native } from '../native';
 import { edited, isVr, mcpSession } from '../sessions';
+import { modsToPlace } from './place-queue';
 import { readAiSettings, updateAiSettings } from './settings';
 
 const DEFAULT_AUTONOMY: Autonomy = { level: 'propose', maxSize: 5 };
@@ -392,6 +393,7 @@ export async function state(dir: string): Promise<AiState> {
       .filter((c) => applying.has(csKey(dir, c.id)))
       .map((c) => ({ id: c.id, downloads: applying.get(csKey(dir, c.id))!.downloads })),
     questions: [...questions.values()].filter((q) => key(q.instanceDir) === k).map((q) => ({ ...q, resolve: undefined })),
+    modsToPlace: modsToPlace(dir),
     autonomy: autonomy(dir),
   };
 }

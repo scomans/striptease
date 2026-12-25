@@ -32,8 +32,6 @@ export class Installer {
   readonly busy = signal('');
   /** Increases when downloads change (installed markers). */
   readonly downloadsSeq = signal(0);
-  /** Mods installed in the current run that the AI CLI should sort into the list. */
-  private toPlace: string[] = [];
 
   private async api(): Promise<Client<BackendApi>> {
     return this.backend.ready;
@@ -79,12 +77,13 @@ export class Installer {
   async install(files: string[], place: Placement = {}): Promise<InstallResult | undefined> {
     let last: InstallResult | undefined;
     let next: Placement = place;
-    this.toPlace = [];
+    /** Mods of this run that the AI CLI should sort into the list. */
+    const toPlace: string[] = [];
     try {
       for (const [k, file] of files.entries()) {
         const label = file.split(/[\\/]/).pop() ?? file;
         this.busy.set(files.length > 1 ? `Installing ${label} (${k + 1}/${files.length})…` : `Installing ${label}…`);
-        const r = await this.installOne(file, next);
+        const r = await this.installOne(file, next, { toPlace });
         if (r) {
           last = r;
           if (r.index !== null && r.index !== undefined) next = { target: r.index + 1 };
@@ -94,10 +93,7 @@ export class Installer {
       this.busy.set('');
     }
     if (last) void this.refreshReview();
-    // One AI CLI run for all mods of this run that should be sorted in.
-    const placeNames = this.toPlace;
-    this.toPlace = [];
-    if (placeNames.length) void this.ws.runInTerminal({ task: 'place-new-mods', args: placeNames });
+    void this.ws.placeMods(toPlace);
     return last;
   }
 
@@ -117,7 +113,7 @@ export class Installer {
     }
     try {
       this.busy.set(`Reinstalling ${row.name}…`);
-      const r = await this.installOne(rec.archive, {}, row.name);
+      const r = await this.installOne(rec.archive, {}, { reinstall: row.name });
       if (r) void this.refreshReview();
       return r;
     } finally {
@@ -128,7 +124,7 @@ export class Installer {
   /** Installs a downloaded update over a mod by hand (installer choices needed). */
   async installUpdate(file: string, modName: string): Promise<InstallResult | undefined> {
     // `installOne` shows the busy text while it installs (not while the dialogs are open).
-    const r = await this.installOne(file, {}, modName);
+    const r = await this.installOne(file, {}, { reinstall: modName });
     if (r) void this.refreshReview();
     return r;
   }
@@ -152,7 +148,12 @@ export class Installer {
     }
   }
 
-  private async installOne(file: string, place: Placement, reinstall?: string): Promise<InstallResult | undefined> {
+  /** `reinstall`: the mod to install over; `toPlace` collects mods the AI CLI should sort in. */
+  private async installOne(
+    file: string,
+    place: Placement,
+    { reinstall, toPlace }: { reinstall?: string; toPlace?: string[] },
+  ): Promise<InstallResult | undefined> {
     const h = this.handle();
     if (h === undefined) return undefined;
     const api = await this.api();
@@ -222,7 +223,7 @@ export class Installer {
     this.ws.afterEdit(r.edit);
     this.downloadsSeq.update((n) => n + 1);
     if (choice.plugins && r.plugins.length) await this.activatePlugins(r.name, r.plugins, choice.lootPlace);
-    if (choice.aiPlace && !reinstall && !saveOnly) this.toPlace.push(r.name);
+    if (choice.aiPlace && !reinstall && !saveOnly) toPlace?.push(r.name);
     return r;
   }
 }
