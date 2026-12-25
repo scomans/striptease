@@ -1537,6 +1537,8 @@ export type BackendApi = {
   /** Mods without a Nexus ID and those whose archive name gives one. */
   nexusIdCandidates(handle: number): NexusIdCandidates;
   /** Writes the Nexus ID read from the archive name into the mods' meta.ini; returns how many. */
+  /** How many mods have a GitHub repository as their web page (no request). */
+  githubModCount(handle: number): number;
   /** Newest GitHub release of the mods whose web page is a GitHub repository. */
   githubCheckUpdates(handle: number): Promise<GithubCheckResult>;
   /** Sets the web page of a mod from outside Nexus (`url` in `meta.ini`); empty clears it. */

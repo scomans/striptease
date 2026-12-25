@@ -10,14 +10,16 @@
   >
     Check all
   </button>
-  <button
-    class="st-button ghost"
-    [disabled]="checking() || githubChecking()"
-    title="Mods whose web page is a GitHub repository: compare with the newest release (no login)"
-    (click)="checkGithub()"
-  >
-    {{ githubChecking() ? 'Checking GitHub…' : 'Check GitHub mods' }}
-  </button>
+  @if (githubMods()) {
+    <button
+      class="st-button ghost"
+      [disabled]="checking() || githubChecking()"
+      title="Mods whose web page is a GitHub repository: compare with the newest release (no login)"
+      (click)="checkGithub()"
+    >
+      {{ githubChecking() ? 'Checking GitHub…' : 'Check GitHub mods' }}
+    </button>
+  }
   <span class="muted small">{{ summary() }}</span>
   <span class="st-spacer"></span>
   <button class="st-button st-ai" [disabled]="!mods().length" (click)="ws.runInTerminal({ task: 'update-mods' })">

@@ -276,6 +276,7 @@ const api: BackendApi = {
   nexusUpdates: async (h, all) => (await native.nexusUpdates(h, all)) as { game: string; mods: ModUpdate[] },
   nexusIgnoreUpdate: (h, indices, ignore) => native.nexusIgnoreUpdate(h, indices, ignore),
   nexusIdCandidates: (h) => native.nexusIdCandidates(h) as NexusIdCandidates,
+  githubModCount: (h) => native.githubModCount(h),
   githubCheckUpdates: async (h) => (await native.githubCheckUpdates(h)) as GithubCheckResult,
   setModSourceUrl: (h, index, url) => edited(h, native.setModSourceUrl(h, index, url)),
   nexusIdsFill: (h, indices) => edited(h, native.nexusIdsFill(h, indices)),

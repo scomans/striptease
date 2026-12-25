@@ -889,6 +889,21 @@ pub fn set_mod_source_url(handle: u32, index: u32, url: String) -> AsyncTask<Job
     })
 }
 
+/// The mods whose web page (`url` in `meta.ini`) is a GitHub repository, with its owner and name.
+fn github_mods(s: &Session) -> impl Iterator<Item = (&striptease_index::ModRow, (String, String))> {
+    s.profile
+        .mods
+        .iter()
+        .filter(|m| !m.is_separator)
+        .filter_map(|m| Some((m, striptease_nexus::github::parse_repo(&m.meta.url)?)))
+}
+
+/// How many mods `githubCheckUpdates` would check (no request).
+#[napi(catch_unwind)]
+pub fn github_mod_count(handle: u32) -> napi::Result<u32> {
+    Ok(github_mods(&*session(handle)?).count() as u32)
+}
+
 /// Checks the mods whose web page (`url` in `meta.ini`) is a GitHub repository for a newer
 /// release (PLAN Phase 9, own source URL). No login; the newest release tag goes to
 /// `newestVersion`, so the mod shows up with the other updates. Returns
@@ -909,10 +924,7 @@ pub fn github_check_updates(handle: u32) -> AsyncTask<Job<Json>> {
             (String, String),
             Result<Option<striptease_nexus::github::Release>, String>,
         > = HashMap::new();
-        for m in s.profile.mods.iter().filter(|m| !m.is_separator) {
-            let Some(repo) = striptease_nexus::github::parse_repo(&m.meta.url) else {
-                continue;
-            };
+        for (m, repo) in github_mods(&s) {
             repos += 1;
             let answer = cache.entry(repo.clone()).or_insert_with(|| {
                 striptease_nexus::github::latest_release(&cfg, &repo.0, &repo.1)

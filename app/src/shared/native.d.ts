@@ -553,6 +553,9 @@ export declare function gameRegistryFile(handle: number): string
  */
 export declare function githubCheckUpdates(handle: number): Promise<any>
 
+/** How many mods `githubCheckUpdates` would check (no request). */
+export declare function githubModCount(handle: number): number
+
 export interface GroupChoice {
   step: number
   group: number

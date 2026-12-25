@@ -72,6 +72,8 @@ export class UpdatesPage {
   readonly checking = signal(false);
   readonly progress = signal('');
   readonly lastCheck = signal<UpdateCheckResult | null>(null);
+  /** Mods with a GitHub repository as their web page; without any there is nothing to check. */
+  readonly githubMods = signal(0);
   readonly githubChecking = signal(false);
   readonly github = signal<GithubCheckResult | null>(null);
   readonly error = signal('');
@@ -185,6 +187,9 @@ export class UpdatesPage {
     if (h === undefined) return;
     try {
       const api = await this.backend.ready;
+      const githubMods = await api.githubModCount(h);
+      if (this.handle() !== h) return;
+      this.githubMods.set(githubMods);
       const r = await api.nexusUpdates(h, false);
       if (this.handle() !== h) return;
       this.ids.set(await api.nexusIdCandidates(h));

@@ -289,6 +289,13 @@ async function main() {
   );
   check('no candidates left', !(native.nexusIdCandidates(ui.handle) as NexusIdCandidates).candidates.some((c) => c.mod === 'Base'));
 
+  // Mods with a GitHub repository as their web page (the update check for them is offered only then).
+  check('no GitHub mods', native.githubModCount(ui.handle) === 0);
+  await native.setModSourceUrl(ui.handle, cand?.index ?? 0, 'https://github.com/owner/repo');
+  check('GitHub mod counted', native.githubModCount(ui.handle) === 1);
+  await native.setModSourceUrl(ui.handle, cand?.index ?? 0, '');
+  check('no GitHub mods after clearing the page', native.githubModCount(ui.handle) === 0);
+
   // Overwrite rules: pattern → mod or trash, first match wins, missing mods are skipped.
   const ow = join(dir, 'overwrite');
   write(join(ow, 'SSEEdit Cache', 'y.refcache'), 'cache');
