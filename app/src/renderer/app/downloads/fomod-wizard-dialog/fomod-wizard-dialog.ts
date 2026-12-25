@@ -3,6 +3,7 @@ import { DialogRef, DIALOG_DATA } from '@angular/cdk/dialog';
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   ElementRef,
   afterRenderEffect,
   computed,
@@ -54,8 +55,10 @@ export class FomodWizardDialog {
   readonly ws = inject(Workspace);
   readonly view = this.data.view;
   readonly none = NONE;
-  /** The AI CLI's choices for this archive (preselected), also when they arrive while open. */
+  /** The AI CLI's choices for this archive, also when they arrive while open. */
   readonly suggestion = signal(this.data.suggestion ?? null);
+  /** The suggestion was put into the boxes (not when it arrived after the user chose something). */
+  readonly suggestionUsed = signal(false);
   /** The AI CLI was asked in the terminal and its choices have not arrived yet. */
   readonly asking = signal(false);
   /** Explicit choices by `step:group` (groups without one get the installer's defaults). */
@@ -68,6 +71,8 @@ export class FomodWizardDialog {
   readonly loadingImages = signal<ReadonlySet<string>>(new Set());
   /** What was chosen last time, by `step:group:option` (option `none`: nothing). */
   private readonly previous = new Set<string>();
+  /** The user chose something here: a suggestion that arrives now must not replace it unasked. */
+  private touched = false;
   private evalSeq = 0;
 
   readonly visibleSteps = computed(() => {
@@ -94,6 +99,7 @@ export class FomodWizardDialog {
   });
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
     // The boxes always show the evaluated selection. The browser toggles a box on click;
@@ -109,18 +115,11 @@ export class FomodWizardDialog {
         if (box.checked !== on) box.checked = on;
       }
     });
-    // Stored suggestions announce themselves through the AI state's change counter.
+    // Stored suggestions announce themselves through the AI state's change counter. The AI
+    // CLI may also be working on this installer without having been asked from here.
     effect(() => {
-      const c = this.data.ai;
-      if (!this.asking() || !c) return;
       this.ws.ai();
-      void untracked(async () => {
-        const sg = (await (await this.backend.ready).fomodSuggestions(c.dir))[c.mod];
-        if (sg?.file !== c.file || !this.asking()) return;
-        this.asking.set(false);
-        this.suggestion.set(sg);
-        this.useSuggestion();
-      });
+      untracked(() => void this.loadSuggestion());
     });
     // Images of the step being shown: also when moving to another step (Next, Back, the
     // step list), not only after the selection was evaluated.
@@ -132,8 +131,21 @@ export class FomodWizardDialog {
     for (const [s, g] of this.view.previous?.none ?? []) this.previous.add(`${s}:${g}:${NONE}`);
     // The AI CLI's choices come first, then last time's, then the installer's defaults.
     if (this.suggestion()) this.useSuggestion();
-    else if (this.view.previous?.hasChoices) this.usePrevious();
-    else void this.evaluate();
+    else this.startFrom(this.view.previous?.hasChoices ? this.view.previous.choices : []);
+  }
+
+  /** Takes over choices the AI CLI stored for this archive since the last look. */
+  private async loadSuggestion() {
+    const c = this.data.ai;
+    if (!c) return;
+    const all = await (await this.backend.ready).fomodSuggestions(c.dir).catch((): Record<string, FomodSuggestion> => ({}));
+    const sg = all[c.mod];
+    if (this.destroyRef.destroyed || sg?.file !== c.file || sg.at <= (this.suggestion()?.at ?? 0)) return;
+    const use = this.asking() || !this.touched;
+    this.asking.set(false);
+    this.suggestion.set(sg);
+    this.suggestionUsed.set(false);
+    if (use) this.useSuggestion();
   }
 
   /** Options the AI CLI picked (or `NONE`), whether or not it gave a reason or changed anything. */
@@ -168,9 +180,14 @@ export class FomodWizardDialog {
   }
 
   useSuggestion() {
-    const m = new Map<string, number[]>();
-    for (const c of this.suggestion()?.choices ?? []) m.set(`${c.step}:${c.group}`, c.plugins);
-    this.explicit.set(m);
+    this.suggestionUsed.set(true);
+    this.touched = false;
+    this.startFrom(this.suggestion()?.choices ?? []);
+  }
+
+  /** Replaces all choices (groups not named get the installer's defaults). */
+  private startFrom(choices: GroupChoice[]) {
+    this.explicit.set(new Map(choices.map((c) => [`${c.step}:${c.group}`, c.plugins])));
     void this.evaluate();
   }
 
@@ -236,6 +253,7 @@ export class FomodWizardDialog {
     if (plugin === NONE) next = [];
     else if (this.single(g.kind)) next = [plugin];
     else next = cur.includes(plugin) ? cur.filter((x) => x !== plugin) : [...cur, plugin].sort((a, b) => a - b);
+    this.touched = true;
     const m = new Map(this.explicit());
     m.set(`${step}:${group}`, next);
     this.explicit.set(m);
@@ -248,15 +266,13 @@ export class FomodWizardDialog {
   }
 
   usePrevious() {
-    const m = new Map<string, number[]>();
-    for (const c of this.view.previous?.choices ?? []) m.set(`${c.step}:${c.group}`, c.plugins);
-    this.explicit.set(m);
-    void this.evaluate();
+    this.touched = true;
+    this.startFrom(this.view.previous?.choices ?? []);
   }
 
   useDefaults() {
-    this.explicit.set(new Map());
-    void this.evaluate();
+    this.touched = true;
+    this.startFrom([]);
   }
 
   private choices(): GroupChoice[] {

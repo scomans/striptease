@@ -35,10 +35,14 @@
   </header>
   @if (suggestion(); as sg) {
     <div class="ai">
-      <strong class="st-ai">{{ ws.agentName() }}'s choices are preselected.</strong>
+      <strong class="st-ai"
+        >{{ ws.agentName() }}{{ suggestionUsed() ? "'s choices are preselected." : ' has picked options; yours are kept.' }}</strong
+      >
       <span>{{ sg.summary }}</span>
       <span class="st-spacer"></span>
-      <button class="st-button ghost" type="button" (click)="useSuggestion()">Use {{ ws.agentName() }}'s choices again</button>
+      <button class="st-button ghost" type="button" (click)="useSuggestion()">
+        Use {{ ws.agentName() }}'s choices{{ suggestionUsed() ? ' again' : '' }}
+      </button>
     </div>
   }
   @if (view.previous && !view.previous.sameInstaller && view.previous.hasChoices) {
