@@ -24,7 +24,8 @@ const MIN_HEIGHT = 120;
 
 import { TerminalService, Trpc } from '../../shell/services';
 import { Workspace } from '../../shell/workspace';
-import { openTerminalWindow } from './terminal-window';
+import { copyFromTerminal } from './terminal-clipboard';
+import { openTerminalWindow, switchWindow } from './terminal-window';
 
 @Component({
   selector: 'st-terminal-panel',
@@ -83,8 +84,7 @@ export class TerminalPanel {
   /** After the terminal changed windows: xterm and the size observer belong to a window. */
   private moved() {
     const host = this.host().nativeElement;
-    // `open` again on an opened terminal only switches it to the window it is in now.
-    this.term?.open(host);
+    if (this.term) switchWindow(this.term, host);
     this.watchSize();
     // Rendered first: a panel that is still collapsed cannot take the focus.
     afterNextRender(() => this.focus(), { injector: this.injector });
@@ -179,6 +179,7 @@ export class TerminalPanel {
     this.fit = new FitAddon();
     this.term.loadAddon(this.fit);
     this.term.loadAddon(new WebLinksAddon((_event, uri) => this.openLink(uri)));
+    copyFromTerminal(this.term, this.host().nativeElement, (text) => void this.trpc.copyText.mutate(text));
     this.term.open(this.host().nativeElement);
     this.fit.fit();
     this.term.onData((d) => void this.send(d));

@@ -4,7 +4,7 @@ import { initTRPC } from '@trpc/server';
 import { observable } from '@trpc/server/observable';
 import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { BrowserWindow, type OpenDialogOptions, app, dialog, shell } from 'electron';
+import { BrowserWindow, type OpenDialogOptions, app, clipboard, dialog, shell } from 'electron';
 import { z } from 'zod';
 
 import type { StartMode, UiPrefs, UpdateEvent } from '../shared/app-api';
@@ -100,6 +100,9 @@ export function createRouter(deps: RouterDeps) {
       if (protocol !== 'https:' && protocol !== 'http:') throw new Error(`not allowed: ${input}`);
       await shell.openExternal(input);
     }),
+
+    /** Copies text from the terminal (the page's own clipboard access needs a focused window). */
+    copyText: t.procedure.input(z.string()).mutation(({ input }) => clipboard.writeText(input)),
 
     /** Brings the detached terminal to the front. */
     focusTerminalWindow: t.procedure.mutation(() => deps.terminalWindow.focus()),
