@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Branches only: a release tag reuses the run of its commit (see release.yml).
   push:
+    branches:
+      - "**"
   pull_request:
 
 env:
@@ -69,6 +72,7 @@ jobs:
         working-directory: app
         run: node -e "console.log(require('./native/striptease.node').version())"
 
+      # release.yml packages exactly these files into the installers.
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -77,7 +81,7 @@ jobs:
           path: |
             app/dist/
             app/native/striptease.node
-            target/release/striptease-launch
+            app/native/bin/
 
   # Cross-check from Linux that the Windows-only code compiles (fast feedback without
   # waiting for the Windows runner).

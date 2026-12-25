@@ -1,19 +1,38 @@
 name: Release
 
-# Pushing a tag like v0.1.0 builds the installers on Linux and Windows and attaches them to a
+# Pushing a tag like v0.1.0 packages the installers for Linux and Windows and attaches them to a
 # GitHub release together with the update feed (latest.yml, latest-linux.yml) the app checks.
-# Run manually (workflow_dispatch) to only build and keep the artifacts.
+# Nothing is compiled here: the binaries and the app bundle come from the CI run of the same
+# commit. If that run is still going, the release waits for it; if it failed, so does the release.
+# Run manually (workflow_dispatch) to only package and keep the artifacts.
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
 
-env:
-  CARGO_TERM_COLOR: always
+permissions:
+  contents: read
+  actions: read
 
 jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      run-id: ${{ steps.wait.outputs.run-id }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Wait for the CI run of this commit
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id="$(.github/scripts/wait-for-ci.sh "$(git rev-parse HEAD)")"
+          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+
   package:
+    needs: ci
     strategy:
       fail-fast: false
       matrix:
@@ -34,9 +53,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
       - uses: pnpm/action-setup@v6
         with:
           version: 12
@@ -55,11 +71,21 @@ jobs:
         working-directory: app
         shell: bash
         run: pnpm pkg set version="${GITHUB_REF_NAME#v}"
-      # Builds the release addon and helpers (SQLite compiled in), bundles the app and
-      # runs electron-builder.
+      # Fills app/dist and app/native, as `pnpm build:native && pnpm build` would.
+      - name: Download the CI build
+        uses: actions/download-artifact@v8
+        with:
+          name: striptease-${{ matrix.artifact }}
+          path: app
+          run-id: ${{ needs.ci.outputs.run-id }}
+          github-token: ${{ github.token }}
+      # Artifacts do not keep the executable bit.
+      - name: Make the helpers executable
+        if: runner.os == 'Linux'
+        run: chmod +x app/native/striptease.node app/native/bin/*
       - name: Package
         working-directory: app
-        run: pnpm package
+        run: pnpm exec electron-builder --publish never
 
       - uses: actions/upload-artifact@v7
         with:
