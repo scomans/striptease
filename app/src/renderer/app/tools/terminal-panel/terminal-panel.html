@@ -1,10 +1,10 @@
-@if (open()) {
+@if (docked()) {
   <div class="grip" title="Drag to resize" (pointerdown)="startResize($event)" (dblclick)="height.set(null)"></div>
 }
 <!-- The whole bar opens and closes the terminal (see the constructor); the button is
      its keyboard access. -->
-<div #bar class="bar" [title]="open() ? 'Hide terminal' : 'Show terminal'">
-  <button class="toggle" type="button" [attr.aria-expanded]="open()" (click)="$event.stopPropagation(); toggle()">
+<div #bar class="bar" [title]="detached() ? 'Bring the terminal window to the front' : open() ? 'Hide terminal' : 'Show terminal'">
+  <button class="toggle" type="button" [attr.aria-expanded]="docked()" (click)="$event.stopPropagation(); toggle()">
     <span class="st-icon" style="--icon: var(--st-icon-terminal)" aria-hidden="true"></span>
     <strong>Terminal</strong>
   </button>
@@ -27,5 +27,25 @@
   >
     {{ ws.agentName() }}
   </button>
+  @if (detached()) {
+    <button
+      class="st-button"
+      type="button"
+      title="Brings the terminal back into this window; what runs in it goes on"
+      (click)="$event.stopPropagation(); dock()"
+    >
+      Dock
+    </button>
+  } @else {
+    <button
+      class="st-button ghost"
+      type="button"
+      title="Moves the terminal to a window of its own, for example on a second monitor; what runs in it goes on"
+      aria-label="Detach terminal"
+      (click)="$event.stopPropagation(); detach()"
+    >
+      <span class="st-icon" style="--icon: var(--st-icon-detach)" aria-hidden="true"></span>
+    </button>
+  }
 </div>
 <div class="term" #host></div>

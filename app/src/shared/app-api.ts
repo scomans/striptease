@@ -15,9 +15,14 @@ export interface AppSettings {
   lastInstance: string | null;
   /** Look for a newer app release at every start; `undefined`: not asked yet (the first start asks). */
   autoUpdates?: boolean;
+  /** Where the detached terminal window was last. */
+  terminalWindow?: { x: number; y: number; width: number; height: number; maximized: boolean };
   /** Interface preferences (PLAN Phase 8): columns, menus, shortcuts, tabs, small toggles. */
   ui?: UiPrefs;
 }
+
+/** Window name with which the renderer asks the main process for the detached terminal window. */
+export const TERMINAL_WINDOW = 'striptease-terminal';
 
 /** A mod list column: id, shown or not, width in px (`null`: the default). */
 export interface ColumnPref {

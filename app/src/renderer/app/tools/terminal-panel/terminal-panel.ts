@@ -5,7 +5,9 @@ import {
   Component,
   DestroyRef,
   afterNextRender,
+  computed,
   ElementRef,
+  Injector,
   effect,
   inject,
   input,
@@ -22,11 +24,12 @@ const MIN_HEIGHT = 120;
 
 import { TerminalService, Trpc } from '../../shell/services';
 import { Workspace } from '../../shell/workspace';
+import { openTerminalWindow } from './terminal-window';
 
 @Component({
   selector: 'st-terminal-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '[style.height.px]': 'open() ? height() : null', '[class.closed]': '!open()' },
+  host: { '[style.height.px]': 'docked() ? height() : null', '[class.closed]': '!docked()' },
   templateUrl: './terminal-panel.html',
   styleUrl: './terminal-panel.css',
 })
@@ -35,26 +38,81 @@ export class TerminalPanel {
   private readonly terminals = inject(TerminalService);
   private readonly trpc = inject(Trpc).client;
   readonly cwd = input.required<string>();
+  private readonly injector = inject(Injector);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly host = viewChild.required<ElementRef<HTMLDivElement>>('host');
 
   readonly exited = signal(false);
   readonly open = this.ws.terminalOpen;
   private readonly bar = viewChild.required<ElementRef<HTMLDivElement>>('bar');
 
+  /** The terminal is in a window of its own; the panel keeps only its bar. */
+  readonly detached = signal(false);
+  /** The terminal shows in the panel. */
+  readonly docked = computed(() => this.open() && !this.detached());
+  private window: Window | null = null;
+
+  /** Shows or hides the panel; a detached terminal comes to the front instead. */
   toggle() {
-    this.open.update((o) => !o);
+    if (this.detached()) this.focus();
+    else this.open.update((o) => !o);
   }
+
+  /** Moves the terminal, with everything running in it, to a window of its own. */
+  detach() {
+    if (this.detached()) return;
+    const panel = this.element.nativeElement;
+    const host = this.host().nativeElement;
+    this.window = openTerminalWindow(`Terminal – ${this.cwd()}`, host, () => {
+      panel.append(host);
+      this.window = null;
+      this.detached.set(false);
+      this.moved();
+    });
+    if (!this.window) return;
+    this.detached.set(true);
+    this.open.set(true);
+    this.moved();
+  }
+
+  /** Closes the terminal's window, which brings the terminal back to the panel. */
+  dock() {
+    this.window?.close();
+  }
+
+  /** After the terminal changed windows: xterm and the size observer belong to a window. */
+  private moved() {
+    const host = this.host().nativeElement;
+    // `open` again on an opened terminal only switches it to the window it is in now.
+    this.term?.open(host);
+    this.watchSize();
+    // Rendered first: a panel that is still collapsed cannot take the focus.
+    afterNextRender(() => this.focus(), { injector: this.injector });
+  }
+
+  private watchSize() {
+    const host = this.host().nativeElement;
+    this.size?.disconnect();
+    this.size = new (host.ownerDocument.defaultView ?? window).ResizeObserver(() => this.fit?.fit());
+    this.size.observe(host);
+  }
+
+  private focus() {
+    if (this.window) void this.trpc.focusTerminalWindow.mutate();
+    this.term?.focus();
+  }
+
   /** Height set by dragging the top edge (`null`: the default share of the window). */
   readonly height = signal<number | null>(loadHeight());
   private term?: Terminal;
   private fit?: FitAddon;
+  private size?: ResizeObserver;
   private id?: number;
   private unlisten?: () => void;
   private lastSeq = 0;
   private starting?: Promise<void>;
 
   constructor() {
-    const resize = new ResizeObserver(() => this.resize());
     // A click anywhere on the bar toggles (its buttons stop their clicks).
     afterNextRender(() => this.bar().nativeElement.addEventListener('click', () => this.toggle()));
     // The bar is always there; the shell starts when the terminal is first opened.
@@ -76,20 +134,21 @@ export class TerminalPanel {
               }
             } else if (req.command) await this.send(req.command + '\r');
           }
-          this.term?.focus();
+          this.focus();
         });
       });
     });
-    effect(() => resize.observe(this.host().nativeElement));
+    afterNextRender(() => this.watchSize());
     // Dialogs leave the open terminal free (the overlay ends above it; styles.css), so
     // the user can work with the AI CLI in it while an installer stays open.
     const root = document.documentElement.style;
     const panel = new ResizeObserver(([e]) => root.setProperty('--st-terminal-h', `${e?.borderBoxSize[0]?.blockSize ?? 0}px`));
-    panel.observe(inject<ElementRef<HTMLElement>>(ElementRef).nativeElement);
+    panel.observe(this.element.nativeElement);
     inject(DestroyRef).onDestroy(() => {
       panel.disconnect();
       root.removeProperty('--st-terminal-h');
-      resize.disconnect();
+      this.window?.close();
+      this.size?.disconnect();
       void this.kill();
       this.term?.dispose();
     });
@@ -149,17 +208,12 @@ export class TerminalPanel {
 
   async restart() {
     await this.spawn();
-    this.term?.focus();
+    this.focus();
   }
 
   private async send(data: string) {
     if (this.id === undefined) return;
     await (await this.terminals.ready).write(this.id, data);
-  }
-
-  private resize() {
-    if (!this.fit || !this.term) return;
-    this.fit.fit();
   }
 
   private async kill() {

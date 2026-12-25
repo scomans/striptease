@@ -18,7 +18,12 @@ export interface ShortcutDef {
 export const SHORTCUTS: ShortcutDef[] = [
   { id: 'help', label: 'Show the keyboard shortcuts', scope: 'Everywhere', default: 'F1' },
   { id: 'filter', label: 'Focus the filter field of the page', scope: 'Everywhere', default: 'Ctrl+F' },
-  { id: 'terminal', label: 'Show or hide the terminal panel', scope: 'Everywhere', default: 'Ctrl+`' },
+  {
+    id: 'terminal',
+    label: 'Show or hide the terminal panel (detached: bring its window to the front)',
+    scope: 'Everywhere',
+    default: 'Ctrl+`',
+  },
   { id: 'refresh', label: 'Reload the instance from disk', scope: 'Everywhere', default: 'F5' },
   { id: 'tab.prev', label: 'Previous tab', scope: 'Everywhere', default: 'Alt+Left' },
   { id: 'tab.next', label: 'Next tab', scope: 'Everywhere', default: 'Alt+Right' },

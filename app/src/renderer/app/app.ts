@@ -104,6 +104,7 @@ export class App {
     });
   });
 
+  private readonly terminal = viewChild(TerminalPanel);
   private readonly navEl = viewChild<ElementRef<HTMLElement>>('nav');
   private readonly measureEl = viewChild<ElementRef<HTMLElement>>('measure');
   private readonly runEl = viewChild<ElementRef<HTMLElement>>('run');
@@ -277,7 +278,7 @@ export class App {
       }
     } else if (sc.matches('terminal', e)) {
       e.preventDefault();
-      this.ws.terminalOpen.update((o) => !o);
+      this.terminal()?.toggle();
     } else if (sc.matches('refresh', e)) {
       e.preventDefault();
       void this.reloadFromDisk();

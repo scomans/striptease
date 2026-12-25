@@ -32,7 +32,7 @@ Only the `--st-*` variables are a stable interface. Defaults are in
 | Spacing / shape | `--st-space-1` … `--st-space-4`, `--st-radius`, `--st-radius-large`, `--st-header-height` (first header row; the page tabs sit in a second row below) |
 | Density | `--st-row-height` (px; every virtualized list reads it at runtime) |
 | Images | `--st-image-background`, `--st-image-logo` (`url(...)` or `none`; the logo defaults to the app icon and shows in the header and as a faint watermark on the start page) |
-| Icons | `--st-icon-folder`, `-plus`, `-trash`, `-search`, `-warning`, `-win`, `-lose`, `-back`, `-settings`, `-terminal`, `-collapse`, `-expand`, `-jump`, `-filter`, `-play`, `-profiles` (SVG `url(...)`, used as `mask-image`, so they take the text color) |
+| Icons | `--st-icon-folder`, `-plus`, `-trash`, `-search`, `-warning`, `-win`, `-lose`, `-back`, `-settings`, `-terminal`, `-detach`, `-collapse`, `-expand`, `-jump`, `-filter`, `-play`, `-profiles` (SVG `url(...)`, used as `mask-image`, so they take the text color) |
 
 Theme switching applies immediately. Live reload on file changes (for theme authors) is not
 implemented yet.

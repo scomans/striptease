@@ -10,6 +10,7 @@ import { z } from 'zod';
 import type { StartMode, UiPrefs, UpdateEvent } from '../shared/app-api';
 import type { Themes } from './protocols';
 import type { InstanceStore, SettingsStore } from './store';
+import type { TerminalWindow } from './terminal-window';
 import type { Updater } from './updater';
 
 const t = initTRPC.create({ isServer: true });
@@ -20,6 +21,7 @@ export interface RouterDeps {
   instances: InstanceStore;
   settings: SettingsStore;
   themes: Themes;
+  terminalWindow: TerminalWindow;
   updater: Updater;
   onReport(kind: 'selftest' | 'bench', report: unknown): Promise<void>;
 }
@@ -98,6 +100,9 @@ export function createRouter(deps: RouterDeps) {
       if (protocol !== 'https:' && protocol !== 'http:') throw new Error(`not allowed: ${input}`);
       await shell.openExternal(input);
     }),
+
+    /** Brings the detached terminal to the front. */
+    focusTerminalWindow: t.procedure.mutation(() => deps.terminalWindow.focus()),
 
     instances: t.router({
       list: t.procedure.query(() => deps.instances.list()),

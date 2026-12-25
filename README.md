@@ -25,7 +25,7 @@ with an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
 - **Tools**: adapters for xEdit, Pandora, xLODGen and others, run in their own overlay with
   record conflict and log evaluation; Mutagen helper for field-level record diffs.
 - **AI**: change sets proposed by the AI and approved by you, mod summaries, categories and
-  tags, FOMOD choices, crash and log analysis, an embedded terminal with your own AI CLI
+  tags, FOMOD choices, crash and log analysis, an embedded (and detachable) terminal with your own AI CLI
   (Claude Code by default; Codex, Gemini CLI and opencode also work).
 
 ## Screenshots

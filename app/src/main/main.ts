@@ -10,7 +10,7 @@ import { join } from 'node:path';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { BrowserWindow, MessageChannelMain, app, shell, utilityProcess } from 'electron';
+import { BrowserWindow, MessageChannelMain, type WebContents, app, shell, utilityProcess } from 'electron';
 import { createIPCHandler } from 'electron-trpc/main';
 
 import type { StartMode } from '../shared/app-api';
@@ -18,6 +18,7 @@ import type { McpInfo } from '../shared/backend-api';
 import { APP_SCHEME, Themes, handleProtocols, registerSchemes } from './protocols';
 import { createRouter } from './router';
 import { InstanceStore, SettingsStore, configDir } from './store';
+import { TerminalWindow } from './terminal-window';
 import { Updater } from './updater';
 
 const mode: StartMode = process.argv.includes('--selftest') ? 'selftest' : process.argv.includes('--bench') ? 'bench' : 'normal';
@@ -32,6 +33,7 @@ registerSchemes();
 // running app gets it through the single-instance lock; the new process quits.
 const nxmArg = (argv: readonly string[]) => argv.find((a) => /^nxm:\/\//i.test(a));
 const pendingNxm: string[] = [];
+let mainWindow: BrowserWindow | undefined;
 let forwardNxm: ((url: string) => void) | undefined;
 function onNxm(url: string): void {
   if (forwardNxm) forwardNxm(url);
@@ -45,10 +47,9 @@ if (!headless) {
     app.on('second-instance', (_event, argv) => {
       const url = nxmArg(argv);
       if (url) onNxm(url);
-      const win = BrowserWindow.getAllWindows()[0];
-      if (win) {
-        if (win.isMinimized()) win.restore();
-        win.focus();
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
       }
     });
   }
@@ -81,10 +82,21 @@ async function checkMcp(info: McpInfo, instanceDir: string) {
   return { tools: tools.tools.map((t) => t.name), ms, treeStats: JSON.parse(content[0]?.text ?? 'null') as unknown };
 }
 
+/** Web links go to the system browser; any other navigation out of the app is dropped. */
+function keepInApp(contents: WebContents) {
+  contents.on('will-navigate', (event, url) => {
+    if (new URL(url).protocol === `${APP_SCHEME}:`) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+  });
+}
+
 async function createWindow() {
   const themes = new Themes([join(configDir(), 'themes'), join(__dirname, 'themes')]);
   handleProtocols(join(__dirname, 'renderer'), themes);
   const settings = new SettingsStore();
+
+  const icon = join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 
   const win = new BrowserWindow({
     width: 1280,
@@ -95,7 +107,7 @@ async function createWindow() {
     show: false,
     backgroundColor: '#15161a',
     title: 'S.T.R.I.P.T.E.A.S.E.',
-    icon: join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    icon,
     // The app has its own navigation; the default menu stays reachable with Alt for its shortcuts.
     autoHideMenuBar: true,
     webPreferences: {
@@ -107,15 +119,22 @@ async function createWindow() {
       backgroundThrottling: !headless,
     },
   });
-  // Never open app windows for links: web links go to the system browser, the rest is dropped.
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  mainWindow = win;
+  win.once('closed', () => (mainWindow = undefined));
+  // The detached terminal is the only window a page may open: web links go to the system
+  // browser, the rest is dropped.
+  const terminalWindow = new TerminalWindow(settings, icon);
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    const options = terminalWindow.options(url, frameName);
+    if (options) return { action: 'allow', overrideBrowserWindowOptions: options };
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.webContents.on('will-navigate', (event, url) => {
-    if (new URL(url).protocol === `${APP_SCHEME}:`) return;
-    event.preventDefault();
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+  keepInApp(win.webContents);
+  win.webContents.on('did-create-window', (child) => {
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    keepInApp(child.webContents);
+    terminalWindow.attach(win, child);
   });
   // Measurements need a visible window: hidden ones get almost no animation frames.
   win.once('ready-to-show', () => (headless ? win.showInactive() : win.show()));
@@ -148,6 +167,7 @@ async function createWindow() {
       instances: new InstanceStore(),
       settings,
       themes,
+      terminalWindow,
       // Development runs Electron on the app folder (`process.defaultApp`), which has no feed.
       updater: new Updater(mode === 'normal' && !process.defaultApp),
       onReport: async (kind, report) => {
