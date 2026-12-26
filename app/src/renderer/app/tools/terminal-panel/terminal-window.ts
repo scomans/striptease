@@ -11,12 +11,7 @@ export function openTerminalWindow(title: string, content: HTMLElement, onClosin
   if (!win) return null;
   const doc = win.document;
   doc.title = title;
-  for (const node of document.head.querySelectorAll<HTMLElement>('style, link[rel="stylesheet"]')) {
-    const copy = doc.importNode(node, true);
-    // The new document has no <base>.
-    if (node instanceof HTMLLinkElement) copy.setAttribute('href', node.href);
-    doc.head.append(copy);
-  }
+  const styles = mirrorStyles(doc);
   Object.assign(doc.body.style, { display: 'flex', flexDirection: 'column', background: '#0e0f12' });
   doc.body.append(content);
 
@@ -26,10 +21,39 @@ export function openTerminalWindow(title: string, content: HTMLElement, onClosin
   window.addEventListener('pagehide', close);
   win.addEventListener('pagehide', () => {
     window.removeEventListener('pagehide', close);
+    styles.disconnect();
     onClosing();
     for (const callback of frames.values()) window.requestAnimationFrame(callback);
   });
   return win;
+}
+
+/**
+ * Keeps the style sheets of `doc` the same as the main document's. Angular adds a component's
+ * styles when it first renders one, which can be after the window opened (the first terminal).
+ */
+function mirrorStyles(doc: Document): MutationObserver {
+  const copies = new Map<Node, HTMLElement>();
+  const add = (node: Node) => {
+    if (!(node instanceof HTMLElement) || !node.matches('style, link[rel="stylesheet"]')) return;
+    const copy = doc.importNode(node, true);
+    // The new document has no <base>.
+    if (node instanceof HTMLLinkElement) copy.setAttribute('href', node.href);
+    copies.set(node, copy);
+    doc.head.append(copy);
+  };
+  document.head.childNodes.forEach(add);
+  const observer = new MutationObserver((changes) => {
+    for (const { addedNodes, removedNodes } of changes) {
+      for (const node of removedNodes) {
+        copies.get(node)?.remove();
+        copies.delete(node);
+      }
+      addedNodes.forEach(add);
+    }
+  });
+  observer.observe(document.head, { childList: true });
+  return observer;
 }
 
 /**
