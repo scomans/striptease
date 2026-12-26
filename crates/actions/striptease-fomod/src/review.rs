@@ -11,7 +11,7 @@
 
 use serde::Serialize;
 
-use crate::config::{ModuleConfig, PluginType, TypeDescriptor};
+use crate::config::{GroupKind, ModuleConfig, PluginType, TypeDescriptor};
 use crate::eval::{Context, evaluate};
 use crate::record::Record;
 
@@ -37,6 +37,10 @@ pub struct ReviewItem {
     /// Option name (empty for [`ReviewKind::NewStep`]).
     pub option: String,
     pub description: String,
+    /// The recorded choice, when it is recommended as well and the group takes only one
+    /// option: no choice can follow every recommendation then, so the item is no advice
+    /// to change anything (e.g. one option per game version, each for "this or newer").
+    pub chosen_instead: Option<String>,
 }
 
 impl ReviewItem {
@@ -71,6 +75,7 @@ pub fn review(cfg: &ModuleConfig, record: &Record, ctx: &dyn Context) -> Vec<Rev
                 group: String::new(),
                 option: String::new(),
                 description: String::new(),
+                chosen_instead: None,
             });
             continue;
         }
@@ -78,11 +83,23 @@ pub fn review(cfg: &ModuleConfig, record: &Record, ctx: &dyn Context) -> Vec<Rev
             let Some(rg) = record.group_for(&step.name, &g.name) else {
                 continue;
             };
-            for (pi, p) in g.plugins.iter().enumerate() {
-                let chosen = rg
-                    .chosen
+            let is_chosen = |name: &str| {
+                rg.chosen
                     .iter()
-                    .any(|c| c.trim().eq_ignore_ascii_case(p.name.trim()));
+                    .any(|c| c.trim().eq_ignore_ascii_case(name.trim()))
+            };
+            let one_only = matches!(
+                g.kind,
+                GroupKind::SelectExactlyOne | GroupKind::SelectAtMostOne
+            );
+            let recommended_choice = g
+                .plugins
+                .iter()
+                .zip(&se.groups[gi].types)
+                .find(|(p, t)| one_only && **t == PluginType::Recommended && is_chosen(&p.name))
+                .map(|(p, _)| &p.name);
+            for (pi, p) in g.plugins.iter().enumerate() {
+                let chosen = is_chosen(&p.name);
                 let dynamic = matches!(p.type_descriptor, TypeDescriptor::Dynamic { .. });
                 let t = se.groups[gi].types[pi];
                 let kind = match (chosen, t) {
@@ -97,6 +114,9 @@ pub fn review(cfg: &ModuleConfig, record: &Record, ctx: &dyn Context) -> Vec<Rev
                     group: g.name.clone(),
                     option: p.name.clone(),
                     description: p.description.chars().take(400).collect(),
+                    chosen_instead: recommended_choice
+                        .filter(|_| kind == ReviewKind::Recommended)
+                        .cloned(),
                 });
             }
         }

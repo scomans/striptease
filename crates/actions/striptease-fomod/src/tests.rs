@@ -515,6 +515,7 @@ fn review_finds_new_recommendations_removed_targets_and_new_steps() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].kind, ReviewKind::Recommended);
     assert_eq!(items[0].option, "Patch for Lux");
+    assert_eq!(items[0].chosen_instead, None);
     // A static option that was declined is no reason to nag.
     let mut declined = Choices::new();
     declined.insert((0, 0), vec![0]);
@@ -539,6 +540,57 @@ fn review_finds_new_recommendations_removed_targets_and_new_steps() {
     );
     // Records without choices are skipped.
     assert!(review(&c, &Record::default(), &EmptyContext).is_empty());
+}
+
+/// One option per game version, each recommended for "this version or newer".
+#[test]
+fn review_names_the_choice_that_is_recommended_too() {
+    struct Game;
+    impl Context for Game {
+        fn file_state(&self, _: &str) -> FileState {
+            FileState::Missing
+        }
+        fn game_version(&self) -> Option<String> {
+            Some("1.7.104.0".into())
+        }
+    }
+    let option = |v: &str| {
+        format!(
+            r#"<plugin name="{v}"><description/><typeDescriptor><dependencyType><defaultType name="Optional"/>
+<patterns><pattern><dependencies><gameDependency version="{v}"/></dependencies><type name="Recommended"/></pattern></patterns>
+</dependencyType></typeDescriptor></plugin>"#
+        )
+    };
+    let options: String = ["1.7.104", "1.6.1170", "1.8.0"].map(option).concat();
+    let installer = |kind: &str| {
+        let xml = format!(
+            r#"<config><moduleName>M</moduleName><installSteps order="Explicit"><installStep name="Version">
+<optionalFileGroups><group name="Game" type="{kind}"><plugins order="Explicit">{options}</plugins></group></optionalFileGroups>
+</installStep></installSteps></config>"#
+        );
+        ModuleConfig::parse(xml.as_bytes()).unwrap()
+    };
+    let items = |kind: &str, chosen: usize| {
+        let c = installer(kind);
+        let choices = Choices::from([((0, 0), vec![chosen])]);
+        let rec = Record::from_eval(&c, &evaluate(&c, &Game, &choices));
+        review(&c, &rec, &Game)
+            .into_iter()
+            .map(|i| (i.option, i.chosen_instead))
+            .collect::<Vec<_>>()
+    };
+    let of = |option: &str, chosen: Option<&str>| (option.to_string(), chosen.map(str::to_string));
+    assert_eq!(
+        items("SelectExactlyOne", 0),
+        [of("1.6.1170", Some("1.7.104"))]
+    );
+    // The choice itself is not recommended: a real hint.
+    assert_eq!(
+        items("SelectExactlyOne", 2),
+        [of("1.7.104", None), of("1.6.1170", None)]
+    );
+    // Both could be chosen: a real hint too.
+    assert_eq!(items("SelectAny", 0), [of("1.6.1170", None)]);
 }
 
 #[test]

@@ -1,20 +1,37 @@
 <div class="st-dialog review" role="dialog" aria-label="Review installation options">
   <h1>Review installation options</h1>
   <p class="muted">
-    These installers would offer something else with the current mod list (other mods were installed or removed since). Reinstall to change
-    the choices, or dismiss what does not matter.
+    The installers of these mods recommend something other than what you chose. This is a hint, not an error. It appears when your mods or
+    the game version changed since the installation, or when an installer recommends several options but only one can be chosen. Reinstall
+    only if you want a different choice. Dismiss hides the hint and leaves the mod as it is.
   </p>
   <div class="list">
-    @for (e of entries(); track e.mod) {
+    @for (r of rows(); track r.entry.mod) {
       <section>
         <div class="head">
-          <strong>{{ e.mod }}</strong>
+          <strong>{{ r.entry.mod }}</strong>
           <span class="st-spacer"></span>
-          <button class="st-button" (click)="ref.close(e)">Reinstall…</button>
-          <button class="st-button ghost" (click)="dismiss(e)">Dismiss</button>
+          <button class="st-button" (click)="ref.close(r.entry)">Reinstall…</button>
+          <button class="st-button ghost" (click)="dismiss(r.entry)">Dismiss</button>
         </div>
         <ul>
-          @for (it of e.items; track it.key) {
+          @for (o of r.oneOfSeveral; track $index) {
+            <li>
+              <span class="kind">your choice is recommended too</span>
+              {{ o.step }} › {{ o.group }}
+              <div>
+                You chose <strong>{{ o.chosen }}</strong>, which the installer recommends. It also recommends the options below, but only
+                one can be chosen, so this hint stays even if you reinstall. If your choice is the right one (for example, it matches your
+                game version), click Dismiss.
+              </div>
+              <div class="muted small">Also recommended: {{ o.others.join(' · ') }}</div>
+              <div class="muted small">
+                Common with one option per game version: installers can only ask for “this version or newer”, so older versions count as
+                recommended too.
+              </div>
+            </li>
+          }
+          @for (it of r.changes; track it.key) {
             <li>
               <span [class]="'kind ' + it.kind">{{ label(it.kind) }}</span>
               {{ it.step }} › {{ it.group }}{{ it.option ? ' › ' + it.option : '' }}

@@ -47,7 +47,8 @@
 }
 @if (installer.review().length) {
   <div class="st-banner offer">
-    Review installation options: {{ installer.review().length }} installer(s) would offer something else with the current mod list.
+    Installation options: for {{ installer.review().length }} mod(s), the installer recommends something other than what you chose. Review
+    shows why and whether you need to do anything.
     <span class="st-spacer"></span>
     <button class="st-button primary" (click)="openReview()">Review…</button>
   </div>

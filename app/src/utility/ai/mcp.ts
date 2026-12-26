@@ -911,8 +911,9 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       description:
         'FOMOD re-evaluation (PLAN 4.6.5): mods whose installer would now offer something else because of other ' +
         'installed mods (options now recommended/required, chosen options no longer usable, new steps), with option ' +
-        'names and descriptions. Judge which really matter (e.g. a patch for a newly installed mod); reinstalling is ' +
-        'done by the user in the app.',
+        'names and descriptions. `chosenInstead` set: the group takes one option and the recorded choice (its value) is ' +
+        'recommended too, so nothing changed; only check that the choice fits (e.g. the game version). Judge ' +
+        'which really matter (e.g. a patch for a newly installed mod); reinstalling is done by the user in the app.',
       inputSchema: { instanceDir, profile },
     },
     tool(async ({ instanceDir, profile }) => {

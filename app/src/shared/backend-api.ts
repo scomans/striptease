@@ -908,11 +908,22 @@ export interface FomodRecordInfo {
 
 export type ReviewKind = 'recommended' | 'required' | 'notUsable' | 'newStep';
 
+export interface ReviewItem {
+  kind: ReviewKind;
+  step: string;
+  group: string;
+  option: string;
+  description: string;
+  /** The user's choice, when it is recommended too and the group takes only one option. */
+  chosenInstead: string | null;
+  key: string;
+}
+
 export interface ReviewEntry {
   mod: string;
   index: number;
   archive: string;
-  items: { kind: ReviewKind; step: string; group: string; option: string; description: string; key: string }[];
+  items: ReviewItem[];
 }
 
 export interface ReconstructResult {

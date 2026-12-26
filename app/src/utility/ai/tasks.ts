@@ -168,7 +168,9 @@ mods (for example a patch for a newly installed mod).
 1. \`install_option_review\` lists them with option names and descriptions.
 2. For each mod judge whether the change matters: is it a compatibility patch for a mod
    that is really installed and active (\`list_mods\`, \`search\`)? Is it just a
-   recommendation without effect?
+   recommendation without effect? Where \`chosenInstead\` is set, the user's choice is
+   recommended as well and only one option is possible: reinstalling does not clear the
+   hint, so if the choice fits, tell the user to dismiss it.
 3. Give the user a short list: "reinstall with option …" (and why), "can be ignored".
    Reinstalling is done by the user in the app (Mods page, review banner).
 `,
