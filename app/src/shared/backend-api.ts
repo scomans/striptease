@@ -793,7 +793,7 @@ export interface TerminalMessage {
 
 // ----- installing (PLAN Phase 5) ------------------------------------------------------
 
-export type ArchiveKind = 'simple' | 'fomod' | 'bain' | 'unknown' | 'empty' | 'broken';
+export type ArchiveKind = 'simple' | 'game' | 'fomod' | 'bain' | 'unknown' | 'empty' | 'broken';
 export type InstallMode = 'new' | 'replace' | 'merge';
 
 export interface ModRef {
@@ -808,8 +808,10 @@ export interface ArchiveInspection {
   inDownloads: boolean;
   format: 'Zip' | 'SevenZip' | 'Rar';
   kind: ArchiveKind;
-  /** Detected mod root inside the archive (`""` = archive root). */
+  /** Detected mod root inside the archive (`""` = archive root); kind `game`: the folder laid out like the game folder. */
   root: string | null;
+  /** The archive is SKSE/SKSEVR itself, whose loader has to lie in the real game folder. */
+  scriptExtender: boolean;
   /** All folders of the archive (for choosing another root). */
   folders: string[];
   topFolders: string[];

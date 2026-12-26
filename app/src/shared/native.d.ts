@@ -600,8 +600,16 @@ export interface InstallOptions {
   name: string
   /** `new`, `replace` or `merge`. */
   mode: string
-  /** Folder of the archive that becomes the mod's root (simple/unknown archives). */
+  /**
+   * Folder of the archive that becomes the mod's root (archives without packages or
+   * installer; default: as detected).
+   */
   dataRoot?: string
+  /**
+   * `data_root` is laid out like the game folder: only its `Data` folder becomes the
+   * mod's root, the rest goes next to the game's executable (the mod's `Root/`).
+   */
+  gameFolder?: boolean
   /** BAIN packages in install order. */
   packages?: Array<string>
   /** Open FOMOD wizard and its choices. */

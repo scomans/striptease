@@ -300,6 +300,7 @@ export class Installer {
       name: choice.name,
       mode: choice.mode,
       dataRoot: choice.dataRoot,
+      gameFolder: choice.gameFolder,
       packages: choice.packages,
       wizard,
       choices,

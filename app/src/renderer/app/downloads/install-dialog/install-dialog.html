@@ -104,7 +104,32 @@
       </div>
     </div>
     @if (info.kind === 'unknown') {
-      <div class="muted small">No plugins or game folders at the top: choose the folder that holds the mod's files (it becomes Data).</div>
+      <div class="muted small">
+        No plugins or game folders at the top: choose the folder that holds the mod's files and where it belongs.
+      </div>
+    }
+    <fieldset class="modes">
+      <legend class="muted">Where this folder belongs</legend>
+      <label
+        ><input type="radio" name="belongs" [checked]="!gameFolder()" (change)="gameFolder.set(false)" /> Data folder (plugins, meshes,
+        textures, SKSE plugins)</label
+      >
+      <label
+        ><input type="radio" name="belongs" [checked]="gameFolder()" (change)="gameFolder.set(true)" /> Game folder, next to the game's
+        program (preloaders, ENB)</label
+      >
+    </fieldset>
+    @if (gameFolder()) {
+      <div class="muted small">
+        The files go into the mod's Root folder and appear in the game folder at launch; the game folder itself stays unchanged. A Data
+        folder inside still goes into Data.
+      </div>
+    }
+    @if (info.scriptExtender) {
+      <div class="st-banner">
+        This is the script extender itself. Copy its loader (.exe) and .dll files into the real game folder by hand: the game is started
+        through them, so they cannot come from a mod. Install only its Data folder here.
+      </div>
     }
   }
   @if (effectiveMode() === 'new') {

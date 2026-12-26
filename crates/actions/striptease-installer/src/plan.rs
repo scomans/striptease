@@ -33,6 +33,19 @@ pub fn simple(archive: &Archive, root: &str) -> Vec<(String, usize)> {
         .collect()
 }
 
+/// Everything below `root`, which is laid out like the game folder: its `Data` folder
+/// becomes the mod's top, the rest goes into the mod's `Root/` folder (Root Builder
+/// layout), whose files are put next to the game's executable at launch.
+pub fn game_folder(archive: &Archive, root: &str) -> Vec<(String, usize)> {
+    simple(archive, root)
+        .into_iter()
+        .map(|(dest, i)| match below(&dest, "Data") {
+            Some(rest) => (rest.to_string(), i),
+            None => (format!("Root/{dest}"), i),
+        })
+        .collect()
+}
+
 /// BAIN packages in the given order; later packages overwrite earlier ones.
 pub fn bain(archive: &Archive, packages: &[String]) -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = Vec::new();

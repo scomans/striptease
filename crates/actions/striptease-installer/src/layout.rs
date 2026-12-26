@@ -3,7 +3,9 @@
 //! - several top-level folders that each look like a `Data` folder → BAIN,
 //! - otherwise a simple archive. Its data root is found by descending through wrapper
 //!   folders (a single folder, possibly next to readme files) and `Data/` folders until
-//!   a level looks like `Data`.
+//!   a level looks like `Data`,
+//! - or until a level holds files the game loads from its own folder (a DLL preloader,
+//!   ENB): that level is the game folder.
 
 use std::collections::BTreeMap;
 
@@ -53,6 +55,30 @@ const DATA_DIRS: &[&str] = &[
 /// File extensions that belong directly into `Data`.
 const DATA_EXTS: &[&str] = &["esp", "esm", "esl", "bsa", "ba2", "modgroups"];
 
+/// Files that only work next to the game's executable (lowercase): DLLs the game loads by
+/// name, which preloaders and ENB replace, and ENB's settings. Other DLLs and programs say
+/// nothing, as tools bring them too.
+const GAME_FILES: &[&str] = &[
+    "bink2w64.dll",
+    "binkw64.dll",
+    "d3d11.dll",
+    "d3dx9_42.dll",
+    "dinput8.dll",
+    "dxgi.dll",
+    "enblocal.ini",
+    "enbseries.ini",
+    "version.dll",
+    "winhttp.dll",
+    "winmm.dll",
+    "x3daudio1_7.dll",
+    "xaudio2_7.dll",
+    "xinput1_3.dll",
+];
+
+/// The script extender's own programs. They have to lie in the real game folder: the game
+/// is started through them, before any mod is in place.
+const SCRIPT_EXTENDER_LOADERS: &[&str] = &["skse64_loader.exe", "sksevr_loader.exe"];
+
 /// Loose files that may sit next to a wrapper folder without making it "data".
 const DOC_EXTS: &[&str] = &[
     "txt", "md", "pdf", "rtf", "url", "html", "htm", "jpg", "jpeg", "png", "gif", "webp", "doc",
@@ -64,6 +90,9 @@ const DOC_EXTS: &[&str] = &[
 pub enum Layout {
     /// Install everything below `root` (`""` = archive root).
     Simple { root: String },
+    /// `root` is laid out like the game folder: its `Data` folder goes into `Data`,
+    /// everything else next to the game's executable.
+    Game { root: String },
     /// `root/fomod/ModuleConfig.xml`; `config`/`info` are entry indices.
     Fomod {
         root: String,
@@ -82,6 +111,7 @@ impl Layout {
     pub fn kind(&self) -> &'static str {
         match self {
             Layout::Simple { .. } => "simple",
+            Layout::Game { .. } => "game",
             Layout::Fomod { .. } => "fomod",
             Layout::Bain { .. } => "bain",
             Layout::Unknown { .. } => "unknown",
@@ -152,14 +182,21 @@ fn looks_like_data(t: &Tree, key: &str) -> bool {
         || files.iter().any(|f| DATA_EXTS.contains(&ext(f).as_str()))
 }
 
-/// Finds the data root below `start` (original spelling, `/`), or `None`.
-fn data_root(t: &Tree, start_key: &str, start: &str) -> Option<String> {
-    let (mut key, mut path) = (start_key.to_string(), start.to_string());
+/// Descends from the top to the first folder (original spelling, `/`) that looks like
+/// `Data` or like the game folder.
+fn payload(t: &Tree) -> Option<Layout> {
+    let (mut key, mut path) = (String::new(), String::new());
     for _ in 0..8 {
         if looks_like_data(t, &key) {
-            return Some(path);
+            return Some(Layout::Simple { root: path });
         }
         let (dirs, files) = t.get(&key)?;
+        if files
+            .iter()
+            .any(|f| GAME_FILES.contains(&f.to_lowercase().as_str()))
+        {
+            return Some(Layout::Game { root: path });
+        }
         let only_docs = files.iter().all(|f| DOC_EXTS.contains(&ext(f).as_str()));
         let data = dirs.iter().find(|d| d.eq_ignore_ascii_case("data"));
         let next = match (data, dirs.as_slice()) {
@@ -183,6 +220,16 @@ impl Archive {
     /// Subfolders directly below `root`.
     pub fn folders_below(&self, root: &str) -> Vec<String> {
         folders_below(self.entries(), root)
+    }
+
+    /// Is this the script extender itself (SKSE, SKSEVR), not a plugin for it?
+    pub fn is_script_extender(&self) -> bool {
+        self.files().any(|(_, e)| {
+            let name = e.path.rsplit('/').next().unwrap_or_default();
+            SCRIPT_EXTENDER_LOADERS
+                .iter()
+                .any(|l| l.eq_ignore_ascii_case(name))
+        })
     }
 }
 
@@ -215,8 +262,8 @@ pub fn detect(entries: &[Entry]) -> Layout {
         };
     }
     let t = tree(entries);
-    if let Some(root) = data_root(&t, "", "") {
-        return Layout::Simple { root };
+    if let Some(layout) = payload(&t) {
+        return layout;
     }
     // BAIN: at least two top-level folders that each look like Data.
     let (dirs, _) = t.get("").cloned().unwrap_or_default();
@@ -327,5 +374,39 @@ mod tests {
             }
         );
         assert_eq!(detect(&list(&["empty/"])), Layout::Empty);
+    }
+
+    #[test]
+    fn detects_game_folder_files() {
+        let game = |root: &str| Layout::Game { root: root.into() };
+        // A preloader: DLLs only.
+        assert_eq!(
+            detect(&list(&["d3dx9_42.dll", "tbb.dll", "tbbmalloc.dll"])),
+            game("")
+        );
+        // In a wrapper, next to a Data folder.
+        assert_eq!(
+            detect(&list(&[
+                "readme.txt",
+                "Preset/D3D11.dll",
+                "Preset/enbseries/a.fx",
+                "Preset/Data/Foo.esp"
+            ])),
+            game("Preset")
+        );
+        // Already in the Root Builder layout.
+        assert_eq!(
+            detect(&list(&["Root/d3dx9_42.dll"])),
+            Layout::Simple { root: "".into() }
+        );
+        // A DLL of an SKSE plugin is no game folder file, and neither are a tool's.
+        assert_eq!(
+            detect(&list(&["SKSE/Plugins/version.dll"])),
+            Layout::Simple { root: "".into() }
+        );
+        assert_eq!(
+            detect(&list(&["Tool.exe", "helper.dll"])),
+            Layout::Unknown { root: "".into() }
+        );
     }
 }

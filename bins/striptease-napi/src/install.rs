@@ -567,8 +567,10 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
         let mut folders = a.folders();
         folders.truncate(2000);
         let root = match &layout {
-            Layout::Simple { root } | Layout::Unknown { root } => Some(root.clone()),
-            Layout::Fomod { root, .. } => Some(root.clone()),
+            Layout::Simple { root }
+            | Layout::Game { root }
+            | Layout::Unknown { root }
+            | Layout::Fomod { root, .. } => Some(root.clone()),
             _ => None,
         };
         let packages = match &layout {
@@ -583,6 +585,7 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
             "format": format!("{:?}", a.format),
             "kind": layout.kind(),
             "root": root,
+            "scriptExtender": a.is_script_extender(),
             "folders": folders,
             "topFolders": a.folders_below(""),
             "packages": packages,
@@ -845,8 +848,12 @@ pub struct InstallOptions {
     pub name: String,
     /// `new`, `replace` or `merge`.
     pub mode: String,
-    /// Folder of the archive that becomes the mod's root (simple/unknown archives).
+    /// Folder of the archive that becomes the mod's root (archives without packages or
+    /// installer; default: as detected).
     pub data_root: Option<String>,
+    /// `data_root` is laid out like the game folder: only its `Data` folder becomes the
+    /// mod's root, the rest goes next to the game's executable (the mod's `Root/`).
+    pub game_folder: Option<bool>,
     /// BAIN packages in install order.
     pub packages: Option<Vec<String>>,
     /// Open FOMOD wizard and its choices.
@@ -999,15 +1006,22 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
             if let Some(p) = o.packages.as_ref().filter(|p| !p.is_empty()) {
                 plan::bain(archive, p)
             } else {
-                let root = match o.data_root.clone() {
-                    Some(r) => r,
+                let (root, game_folder) = match o.data_root.clone() {
+                    Some(r) => (r, o.game_folder.unwrap_or(false)),
                     None => match archive.layout() {
-                        Layout::Simple { root } | Layout::Unknown { root } => root,
-                        Layout::Fomod { root, .. } => root,
-                        _ => String::new(),
+                        Layout::Game { root } => (root, true),
+                        Layout::Simple { root }
+                        | Layout::Unknown { root }
+                        | Layout::Fomod { root, .. } => (root, false),
+                        Layout::Bain { .. } | Layout::Empty => (String::new(), false),
                     },
                 };
-                plan::simple(archive, root.trim_matches('/'))
+                let root = root.trim_matches('/');
+                if game_folder {
+                    plan::game_folder(archive, root)
+                } else {
+                    plan::simple(archive, root)
+                }
             }
         }
     };
@@ -1688,6 +1702,7 @@ pub(crate) fn install_update(handle: u32, mod_name: &str, file: &str) -> napi::R
         name: mod_name.to_string(),
         mode: "replace".into(),
         data_root: None,
+        game_folder: None,
         packages: None,
         wizard: None,
         choices: None,
@@ -1755,7 +1770,7 @@ pub(crate) fn install_update(handle: u32, mod_name: &str, file: &str) -> napi::R
             opts.wizard = Some(id);
             opts.choices = Some(from_choices(&choices));
         }
-        Layout::Simple { .. } => {}
+        Layout::Simple { .. } | Layout::Game { .. } => {}
         Layout::Bain { .. } => {
             return needs_choices("BAIN archive: choose the packages in the install dialog".into());
         }

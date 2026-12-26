@@ -110,6 +110,43 @@ fn lists_and_extracts_zip_and_7z() {
 }
 
 #[test]
+fn plans_game_folder_archives() {
+    let d = tmp("game");
+    let zip = d.join("a.zip");
+    write_zip(
+        &zip,
+        &[
+            ("Wrap/d3dx9_42.dll", b"x"),
+            ("Wrap/enbseries/a.fx", b"x"),
+            ("Wrap/data/Foo.esp", b"x"),
+            ("other.txt", b"x"),
+        ],
+    );
+    let a = Archive::open(&zip).unwrap();
+    let mut dests: Vec<String> = plan::game_folder(&a, "Wrap")
+        .into_iter()
+        .map(|(dest, _)| dest)
+        .collect();
+    dests.sort();
+    assert_eq!(
+        dests,
+        ["Foo.esp", "Root/d3dx9_42.dll", "Root/enbseries/a.fx"]
+    );
+    assert!(!a.is_script_extender());
+
+    let skse = d.join("skse.zip");
+    write_zip(
+        &skse,
+        &[
+            ("skse64_2_02_06/skse64_loader.exe", b"x"),
+            ("skse64_2_02_06/Data/Scripts/a.pex", b"x"),
+        ],
+    );
+    assert!(Archive::open(&skse).unwrap().is_script_extender());
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
 fn installs_new_replace_and_merge() {
     let d = tmp("modes");
     let mods = d.join("mods");

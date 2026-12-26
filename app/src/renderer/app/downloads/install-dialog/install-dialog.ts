@@ -9,6 +9,7 @@ import { Workspace } from '../../shell/workspace';
 
 const KIND_LABEL: Record<string, string> = {
   simple: 'Simple',
+  game: 'Game folder files',
   fomod: 'FOMOD installer',
   bain: 'BAIN packages',
   unknown: 'No game data found',
@@ -30,6 +31,8 @@ export interface InstallChoice {
   name: string;
   mode: InstallMode;
   dataRoot?: string;
+  /** `dataRoot` is laid out like the game folder, not like `Data`. */
+  gameFolder?: boolean;
   packages?: string[];
   /** Run the FOMOD wizard (FOMOD archives unless installed as plain files). */
   wizard: boolean;
@@ -66,6 +69,8 @@ export class InstallDialog {
   readonly mode = signal<InstallMode>('replace');
   readonly plain = signal(false);
   readonly root = signal(this.info.root ?? '');
+  /** The chosen folder is the game folder, not `Data`. */
+  readonly gameFolder = signal(this.info.kind === 'game');
   /** The archive's folders as a tree: each row shows only its own name, indented by depth. */
   readonly folders = (this.info.folders ?? [])
     .map((path) => ({ path, parts: path.split('/') }))
@@ -97,7 +102,7 @@ export class InstallDialog {
   });
   readonly wizard = computed(() => this.info.kind === 'fomod' && !this.plain());
   readonly showRoot = computed(
-    () => this.info.kind === 'simple' || this.info.kind === 'unknown' || (this.info.kind === 'fomod' && this.plain()),
+    () => ['simple', 'game', 'unknown'].includes(this.info.kind) || (this.info.kind === 'fomod' && this.plain()),
   );
   readonly nameError = computed(() => {
     const n = this.name().trim();
@@ -142,6 +147,7 @@ export class InstallDialog {
       name: this.name().trim(),
       mode,
       dataRoot: this.showRoot() ? this.root() : undefined,
+      gameFolder: this.showRoot() ? this.gameFolder() : undefined,
       packages: this.info.kind === 'bain' ? this.info.packages.filter((p) => this.packages().has(p)) : undefined,
       wizard: this.wizard(),
       enable: mode === 'new' && this.enable(),

@@ -18,7 +18,8 @@ with an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
 
 - **Mods and plugins**: editable mod and plugin lists, profiles, separators, conflict tree,
   overwrite rules, pinned plugins, ESL doctor, LOOT sorting and user rules.
-- **Installer**: archive and FOMOD installation with a wizard, BAIN detection, downloads panel.
+- **Installer**: archive and FOMOD installation with a wizard, BAIN detection, files for the
+  game folder (preloaders, ENB) deployed at launch, downloads panel.
 - **Nexus Mods**: update checks, NXM links, download queue, endorsements, tool installs.
 - **Analysis**: SKSE plugin compatibility, crash log and freeze reports, damaged NIF/DDS check,
   load order watch, per-mod findings.
