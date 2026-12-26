@@ -110,11 +110,6 @@
                 @if (typeHint(type); as t) {
                   <span class="type" [class]="'type ' + type">{{ t }}</span>
                 }
-                @if (note(si.step, gi, pi); as n) {
-                  <span class="why">
-                    <span class="st-ai">{{ pickedByAgent(si.step, gi, pi) ? 'Picked' : 'Not picked' }}:</span> {{ n }}
-                  </span>
-                }
               </label>
             }
             @if (g.kind === 'SelectAtMostOne') {
@@ -145,13 +140,22 @@
       }
     </div>
     <aside class="info">
-      @if (shown(); as p) {
+      @if (shown(); as at) {
+        @let p = at.option;
         @if (p.image && images()[p.image]) {
           <img [src]="images()[p.image]" alt="" />
         } @else if (p.image && loadingImages().has(p.image)) {
           <p class="muted loading" role="status">Loading the picture… <progress></progress></p>
         }
         <h2>{{ p.name }}</h2>
+        @if (note(at.step, at.group, at.plugin); as n) {
+          <p class="why">
+            <strong class="st-ai"
+              >{{ ws.agentName() }} {{ pickedByAgent(at.step, at.group, at.plugin) ? 'picked this' : 'did not pick this' }}:</strong
+            >
+            {{ n }}
+          </p>
+        }
         <p class="desc">{{ p.description }}</p>
       } @else {
         @if (view.image && images()[view.image]) {

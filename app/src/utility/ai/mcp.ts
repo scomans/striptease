@@ -877,7 +877,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       title: 'Suggest installer choices',
       description:
         "Stores your choices for an archive's FOMOD installer (an update or an install). Nothing is installed: the app preselects them when the " +
-        'user opens the installer, and shows your reason below each option. Give every group of the steps shown ' +
+        'user opens the installer, and shows your reason in the description of each option. Give every group of the steps shown ' +
         '(step and group numbers from update_installer, option names exactly as listed) with a reason for every option: ' +
         "the picked ones in `options`, all others in `notChosen`. Base them on the installed mods and the user's setup " +
         'goals (instance_summary). One short sentence each; obvious ones too ("Lux is not installed"). When you pass ' +

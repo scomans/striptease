@@ -84,16 +84,17 @@ export class FomodWizardDialog {
     const step = steps[Math.min(this.pos(), steps.length - 1)];
     return step === undefined ? null : { step };
   });
+  /** The option described beside the list, and where it is. */
   readonly shown = computed(() => {
     const h = this.hover();
     const cur = this.current();
-    if (h && cur && h.step === cur.step) return this.view.steps[h.step]?.groups[h.group]?.plugins[h.plugin] ?? null;
+    if (h && cur && h.step === cur.step) return this.optionAt(h.step, h.group, h.plugin);
     if (!cur) return null;
     // First selected option of the step.
     const ev = this.evaluation()?.steps[cur.step];
-    for (const [gi, g] of (this.view.steps[cur.step]?.groups ?? []).entries()) {
-      const sel = ev?.groups[gi]?.selected[0];
-      if (sel !== undefined) return g.plugins[sel] ?? null;
+    for (const [gi, g] of (ev?.groups ?? []).entries()) {
+      const sel = g.selected[0];
+      if (sel !== undefined) return this.optionAt(cur.step, gi, sel);
     }
     return null;
   });
@@ -155,6 +156,11 @@ export class FomodWizardDialog {
         (this.suggestion()?.choices ?? []).flatMap((c) => (c.plugins.length ? c.plugins : [NONE]).map((p) => `${c.step}:${c.group}:${p}`)),
       ),
   );
+
+  private optionAt(step: number, group: number, plugin: number) {
+    const option = this.view.steps[step]?.groups[group]?.plugins[plugin];
+    return option ? { step, group, plugin, option } : null;
+  }
 
   pickedByAgent(s: number, g: number, p: number): boolean {
     return this.picked().has(`${s}:${g}:${p}`);
