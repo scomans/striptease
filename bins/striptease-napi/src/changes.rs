@@ -731,6 +731,36 @@ fn record_json(rec: &striptease_knowledge::ChangeSetRecord) -> napi::Result<Json
     serde_json::to_value(rec).map(Json).map_err(err)
 }
 
+/// The contents of a change set after validation, ready to store.
+struct Checked {
+    title: String,
+    ops: Value,
+    preview: Value,
+}
+
+/// Validates and simulates the contents of a change set.
+fn check_contents(
+    handle: u32,
+    title: &str,
+    ops: &[Value],
+    actor: &str,
+    opts: &AnalysisOptions,
+) -> napi::Result<Checked> {
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err(err("a change set needs a title"));
+    }
+    if ops.is_empty() {
+        return Err(err("a change set needs at least one operation"));
+    }
+    let parsed = parse_ops(ops)?;
+    Ok(Checked {
+        title,
+        preview: compute_preview(handle, &parsed, actor, opts)?,
+        ops: serde_json::to_value(&parsed).map_err(err)?,
+    })
+}
+
 /// Validates and simulates a change set, stores it as pending and returns it with its
 /// preview. Unknown names, impossible moves, rule cycles and LOOT failures are errors
 /// (nothing is stored), so the proposer can fix them right away.
@@ -745,28 +775,19 @@ pub fn change_set_propose(
     prelude: Option<String>,
 ) -> AsyncTask<Job<Json>> {
     Job::new(move || {
-        let title = title.trim().to_string();
-        if title.is_empty() {
-            return Err(err("a change set needs a title"));
-        }
-        if ops.is_empty() {
-            return Err(err("a change set needs at least one operation"));
-        }
-        let parsed = parse_ops(&ops)?;
         let opts = options(masterlist, prelude);
-        let preview = compute_preview(handle, &parsed, &actor, &opts)?;
+        let new = check_contents(handle, &title, &ops, &actor, &opts)?;
         let s = session(handle)?;
         let mut kb = knowledge(&s)?;
-        let normalized = serde_json::to_value(&parsed).map_err(err)?;
         let id = kb
             .add_change_set(
                 now_ms(),
                 &actor,
                 &s.profile.profile,
-                &title,
+                &new.title,
                 reason.trim(),
-                &normalized,
-                Some(&preview),
+                &new.ops,
+                Some(&new.preview),
                 ChangeStatus::Pending,
             )
             .map_err(err)?;
@@ -775,6 +796,59 @@ pub fn change_set_propose(
             .map_err(err)?
             .ok_or_else(|| err("lost the change set"))?;
         record_json(&rec)
+    })
+}
+
+/// Changes a pending change set in place: what is given replaces the title, the reason or
+/// all operations. Checked like a new one; on an error the stored set stays as it is.
+#[napi(ts_return_type = "Promise<unknown>")]
+pub fn change_set_revise(
+    handle: u32,
+    id: i64,
+    title: Option<String>,
+    reason: Option<String>,
+    #[napi(ts_arg_type = "unknown[] | undefined | null")] ops: Option<Vec<Value>>,
+    masterlist: Option<String>,
+    prelude: Option<String>,
+) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let mut kb = knowledge(&s)?;
+        let load = |kb: &striptease_knowledge::Knowledge| {
+            kb.change_set(id)
+                .map_err(err)?
+                .ok_or_else(|| err(format!("no change set {id}")))
+        };
+        let rec = load(&kb)?;
+        if rec.status != ChangeStatus::Pending {
+            return Err(err(format!(
+                "change set {id} is {}, only pending ones can be changed",
+                rec.status.as_str()
+            )));
+        }
+        let ops = match ops {
+            Some(ops) => ops,
+            None => serde_json::from_value(rec.ops.clone()).map_err(err)?,
+        };
+        let new = check_contents(
+            handle,
+            title.as_deref().unwrap_or(&rec.title),
+            &ops,
+            &rec.actor,
+            &options(masterlist, prelude),
+        )?;
+        let reason = reason.as_deref().unwrap_or(&rec.reason).trim();
+        let stored = kb
+            .revise_change_set(id, rec.revision, &new.title, reason, &new.ops, &new.preview)
+            .map_err(err)?;
+        let now = load(&kb)?;
+        if !stored {
+            return Err(err(format!(
+                "change set {id} was decided or changed meanwhile (now {}); nothing was changed",
+                now.status.as_str()
+            )));
+        }
+        record_json(&now)
     })
 }
 
@@ -798,12 +872,12 @@ pub fn change_set_refresh(
         let opts = options(masterlist, prelude);
         match compute_preview(handle, &parsed, &rec.actor, &opts) {
             Ok(p) => {
-                kb.set_change_preview(id, &p).map_err(err)?;
+                kb.set_change_preview(id, rec.revision, &p).map_err(err)?;
             }
             Err(e) => {
                 let mut p = rec.preview.clone().unwrap_or_else(|| json!({}));
                 p["error"] = json!(e.reason);
-                kb.set_change_preview(id, &p).map_err(err)?;
+                kb.set_change_preview(id, rec.revision, &p).map_err(err)?;
             }
         }
         let rec = kb

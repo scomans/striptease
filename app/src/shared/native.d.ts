@@ -140,6 +140,12 @@ export declare function changeSetRefresh(handle: number, id: number, masterlist?
 
 export declare function changeSetReject(handle: number, id: number, by: string, note?: string | undefined | null): unknown
 
+/**
+ * Changes a pending change set in place: what is given replaces the title, the reason or
+ * all operations. Checked like a new one; on an error the stored set stays as it is.
+ */
+export declare function changeSetRevise(handle: number, id: number, title?: string | undefined | null, reason?: string | undefined | null, ops?: unknown[] | undefined | null, masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<unknown>
+
 export declare function changeSets(handle: number, openOnly: boolean, limit: number): unknown
 
 /**

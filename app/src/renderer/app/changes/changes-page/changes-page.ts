@@ -201,7 +201,7 @@ export class ChangesPage {
     const dir = s.instanceDir;
     switch (action) {
       case 'apply': {
-        const done = await this.during(c, action, () => backend.changeSetApply(dir, c.id));
+        const done = await this.during(c, action, () => backend.changeSetApply(dir, c.id, c.revision));
         const left = done ? leftUpdates(done) : [];
         if (!left.length || this.ws.session()?.instanceDir !== dir) return;
         // The set is in the history now: show it there, for installers the user cancels.

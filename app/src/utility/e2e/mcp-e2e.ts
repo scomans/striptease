@@ -94,6 +94,7 @@ async function main() {
     'propose_change_set',
     'propose_mod_order',
     'propose_loot_rules',
+    'revise_change_set',
     'apply_change_set',
     'get_change_set',
     'list_change_sets',
@@ -204,6 +205,32 @@ async function main() {
     rejected.text,
   );
   check('nothing changed after reject', JSON.stringify(modlist(profileDir)) === JSON.stringify(before));
+
+  // ----- 2b. revise a pending set in place ------------------------------------------------------
+  const move = { op: 'moveMods', mods: [modA], losesTo: modB, reason: 'test' };
+  const draft = await call('propose_change_set', { title: 'E2E: to be revised', reason: 'Test', operations: [move] });
+  const id3 = Number(draft.json?.['id']);
+  const seenRevision = (await changes.get(dir, id3)).revision;
+  const more = { op: 'addLootRule', plugin: p2, loadAfter: [p1], reason: 'found later' };
+  const revised = await call('revise_change_set', { id: id3, operations: [move, more] });
+  const revisedPreview = revised.json?.['preview'] as typeof preview;
+  check(
+    'revising keeps the id and shows the new preview',
+    !revised.isError && revised.json?.['id'] === id3 && !!revisedPreview?.lootRulesAdded.includes(p2),
+    revised.text,
+  );
+  check('no second set is open', (await changes.list(dir, true)).filter((c) => c.title === 'E2E: to be revised').length === 1);
+  const invalid = await call('revise_change_set', { id: id3, operations: [{ ...move, mods: ['No Such Mod 123'] }] });
+  check('an invalid revision keeps the set', invalid.isError && (await changes.get(dir, id3)).ops.length === 2, invalid.text);
+  const stale = await changes.apply(dir, id3, 'user', seenRevision).then(
+    () => 'applied',
+    (e: Error) => e.message,
+  );
+  check('approving the version seen before is refused', stale.includes('changed by the AI'), stale);
+  check('nothing written by the stale approval', JSON.stringify(modlist(profileDir)) === JSON.stringify(before));
+  await changes.reject(dir, id3, 'user', 'test');
+  const late = await call('revise_change_set', { id: id3, title: 'Too late' });
+  check('a rejected set cannot be revised', late.isError, late.text);
 
   // ----- 3. autonomy: small sets apply at once ----------------------------------------------
   changes.setAutonomy(dir, { level: 'small', maxSize: 5 });

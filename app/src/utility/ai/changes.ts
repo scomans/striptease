@@ -33,6 +33,9 @@ const requested = new Set<string>();
  */
 const applying = new Map<string, ApplyRun>();
 
+/** Change sets the AI is changing right now: they cannot be approved meanwhile. */
+const revising = new Set<string>();
+
 export interface ApplyRun {
   cancelled: boolean;
   /** Download queue ids of the update archives (the UI pauses and resumes them). */
@@ -174,24 +177,63 @@ export async function propose(
   return cs;
 }
 
-export async function apply(dir: string, id: number, by: string): Promise<ChangeSet> {
+/** New contents for a pending change set; what is left out stays. */
+export interface Revision {
+  title?: string;
+  reason?: string;
+  /** Replaces all operations. */
+  ops?: unknown[];
+}
+
+/**
+ * Changes a pending change set of `actor` in place (same id, new preview). Like a new one
+ * it is applied right away when the autonomy setting allows it. Throws on invalid
+ * operations and when the user decided already (nothing changed).
+ */
+export async function revise(dir: string, id: number, actor: string, to: Revision): Promise<ChangeSet> {
+  const k = csKey(dir, id);
+  if (applying.has(k)) throw new Error(`change set #${id} was approved and is being applied; it cannot be changed any more`);
+  if (revising.has(k)) throw new Error(`change set #${id} is already being changed`);
+  revising.add(k);
+  let cs: ChangeSet;
+  try {
+    const rec = await get(dir, id);
+    if (rec.actor !== actor) throw new Error(`change set #${id} was made by ${rec.actor}; only your own can be changed`);
+    const s = await mcpSession(dir, rec.profile);
+    const [ml, pl] = masterlist(s);
+    cs = (await native.changeSetRevise(s.handle, id, to.title, to.reason, to.ops, ml, pl)) as ChangeSet;
+  } finally {
+    revising.delete(k);
+  }
+  publish();
+  return autoApplicable(dir, cs) ? apply(dir, id, 'autonomy', cs.revision) : cs;
+}
+
+/**
+ * Applies a change set. `revision` is the one that was approved: when the set was changed
+ * since, nothing is applied (the user has not seen the new contents).
+ */
+export async function apply(dir: string, id: number, by: string, revision?: number): Promise<ChangeSet> {
   const k = csKey(dir, id);
   if (applying.has(k)) throw new Error(`change set #${id} is already being applied`);
+  if (revising.has(k)) throw new Error(`change set #${id} is being changed by the AI right now; look at the new version first`);
   const run: ApplyRun = { cancelled: false, downloads: [] };
   applying.set(k, run);
-  // Approved: no longer "waiting for the user" while it runs.
-  requested.delete(k);
   publish();
   try {
-    return await applyNow(dir, id, by, run);
+    return await applyNow(dir, id, by, run, revision);
   } finally {
     applying.delete(k);
     publish();
   }
 }
 
-async function applyNow(dir: string, id: number, by: string, run: ApplyRun): Promise<ChangeSet> {
+async function applyNow(dir: string, id: number, by: string, run: ApplyRun, revision?: number): Promise<ChangeSet> {
   const rec = await get(dir, id);
+  if (revision !== undefined && rec.revision !== revision)
+    throw new Error(`change set #${id} was changed by the AI meanwhile; look at the new version and approve it again`);
+  // Approved: no longer "waiting for the user" while it runs.
+  requested.delete(csKey(dir, id));
   const s = await mcpSession(dir, rec.profile);
   const [ml, pl] = masterlist(s);
   // Update archives are fetched first (the native apply installs from the downloads folder).

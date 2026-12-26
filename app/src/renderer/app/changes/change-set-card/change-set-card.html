@@ -21,6 +21,9 @@
   }
   <p class="status small" [class.bad]="c.status === 'failed'">
     {{ working() === 'apply' ? 'approved, applying…' : status[c.status] }}
+    @if (c.revision > 1) {
+      · <span title="Changed after it was first proposed; this is the current version">revised</span>
+    }
     @if (c.decidedAt) {
       · {{ c.decidedBy }} · {{ when(c.decidedAt) }}
     }

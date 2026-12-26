@@ -1203,6 +1203,8 @@ export interface ChangeSet {
   restore?: { missingMods: string[]; missingPlugins: string[] };
   /** What applying did beyond the list (installed updates). */
   result?: { updates?: AppliedUpdate[]; labels?: { mod: string; categories: number[]; tags: string[] }[] } | null;
+  /** Counts up when the AI changes the pending set (1: as first proposed). */
+  revision: number;
 }
 
 export interface PreviewLabel {
@@ -1621,7 +1623,8 @@ export type BackendApi = {
   /** Forgets the mods waiting to be sorted in. */
   clearModsToPlace(dir: string): void;
   changeSets(dir: string, openOnly: boolean, limit: number): Promise<ChangeSet[]>;
-  changeSetApply(dir: string, id: number): Promise<ChangeSet>;
+  /** `revision`: the one the user saw; fails when the AI changed the set since. */
+  changeSetApply(dir: string, id: number, revision: number): Promise<ChangeSet>;
   /** Stops a running apply (downloads cancelled, installs rolled back; the set stays pending). */
   changeSetCancelApply(dir: string, id: number): boolean;
   /** Records that an update which needed installer choices was installed by hand. */

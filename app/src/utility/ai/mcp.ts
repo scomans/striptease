@@ -538,7 +538,10 @@ function buildServer(defaultInstance: string | undefined): McpServer {
   function nextStep(cs: ChangeSet): string {
     switch (cs.status) {
       case 'pending':
-        return 'Waiting for the user. Call apply_change_set to ask for approval and wait for the decision.';
+        return (
+          'Waiting for the user. Call apply_change_set to ask for approval and wait for the decision. To add or correct ' +
+          'something before that, change this set with revise_change_set; do not propose a second one.'
+        );
       case 'queued':
         return 'Approved, but MO2 has the instance open; it is applied as soon as MO2 is closed.';
       case 'applied':
@@ -580,7 +583,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         'before applying, so it can be undone. Returns the preview (what moves, switches on/off, warnings such as ' +
         'missing masters). Mods are named as in the mod list, separators with or without "_separator". Positions are ' +
         'relative: winsOver/losesTo for mods (priority), loadAfter/loadBefore for plugins. Invalid names or rule ' +
-        'cycles are reported as errors and nothing is stored. Then call apply_change_set to ask for approval.',
+        'cycles are reported as errors and nothing is stored. Then call apply_change_set to ask for approval. To change ' +
+        'a set that is still pending use revise_change_set instead of proposing another one.',
       inputSchema: {
         instanceDir,
         profile,
@@ -663,6 +667,32 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         ...(sort ? [{ op: 'lootSort', reason: 'Apply the new rules' }] : []),
       ]),
     ),
+  );
+
+  server.registerTool(
+    'revise_change_set',
+    {
+      title: 'Change a pending change set',
+      description:
+        'Changes a change set you proposed (also with propose_mod_order or propose_loot_rules) while it is still ' +
+        'pending: to add something you found later, correct it or drop a part. It keeps its id and replaces the old ' +
+        'version, so the user does not get two sets for the same thing. operations is the complete new list, not only ' +
+        'the additions (get_change_set returns the current one); what you leave out of title, reason and operations ' +
+        'stays. Checked like a new set; on an error the old version stays. Returns the new preview. Then call ' +
+        'apply_change_set. Sets already approved, applied or rejected cannot be changed: propose a new one.',
+      inputSchema: {
+        instanceDir,
+        id: z.number().int(),
+        title: z.string().min(1).optional(),
+        reason: z.string().min(1).optional().describe('Why these changes; update it when the operations change'),
+        operations: z.array(operation).min(1).optional().describe('All operations of the set, replacing the old ones'),
+      },
+    },
+    tool(async ({ instanceDir, id, title, reason, operations }) => {
+      if (title === undefined && reason === undefined && !operations) throw new Error('give a new title, reason or operations');
+      const cs = await changes.revise(dirOf(instanceDir), id, ACTOR, { title, reason, ops: operations });
+      return text({ ...brief(cs), next: nextStep(cs) });
+    }),
   );
 
   server.registerTool(

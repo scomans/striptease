@@ -67,6 +67,8 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE change_sets ADD COLUMN result_json TEXT;",
     // 4: short description of what a mod is for (written by the AI or the user)
     "ALTER TABLE mods ADD COLUMN summary_json TEXT;",
+    // 5: change sets can be revised while they wait for approval
+    "ALTER TABLE change_sets ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

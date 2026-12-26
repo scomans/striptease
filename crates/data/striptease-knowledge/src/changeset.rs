@@ -74,9 +74,12 @@ pub struct ChangeSetRecord {
     /// display and undo.
     #[serde(default)]
     pub result: Option<serde_json::Value>,
+    /// Counts up when the proposer changes the pending set, so an approval only holds for
+    /// the contents the user saw.
+    pub revision: i64,
 }
 
-const COLUMNS: &str = "id, created_at, actor, profile, title, reason, ops_json, preview_json, status, snapshot_id, decided_at, decided_by, error, result_json";
+const COLUMNS: &str = "id, created_at, actor, profile, title, reason, ops_json, preview_json, status, snapshot_id, decided_at, decided_by, error, result_json, revision";
 
 type RawRow = (ChangeSetRecord, String, Option<String>, Option<String>);
 
@@ -97,6 +100,7 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<RawRow> {
             decided_by: r.get(11)?,
             error: r.get(12)?,
             result: None,
+            revision: r.get(14)?,
         },
         r.get(6)?,
         r.get(7)?,
@@ -141,6 +145,34 @@ impl Knowledge {
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Replaces the contents of a pending change set. Returns `false` and changes nothing
+    /// when it is not pending any more or no longer at `revision`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn revise_change_set(
+        &mut self,
+        id: i64,
+        revision: i64,
+        title: &str,
+        reason: &str,
+        ops: &serde_json::Value,
+        preview: &serde_json::Value,
+    ) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE change_sets SET title = ?3, reason = ?4, ops_json = ?5, preview_json = ?6,
+                 revision = revision + 1
+             WHERE id = ?1 AND revision = ?2 AND status = 'pending'",
+            params![
+                id,
+                revision,
+                title,
+                reason,
+                ops.to_string(),
+                preview.to_string()
+            ],
+        )?;
+        Ok(n > 0)
     }
 
     pub fn change_set(&self, id: i64) -> Result<Option<ChangeSetRecord>> {
@@ -207,10 +239,16 @@ impl Knowledge {
         Ok(())
     }
 
-    pub fn set_change_preview(&mut self, id: i64, preview: &serde_json::Value) -> Result<()> {
+    /// Stores the preview computed for `revision`; dropped when the set was revised since.
+    pub fn set_change_preview(
+        &mut self,
+        id: i64,
+        revision: i64,
+        preview: &serde_json::Value,
+    ) -> Result<()> {
         self.conn.execute(
-            "UPDATE change_sets SET preview_json = ?2 WHERE id = ?1",
-            params![id, preview.to_string()],
+            "UPDATE change_sets SET preview_json = ?3 WHERE id = ?1 AND revision = ?2",
+            params![id, revision, preview.to_string()],
         )?;
         Ok(())
     }
@@ -252,7 +290,7 @@ mod tests {
             .unwrap();
         assert_eq!(kb.change_sets(true, 10).unwrap().len(), 2);
         kb.set_change_snapshot(a, "123").unwrap();
-        kb.set_change_preview(a, &serde_json::json!({"x": 1}))
+        kb.set_change_preview(a, 1, &serde_json::json!({"x": 1}))
             .unwrap();
         kb.set_change_status(a, ChangeStatus::Applied, Some(5), Some("user"), None)
             .unwrap();
@@ -274,6 +312,55 @@ mod tests {
             .unwrap();
         assert!(kb.change_set(a).unwrap().unwrap().result.is_some());
         assert!(kb.change_set(999).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn revises_only_the_pending_revision() {
+        let dir = std::env::temp_dir().join(format!("striptease-kb-rev-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut kb = Knowledge::open(&dir).unwrap();
+        let old = serde_json::json!([{"op": "lootSort"}]);
+        let new = serde_json::json!([{"op": "lootSort"}, {"op": "lootSort"}]);
+        let preview = |n: i64| serde_json::json!({ "size": n });
+        let id = kb
+            .add_change_set(
+                1,
+                "ai",
+                "Default",
+                "Sort",
+                "why",
+                &old,
+                Some(&preview(1)),
+                ChangeStatus::Pending,
+            )
+            .unwrap();
+        assert_eq!(kb.change_set(id).unwrap().unwrap().revision, 1);
+        assert!(
+            kb.revise_change_set(id, 1, "Sort more", "because", &new, &preview(2))
+                .unwrap()
+        );
+        // Made for the first revision: neither a late edit nor a late preview gets in.
+        assert!(
+            !kb.revise_change_set(id, 1, "Late", "", &old, &preview(3))
+                .unwrap()
+        );
+        kb.set_change_preview(id, 1, &preview(3)).unwrap();
+        let rec = kb.change_set(id).unwrap().unwrap();
+        assert_eq!((rec.id, rec.revision), (id, 2));
+        assert_eq!(
+            (rec.title.as_str(), rec.reason.as_str()),
+            ("Sort more", "because")
+        );
+        assert_eq!((rec.ops, rec.preview), (new, Some(preview(2))));
+        assert_eq!(kb.change_sets(true, 10).unwrap().len(), 1);
+
+        kb.set_change_status(id, ChangeStatus::Rejected, Some(5), Some("user"), None)
+            .unwrap();
+        assert!(
+            !kb.revise_change_set(id, 2, "Too late", "", &old, &preview(3))
+                .unwrap()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

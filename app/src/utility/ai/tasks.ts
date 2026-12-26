@@ -367,6 +367,9 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   \`propose_mod_order\` or \`propose_loot_rules\`, then \`apply_change_set\`. Give every
   change set and every item a short, concrete reason. The user approves in the app; a
   snapshot is taken first, so every applied change set can be undone there.
+- Something to add or correct in a change set that is still pending: change it with
+  \`revise_change_set\` (all operations, old and new). Never propose a second one for
+  the same thing; the user would have to reject the first.
 - Never edit, move or delete files in this folder yourself (mods, profiles,
   \`ModOrganizer.ini\`, \`plugins.txt\`, \`modlist.txt\`, \`.striptease/\`).
 - Plugin order: prefer LOOT rules (\`propose_loot_rules\`, sorted by LOOT afterwards)
