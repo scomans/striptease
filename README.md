@@ -131,6 +131,10 @@ Packaging: `cd app && pnpm package` builds the addon and the app and writes an A
 `.deb` (Linux) or an NSIS installer (Windows) to `app/release/`; `pnpm package:dir` only
 produces the unpacked app.
 
+Releasing: write what changed for users in `docs/releases/v<x.y.z>.md` (sections as in the
+existing files), commit it to `main`, then push the tag `v<x.y.z>`. The release stops early
+when that file is missing.
+
 Checks: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
 `cargo test --workspace`; in `app/`: `pnpm lint`, `pnpm typecheck`, `pnpm build`.
 Measurements: `STRIPTEASE_INSTANCE=<instance> pnpm selftest`, `pnpm bench`. Set

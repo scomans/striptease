@@ -4,6 +4,7 @@ name: Release
 # GitHub release together with the update feed (latest.yml, latest-linux.yml) the app checks.
 # Nothing is compiled here: the binaries and the app bundle come from the CI run of the same
 # commit. If that run is still going, the release waits for it; if it failed, so does the release.
+# The tagged commit must contain the changelog, docs/releases/<tag>.md.
 # Run manually (workflow_dispatch) to only package and keep the artifacts.
 on:
   push:
@@ -23,6 +24,9 @@ jobs:
       run-id: ${{ steps.wait.outputs.run-id }}
     steps:
       - uses: actions/checkout@v7
+      - name: Check that the changelog is written
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: .github/scripts/release-notes.sh "$GITHUB_REF_NAME" > /dev/null
       - name: Wait for the CI run of this commit
         id: wait
         env:
@@ -112,10 +116,10 @@ jobs:
           for f in *.exe *.AppImage *.deb; do
             sha256sum -- "$f" > "$f.sha256"
           done
-      # The notes open with direct download links (--generate-notes appends the changelog).
+      # --generate-notes appends the link to the full list of commits.
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          .github/scripts/release-downloads.sh "$GITHUB_REF_NAME" > notes.md
+          .github/scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes

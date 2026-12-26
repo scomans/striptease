@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# Prints the "Downloads" block that opens every release's notes: direct links to the
-# installers, so nobody has to find them in the asset list at the bottom of the page.
-# Usage: release-downloads.sh <tag> [owner/repo]
+# Prints a release's notes: direct links to the installers, so nobody has to find them in the
+# asset list at the bottom of the page, then the changelog from docs/releases/<tag>.md.
+# Fails when that file is missing or empty.
+# Usage: release-notes.sh <tag> [owner/repo]
 set -euo pipefail
 tag="$1"
 repo="${2:-${GITHUB_REPOSITORY:-scomans/striptease}}"
 v="${tag#v}"
+changelog="$(dirname "$0")/../../docs/releases/${tag}.md"
+if ! grep -q '[^[:space:]]' "$changelog" 2>/dev/null; then
+  echo "::error::No changelog for ${tag}: write docs/releases/${tag}.md, commit it and move the tag there." >&2
+  exit 1
+fi
 base="https://github.com/${repo}/releases/download/${tag}"
 
 cat <<MD
@@ -28,3 +34,4 @@ The other files (\`latest*.yml\`, \`.blockmap\`) are only used by the app's buil
 ---
 
 MD
+cat "$changelog"
