@@ -21,7 +21,7 @@ export interface WizardData {
   view: FomodView;
   /** Reinstall of an existing mod: allow storing the choices without installing. */
   canSaveOnly: boolean;
-  /** Choices the AI CLI suggested for this archive: preselected, with a reason per option. */
+  /** Choices the AI CLI suggested for this archive: preselected, with a reason per option (picked or not). */
   suggestion?: FomodSuggestion | null;
   /** Instance, mod name and archive the AI CLI can be asked to pick the options for. */
   ai?: { dir: string; mod: string; file: string };
@@ -160,16 +160,10 @@ export class FomodWizardDialog {
     return this.picked().has(`${s}:${g}:${p}`);
   }
 
-  /** The AI CLI's reason for an option it chose (empty: none). */
+  /** Why the AI CLI picked an option or did not (empty: no reason given). */
   note(s: number, g: number, p: number): string {
     return this.suggestion()?.notes[`${s}:${g}:${p}`] ?? '';
   }
-
-  /** The AI CLI's reason for the option under the mouse. */
-  readonly hoverNote = computed(() => {
-    const h = this.hover();
-    return h ? this.note(h.step, h.group, h.plugin) : '';
-  });
 
   /** Has the AI CLI pick the options in the terminal; they are preselected when stored. */
   askAgent() {

@@ -21,6 +21,7 @@ process.env.STRIPTEASE_CUSTOM_CONFIG = '1';
 process.env.STRIPTEASE_NEXUS_MEMORY_KEY = '1';
 
 import type { ChangeSet, DownloadRow, FomodRecordInfo, FomodView, ModUpdate, QueueItem, UpdateCheckResult } from '../../shared/backend-api';
+import type { PickInput } from '../ai/fomod-suggest';
 import { zip } from './test-zip';
 
 // ----- mock Nexus ------------------------------------------------------------------------------
@@ -369,7 +370,7 @@ async function main() {
 
   // FOMOD update without recorded choices: left for the installer, until the choices the
   // installed version was made with are saved.
-  const { saveInstalled } = await import('../ai/fomod-suggest');
+  const { saveInstalled, suggest, suggestionFor } = await import('../ai/fomod-suggest');
   const { edited } = await import('../sessions');
   const updateSkeleton = async (fileId: number) => {
     const set = await changes.propose(inst, undefined, 'user', 'Update Skeleton', '', [
@@ -405,6 +406,41 @@ async function main() {
   check('unless replacing them is asked for', (await save(['A'], true)).status === 'saved');
   const grown = await updateSkeleton(3);
   check('new options of an update still ask', /new options: Main › Extra/.test(grown?.needsChoices ?? '') && body() === 'B, v2', grown);
+  const pick = (notChosen: { name: string; reason: string }[], extra: PickInput[] = []) =>
+    suggest(
+      inst,
+      'Skeleton',
+      'Skeleton-3.zip',
+      [{ step: 0, group: 0, options: [{ name: 'B', reason: 'as before' }], notChosen }, ...extra],
+      'B again',
+    );
+  const partly = await pick([]);
+  check(
+    'a suggestion names the options without a reason',
+    partly.withoutReason.join() === 'Main / Body / A,Main / Extra / None,Main / Extra / Some',
+    partly,
+  );
+  const full = await pick(
+    [{ name: 'A', reason: 'B fits better' }],
+    [
+      {
+        step: 0,
+        group: 1,
+        options: [{ name: 'None', reason: 'no need' }],
+        notChosen: [{ name: 'Some', reason: 'its mod is not installed' }],
+      },
+    ],
+  );
+  const notes = suggestionFor(inst, 'Skeleton', 'Skeleton-3.zip')?.notes;
+  check('reasons against options are stored too', !full.withoutReason.length && notes?.['0:1:1'] === 'its mod is not installed', {
+    full,
+    notes,
+  });
+  const both = await pick([{ name: 'B', reason: 'no' }]).then(
+    () => '',
+    (e: Error) => e.message,
+  );
+  check('an option cannot be both chosen and not chosen', /both chosen and not chosen/.test(both), both);
   const open = async () => (await changes.list(inst, false)).flatMap((c) => c.result?.updates ?? []).filter((u) => u.needsChoices);
   check(
     'only the update that is not installed yet stays open',

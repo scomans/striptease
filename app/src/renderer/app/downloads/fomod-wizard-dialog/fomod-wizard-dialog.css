@@ -35,10 +35,13 @@ h2 {
 legend .ai-tag {
   margin-left: var(--st-space-2);
 }
-.ai-note {
-  padding: var(--st-space-2);
-  border-left: 3px solid var(--st-color-accent);
-  background: color-mix(in srgb, var(--st-color-accent) 10%, transparent);
+/* The AI CLI's reason, on a line of its own below the option's name. */
+.why {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  padding-left: 33px;
+  font-size: var(--st-font-size-small);
+  color: var(--st-color-fg-muted);
 }
 .legend {
   display: inline-flex;
@@ -87,8 +90,9 @@ legend .ai-tag {
 }
 .option {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 0 6px;
   padding: 2px 4px;
   border-radius: var(--st-radius);
   cursor: pointer;

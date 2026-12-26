@@ -196,10 +196,14 @@ reinstall it), suggest for that one only, even if it is not a pending update.
    \`list_mods\`); follow the setup goals for looks, gameplay and performance options.
    When the choice is pure taste and the goals do not settle it, ask with \`ask_user\`.
 4. \`suggest_installer_choices\` for every installer you looked at, with every group
-   (no options = none) and a reason per option, and a short summary. Also when your
+   (no options = none) and a short summary. The user wants to know for every option why
+   you picked it or not: give the others in \`notChosen\`. One short sentence, also for
+   obvious ones ("Lux is not installed"). Be specific where you pass over a Recommended
+   option or the default: name the mod, goal or earlier choice that decided it. Also when your
    choices equal last time's, the defaults or what is installed already: the app shows
    that you picked only when they are stored, otherwise it looks as if you did nothing. On
-   warnings (a step not shown, a group rule), fix the choices and call it again.
+   warnings (a step not shown, a group rule) or options listed in \`withoutReason\`,
+   complete the choices and call it again.
 5. Report per mod what you chose. Nothing is installed: the user opens the installer in
    the app (Changes page, Apply tab, or where they started it), sees your choices
    preselected and installs.

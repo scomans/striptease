@@ -863,7 +863,7 @@ export interface FomodSuggestion {
   /** The archive the choices are for. */
   file: string;
   choices: N.GroupChoice[];
-  /** The AI's reason per option, by `step:group:option`. */
+  /** Why the AI picked an option or did not, by `step:group:option`. */
   notes: Record<string, string>;
   summary: string;
   at: number;

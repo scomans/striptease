@@ -877,11 +877,14 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       title: 'Suggest installer choices',
       description:
         "Stores your choices for an archive's FOMOD installer (an update or an install). Nothing is installed: the app preselects them when the " +
-        'user opens the installer, and shows your reason next to each option. Give every group you decide on ' +
-        '(step and group numbers from update_installer, option names exactly as listed) and a reason per option, ' +
-        "based on the installed mods and the user's setup goals (instance_summary). Groups you leave out keep the " +
+        'user opens the installer, and shows your reason below each option. Give every group of the steps shown ' +
+        '(step and group numbers from update_installer, option names exactly as listed) with a reason for every option: ' +
+        "the picked ones in `options`, all others in `notChosen`. Base them on the installed mods and the user's setup " +
+        'goals (instance_summary). One short sentence each; obvious ones too ("Lux is not installed"). When you pass ' +
+        'over a Recommended option or the default, say what speaks against it here. Groups you leave out keep the ' +
         "installer's default. Call it also when your choices equal last time's or the defaults: only stored choices " +
-        'are marked as picked by you in the app. Returns what the installer makes of the choices; fix and call again on warnings.',
+        'are marked as picked by you in the app. Returns what the installer makes of the choices; on warnings, or ' +
+        'when `withoutReason` lists options, complete them and call again with all groups (a call replaces the last one).',
       inputSchema: {
         instanceDir,
         mod: z.string(),
@@ -891,7 +894,11 @@ function buildServer(defaultInstance: string | undefined): McpServer {
           z.object({
             step: z.number().int(),
             group: z.number().int(),
-            options: z.array(z.object({ name: z.string(), reason: z.string().optional() })),
+            options: z.array(z.object({ name: z.string(), reason: z.string() })).describe('picked options (none: empty)'),
+            notChosen: z
+              .array(z.object({ name: z.string(), reason: z.string() }))
+              .default([])
+              .describe('every other option of the group and why you did not pick it'),
           }),
         ),
       },

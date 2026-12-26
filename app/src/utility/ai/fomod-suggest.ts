@@ -105,6 +105,8 @@ export interface PickInput {
   step: number;
   group: number;
   options: { name: string; reason?: string }[];
+  /** Why the other options of the group were not picked. */
+  notChosen?: { name: string; reason: string }[];
 }
 
 /** Picks by option name as choices of the installer, and what it makes of them. Throws on unknown names. */
@@ -127,6 +129,12 @@ function resolvePicks(v: FomodView, picks: PickInput[]) {
       plugins.push(i);
       if (o.reason) notes[`${p.step}:${p.group}:${i}`] = o.reason;
     }
+    for (const o of p.notChosen ?? []) {
+      const i = g.plugins.findIndex((x) => x.name === o.name);
+      if (i < 0) problems.push(`"${g.name}" has no option "${o.name}"`);
+      else if (plugins.includes(i)) problems.push(`"${g.name}": "${o.name}" is both chosen and not chosen`);
+      else notes[`${p.step}:${p.group}:${i}`] = o.reason;
+    }
     return [{ step: p.step, group: p.group, plugins: plugins.sort((a, b) => a - b) }];
   });
   if (problems.length) throw new Error(`nothing stored: ${problems.join('; ')}`);
@@ -143,9 +151,24 @@ function resolvePicks(v: FomodView, picks: PickInput[]) {
   return { choices, notes, ev, warnings };
 }
 
+/** Options the user can see and decide on that have no reason yet, as "step / group / option". */
+function withoutReason(v: FomodView, ev: FomodEvaluation, notes: Record<string, string>): string[] {
+  return v.steps.flatMap((st, si) => {
+    if (!ev.steps[si]?.visible) return [];
+    return st.groups.flatMap((g, gi) => {
+      if (g.kind === 'SelectAll') return [];
+      const explained = new Set(g.plugins.filter((_, pi) => notes[`${si}:${gi}:${pi}`]).map((p) => p.name));
+      return g.plugins
+        .filter((p, pi) => ev.steps[si]?.groups[gi]?.types[pi] !== 'Required' && !explained.has(p.name))
+        .map((p) => `${st.name} / ${g.name} / ${p.name}`);
+    });
+  });
+}
+
 /**
  * Stores the AI's choices for an update's installer after checking them against it.
- * Returns what the installer makes of them (steps shown, files, problems).
+ * Returns what the installer makes of them (steps shown, files, problems) and the
+ * options that still lack a reason.
  */
 export async function suggest(dir: string, mod: string, archive: string, picks: PickInput[], summary: string) {
   return withInstaller(dir, mod, archive, (v) => {
@@ -154,7 +177,14 @@ export async function suggest(dir: string, mod: string, archive: string, picks: 
     all[mod] = { file: archive, choices, notes, summary, at: Date.now() };
     writeAtomic(file(dir), JSON.stringify(all, null, 2) + '\n');
     events.notifyUi();
-    return { stored: true, files: ev.files, missingSources: ev.missing, requirementsMet: ev.dependenciesMet, warnings };
+    return {
+      stored: true,
+      files: ev.files,
+      missingSources: ev.missing,
+      requirementsMet: ev.dependenciesMet,
+      warnings,
+      withoutReason: withoutReason(v, ev, notes),
+    };
   });
 }
 

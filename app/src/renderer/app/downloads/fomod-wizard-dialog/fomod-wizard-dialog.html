@@ -105,10 +105,15 @@
                   }
                 </span>
                 @if (pickedByAgent(si.step, gi, pi)) {
-                  <span class="type ai-tag st-ai" [title]="note(si.step, gi, pi)">{{ ws.agentName() }} picked</span>
+                  <span class="type ai-tag st-ai">{{ ws.agentName() }} picked</span>
                 }
                 @if (typeHint(type); as t) {
                   <span class="type" [class]="'type ' + type">{{ t }}</span>
+                }
+                @if (note(si.step, gi, pi); as n) {
+                  <span class="why">
+                    <span class="st-ai">{{ pickedByAgent(si.step, gi, pi) ? 'Picked' : 'Not picked' }}:</span> {{ n }}
+                  </span>
                 }
               </label>
             }
@@ -147,11 +152,6 @@
           <p class="muted loading" role="status">Loading the picture… <progress></progress></p>
         }
         <h2>{{ p.name }}</h2>
-        @if (hoverNote(); as n) {
-          <p class="ai-note">
-            <strong class="st-ai">{{ ws.agentName() }}:</strong> {{ n }}
-          </p>
-        }
         <p class="desc">{{ p.description }}</p>
       } @else {
         @if (view.image && images()[view.image]) {
