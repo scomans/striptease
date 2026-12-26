@@ -8,14 +8,11 @@
       <div class="group">
         <span class="kind">Moved ({{ d.moved.length }})</span>
         <ul>
-          @for (m of d.moved.slice(0, shown); track m.name) {
+          @for (m of d.moved; track m.name) {
             <li class="move" (mouseenter)="hoverStart($event, m)" (mouseleave)="hover.set(null)">
               <span class="mono">{{ m.name }}</span>
               <span class="muted" [title]="m.around ? '' : 'Position ' + m.from + ' → ' + m.to">{{ moveText(m) }}</span>
             </li>
-          }
-          @if (d.moved.length > shown) {
-            <li class="muted">… {{ d.moved.length - shown }} more</li>
           }
         </ul>
       </div>
@@ -24,11 +21,8 @@
       <div class="group">
         <span [class]="'kind ' + g.tone">{{ g.kind }} ({{ g.names.length }})</span>
         <ul>
-          @for (n of g.names.slice(0, shown); track n) {
+          @for (n of g.names; track n) {
             <li class="mono">{{ n }}</li>
-          }
-          @if (g.names.length > shown) {
-            <li class="muted">… {{ g.names.length - shown }} more</li>
           }
         </ul>
       </div>

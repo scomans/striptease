@@ -1,12 +1,9 @@
-// Compact view of a list diff, used by change-set cards and the restore dialog.
+// Every entry of a list diff, used by change-set cards and the restore dialog.
 import { ChangeDetectionStrategy, Component, computed, input, linkedSignal } from '@angular/core';
 
 import type { ListDiff, ListMove } from '../../../../shared/backend-api';
 import { moveText } from '../change-text';
 import { MovePreview } from '../move-preview/move-preview';
-
-/** Entries shown per list before "… n more". */
-const SHOWN = 40;
 
 /** The hovered move and where its preview goes (viewport pixels; `null` = not set). */
 interface MoveHover {
@@ -16,7 +13,7 @@ interface MoveHover {
   bottom: number | null;
 }
 
-/** Compact view of a `ListDiff` (mods or plugins). */
+/** Shows a `ListDiff` (mods or plugins) in full: it is what the user reviews, so nothing is cut off. */
 @Component({
   selector: 'st-list-diff',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -27,7 +24,6 @@ interface MoveHover {
 export class ListDiffView {
   readonly label = input.required<string>();
   readonly diff = input.required<ListDiff>();
-  readonly shown = SHOWN;
   readonly empty = computed(() => {
     const d = this.diff();
     return !d.moved.length && !d.enabled.length && !d.disabled.length && !d.added.length && !d.removed.length;
