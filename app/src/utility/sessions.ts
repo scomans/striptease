@@ -103,8 +103,19 @@ export async function analyze(handle: number, force = false): Promise<AnalysisSu
 
 const opening = new Map<string, Promise<OpenResult>>();
 
-/** A session for MCP tools, analyzed. Concurrent calls for the same instance share one. */
-export function mcpSession(dir: string, profile?: string): Promise<OpenResult> {
+/** A session for MCP tools, analyzed (waits for an analysis that is running). */
+export async function mcpSession(dir: string, profile?: string): Promise<OpenResult> {
+  const s = await instanceSession(dir, profile);
+  await analyze(s.handle);
+  return s;
+}
+
+/**
+ * A session of the instance as it is, analyzed or not. For reading what does not depend on
+ * the analysis: that must not wait while a change set is applied, which analyzes the
+ * profile again. Concurrent calls for the same instance share one.
+ */
+export function instanceSession(dir: string, profile?: string): Promise<OpenResult> {
   const k = `${instanceKey(dir)}\u0000${profile ?? ''}`;
   let p = opening.get(k);
   if (!p) {
@@ -128,7 +139,6 @@ async function findOrOpen(dir: string, profile?: string): Promise<OpenResult> {
     sessions.set(r.handle, found);
   }
   found.lastUsed = now;
-  await analyze(found.result.handle);
   return found.result;
 }
 

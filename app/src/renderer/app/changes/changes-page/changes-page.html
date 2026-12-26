@@ -114,6 +114,8 @@
         @if (r.groupsError) {
           <p class="muted small">LOOT groups: {{ r.groupsError }}</p>
         }
+      } @else {
+        <p class="muted">Loading…</p>
       }
     </section>
   }
@@ -175,7 +177,7 @@
             </tr>
           } @empty {
             <tr>
-              <td class="muted">No backups.</td>
+              <td class="muted">{{ backups() ? 'No backups.' : 'Loading…' }}</td>
             </tr>
           }
         </tbody>
@@ -194,7 +196,7 @@
           (act)="act(c, $event)"
         />
       } @empty {
-        <p class="muted">No decided change sets yet.</p>
+        <p class="muted">{{ history() ? 'No decided change sets yet.' : 'Loading…' }}</p>
       }
     </section>
   }
@@ -211,7 +213,7 @@
           </tr>
         } @empty {
           <tr>
-            <td class="muted">Nothing happened in this profile yet.</td>
+            <td class="muted">{{ timeline() ? 'Nothing happened in this profile yet.' : 'Loading…' }}</td>
           </tr>
         }
       </table>

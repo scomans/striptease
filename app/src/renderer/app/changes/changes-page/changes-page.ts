@@ -2,9 +2,10 @@
 // the history with undo, the autonomy setting, LOOT user rules and named backups.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 
-import type { Autonomy, BackupInfo, ChangeSet, LootRules, RestoreParts, ToolRun } from '../../../../shared/backend-api';
+import type { Autonomy, BackupInfo, ChangeSet, RestoreParts } from '../../../../shared/backend-api';
 import { type ChangeAction, ChangeSetCard } from '../change-set-card/change-set-card';
 import { when, whenFull } from '../change-text';
+import { ChangesData } from '../changes-data';
 import { RestoreDialog, type RestoreDialogData } from '../restore-dialog/restore-dialog';
 import { LeftUpdates, leftUpdates } from '../left-updates';
 import { buildTimeline } from '../timeline';
@@ -47,6 +48,7 @@ export class ChangesPage {
   private readonly backend = inject(Backend);
   private readonly dialogs = inject(Dialogs);
   private readonly left = inject(LeftUpdates);
+  private readonly data = inject(ChangesData);
 
   readonly source = SOURCE;
   readonly kind = KIND;
@@ -55,24 +57,26 @@ export class ChangesPage {
   readonly autonomy = computed<Autonomy>(() => this.ws.ai()?.autonomy ?? { level: 'propose', maxSize: 5 });
   readonly open = computed(() => this.ws.ai()?.open ?? []);
   readonly requested = computed(() => new Set(this.ws.ai()?.requested ?? []));
-  readonly history = signal<ChangeSet[]>([]);
-  private readonly allSets = signal<ChangeSet[]>([]);
-  private readonly runs = signal<ToolRun[]>([]);
-  readonly timeline = computed(() => buildTimeline(this.allSets(), this.runs(), this.ws.session()?.profile ?? ''));
+  /** Decided change sets; `null` while they load for the first time (as the lists below). */
+  readonly history = computed(() => this.data.sets()?.filter((c) => c.status !== 'pending' && c.status !== 'queued') ?? null);
+  readonly timeline = computed(() => {
+    const [sets, runs] = [this.data.sets(), this.data.runs()];
+    return sets && runs && buildTimeline(sets, runs, this.ws.session()?.profile ?? '');
+  });
   readonly when = when;
   readonly whenFull = whenFull;
-  readonly rules = signal<LootRules | null>(null);
-  readonly backups = signal<BackupInfo[]>([]);
+  readonly rules = this.data.rules;
+  readonly backups = this.data.backups;
   readonly importOffer = signal(0);
   readonly shownSources = signal(new Set<BackupInfo['source']>(['snapshot', 'mo2', 'mo2Improved']));
-  readonly shownBackups = computed(() => this.backups().filter((b) => this.shownSources().has(b.source)));
+  readonly shownBackups = computed(() => this.backups()?.filter((b) => this.shownSources().has(b.source)) ?? []);
 
   constructor() {
     // Reload history, rules and backups whenever the AI state or the lists change.
     effect(() => {
       this.ws.ai();
       this.ws.editSeq();
-      untracked(() => void this.reload());
+      untracked(() => void this.data.reload());
     });
     void this.loadOffer();
     // The AI asks for a decision: show it.
@@ -89,23 +93,6 @@ export class ChangesPage {
     });
   }
 
-  private async reload() {
-    const s = this.ws.session();
-    if (!s) return;
-    const backend = await this.backend.ready;
-    try {
-      const [all, rules] = await Promise.all([backend.changeSets(s.instanceDir, false, 50), backend.lootRules(s.instanceDir, s.profile)]);
-      if (this.ws.session()?.handle !== s.handle) return;
-      this.allSets.set(all);
-      this.runs.set(await backend.toolRuns(s.instanceDir, 200));
-      this.history.set(all.filter((c) => c.status !== 'pending' && c.status !== 'queued'));
-      this.rules.set(rules);
-      this.backups.set(await backend.backups(s.handle));
-    } catch (e) {
-      this.ws.editError.set((e as Error).message);
-    }
-  }
-
   private async loadOffer() {
     const s = this.ws.session();
     if (!s) return;
@@ -117,7 +104,7 @@ export class ChangesPage {
   }
 
   sourceCount(id: BackupInfo['source']): number {
-    return this.backups().filter((b) => b.source === id).length;
+    return this.backups()?.filter((b) => b.source === id).length ?? 0;
   }
 
   toggleSource(id: BackupInfo['source']) {
@@ -263,7 +250,7 @@ export class ChangesPage {
     if (!name) return;
     const backend = await this.backend.ready;
     await this.ws.edit(async () => backend.backupCreate(s.handle, name, ''));
-    await this.reload();
+    await this.data.reload();
   }
 
   async edit(b: BackupInfo) {
@@ -279,7 +266,7 @@ export class ChangesPage {
     });
     const backend = await this.backend.ready;
     await this.ws.edit(async () => backend.backupEdit(s.handle, b.id, name, note === undefined ? b.note : note === '-' ? '' : note));
-    await this.reload();
+    await this.data.reload();
   }
 
   async remove(b: BackupInfo) {
@@ -294,7 +281,7 @@ export class ChangesPage {
     if (!ok) return;
     const backend = await this.backend.ready;
     await this.ws.edit(async () => backend.backupRemove(s.handle, b.id));
-    await this.reload();
+    await this.data.reload();
   }
 
   async restore(b: BackupInfo) {
@@ -320,6 +307,6 @@ export class ChangesPage {
     const backend = await this.backend.ready;
     await this.ws.edit(async () => backend.importMo2ImprovedSnapshots(s.handle, accept));
     this.importOffer.set(0);
-    await this.reload();
+    await this.data.reload();
   }
 }

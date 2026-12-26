@@ -15,7 +15,7 @@ import { editSeqOf, instanceKey as key, markEdited, publish, seq } from '../even
 import { masterlistFiles } from '../masterlist';
 import { fetchUpdates } from '../nexus';
 import { native } from '../native';
-import { edited, isVr, mcpSession } from '../sessions';
+import { edited, instanceSession, isVr, mcpSession } from '../sessions';
 import { modsToPlace } from './place-queue';
 import { readAiSettings, updateAiSettings } from './settings';
 
@@ -146,14 +146,14 @@ async function retryQueued(): Promise<void> {
 }
 
 export async function list(dir: string, openOnly: boolean, limit = 50): Promise<ChangeSet[]> {
-  const s = await mcpSession(dir);
+  const s = await instanceSession(dir);
   const out = native.changeSets(s.handle, openOnly, limit) as ChangeSet[];
   if (out.some((c) => c.status === 'queued')) watchQueue(dir);
   return out;
 }
 
 export async function get(dir: string, id: number): Promise<ChangeSet> {
-  const s = await mcpSession(dir);
+  const s = await instanceSession(dir);
   return native.changeSetGet(s.handle, id) as ChangeSet;
 }
 
@@ -274,14 +274,14 @@ async function cancelled(dir: string, id: number): Promise<ChangeSet> {
 
 /** An update the apply left for installer choices was installed by hand. */
 export async function updateByHand(dir: string, id: number, mod: string): Promise<ChangeSet> {
-  const s = await mcpSession(dir);
+  const s = await instanceSession(dir);
   const cs = native.changeSetUpdateByHand(s.handle, id, mod) as ChangeSet;
   publish();
   return cs;
 }
 
 export async function reject(dir: string, id: number, by: string, note?: string): Promise<ChangeSet> {
-  const s = await mcpSession(dir);
+  const s = await instanceSession(dir);
   const cs = native.changeSetReject(s.handle, id, by, note) as ChangeSet;
   decided(dir, cs);
   publish();
@@ -348,7 +348,7 @@ export async function requestApply(dir: string, id: number, waitS: number): Prom
 }
 
 export async function lootRules(dir: string, profile?: string): Promise<LootRules> {
-  const s = await mcpSession(dir, profile);
+  const s = await instanceSession(dir, profile);
   const [ml, pl] = masterlist(s);
   return (await native.lootRules(s.handle, ml, pl)) as LootRules;
 }
