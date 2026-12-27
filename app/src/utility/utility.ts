@@ -279,6 +279,7 @@ const api: BackendApi = {
   githubModCount: (h) => native.githubModCount(h),
   githubCheckUpdates: async (h) => (await native.githubCheckUpdates(h)) as GithubCheckResult,
   setModSourceUrl: (h, index, url) => edited(h, native.setModSourceUrl(h, index, url)),
+  setModVersion: (h, index, version) => edited(h, native.setModVersion(h, index, version)),
   nexusIdsFill: (h, indices) => edited(h, native.nexusIdsFill(h, indices)),
   nexusFixVersions: async (h, indices) =>
     (await native.nexusFixVersions(h, indices)) as { changed: { mod: string; from: string; to: string }[]; unknown: string[] },

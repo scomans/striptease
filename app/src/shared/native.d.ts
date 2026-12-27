@@ -1430,6 +1430,12 @@ export declare function setModSummary(handle: number, index: number, text: strin
 /** Replaces the tags of a mod (trimmed, deduplicated, empty ones dropped). */
 export declare function setModTags(handle: number, index: number, tags: Array<string>): void
 
+/**
+ * Sets the installed version of a mod (`version` in `meta.ini`) by hand, for mods whose
+ * author left a wrong version on Nexus or in the archive.
+ */
+export declare function setModVersion(handle: number, index: number, version: string): Promise<void>
+
 /** Saves the rules of the instance (in `.striptease/`, MO2 ignores it). */
 export declare function setOverwriteRules(handle: number, rules: unknown): void
 

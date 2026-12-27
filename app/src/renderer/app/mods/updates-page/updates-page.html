@@ -290,6 +290,18 @@
       <span class="st-spacer"></span>
       <button class="st-button ghost" title="Close" (click)="open.set(-1)">✕</button>
     </div>
+    <label class="muted small"
+      >Installed version
+      <input
+        #ver
+        class="st-input version"
+        placeholder="unknown"
+        title="Correct it here if the mod shows an update although it is up to date"
+        [disabled]="readOnly() || busy()"
+        [value]="m.version"
+        (change)="saveVersion(m, ver)"
+      />
+    </label>
     @if (m.installedFile; as f) {
       <div class="muted small">
         Installed file: {{ f.name }} {{ f.version || f.modVersion }}{{ m.installedFileRemoved ? ' (no longer current on Nexus)' : '' }}

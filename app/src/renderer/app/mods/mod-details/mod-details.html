@@ -126,7 +126,18 @@
       <dt>Mod id</dt>
       <dd>{{ d.meta.nexusId ?? '—' }}</dd>
       <dt>Installed version</dt>
-      <dd>{{ d.meta.version || '—' }}</dd>
+      <dd>
+        <input
+          #ver
+          class="st-input version"
+          aria-label="Installed version"
+          placeholder="unknown"
+          title="Correct it here if the mod shows an update although it is up to date"
+          [disabled]="readOnly() || noFolder(row())"
+          [value]="d.meta.version"
+          (change)="saveVersion(d, ver)"
+        />
+      </dd>
       <dt>Newest version</dt>
       <dd>{{ d.meta.newestVersion || '—' }}</dd>
       <dt>Download</dt>

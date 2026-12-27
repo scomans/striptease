@@ -1572,6 +1572,8 @@ export type BackendApi = {
   githubCheckUpdates(handle: number): Promise<GithubCheckResult>;
   /** Sets the web page of a mod from outside Nexus (`url` in `meta.ini`); empty clears it. */
   setModSourceUrl(handle: number, index: number, url: string): Promise<void>;
+  /** Sets the installed version of a mod by hand (`version` in `meta.ini`); it must not be empty. */
+  setModVersion(handle: number, index: number, version: string): Promise<void>;
   nexusIdsFill(handle: number, indices: number[]): Promise<number>;
   nexusFixVersions(handle: number, indices: number[]): Promise<{ changed: { mod: string; from: string; to: string }[]; unknown: string[] }>;
   nexusEndorse(handle: number, index: number, endorse: boolean): Promise<string>;

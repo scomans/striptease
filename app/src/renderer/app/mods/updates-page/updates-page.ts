@@ -357,6 +357,25 @@ export class UpdatesPage {
     await this.load();
   }
 
+  async saveVersion(m: ModUpdate, input: HTMLInputElement) {
+    const h = this.handle();
+    const version = input.value.trim();
+    if (h === undefined || !version) {
+      input.value = m.version;
+      return;
+    }
+    const ok = await this.ws.edit(async () => {
+      await (await this.backend.ready).setModVersion(h, m.index, version);
+      return true;
+    });
+    if (!ok) {
+      input.value = m.version;
+      return;
+    }
+    await this.ws.refreshCounts();
+    await this.load();
+  }
+
   /** Updates the selected mods as one change set (see `ModUpdates`). */
   async updateSelected() {
     const sel = this.selected();

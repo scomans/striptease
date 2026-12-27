@@ -387,6 +387,17 @@ export class ModDetailsPanel {
     });
   }
 
+  async saveVersion(d: ModDetails, input: HTMLInputElement) {
+    const version = input.value.trim();
+    const ok =
+      version &&
+      (await this.ws.edit(async () => {
+        await (await this.backend.ready).setModVersion(this.handle(), d.index, version);
+        return true;
+      }));
+    if (!ok) input.value = d.meta.version;
+  }
+
   async saveNotes(d: ModDetails, notes: string) {
     await (await this.backend.ready).setModNotes(this.handle(), d.index, notes);
     this.annotated.emit(d.index);

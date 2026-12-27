@@ -1003,6 +1003,40 @@ pub fn nexus_ignore_update(handle: u32, indices: Vec<u32>, ignore: bool) -> Asyn
     })
 }
 
+/// Sets the installed version of a mod (`version` in `meta.ini`) by hand, for mods whose
+/// author left a wrong version on Nexus or in the archive.
+#[napi(ts_return_type = "Promise<void>")]
+pub fn set_mod_version(handle: u32, index: u32, version: String) -> AsyncTask<Job<()>> {
+    Job::new(move || {
+        let version = version.trim().to_string();
+        // Without an installed version no update would ever be found again.
+        if version.is_empty() {
+            return Err(err("the version must not be empty"));
+        }
+        let first = session(handle)?;
+        let _guard = first.shared.serialize_edits()?;
+        let s = session(handle)?;
+        let names = indices_names(&s, &[index]);
+        let Some((i, name)) = names.into_iter().next() else {
+            return Err(err("not a mod"));
+        };
+        // Keep MO2's scheme letter if the version did not change.
+        if version == s.profile.mods[i].meta.shown_version() {
+            return Ok(());
+        }
+        write_mod_fields(
+            &s.profile.instance.mod_path(&name),
+            &ModNexusFields {
+                version: Some(version),
+                ..Default::default()
+            },
+        )
+        .map_err(err)?;
+        reload_meta(handle, &s, &[name.as_str()])?;
+        Ok(())
+    })
+}
+
 /// Version correction: sets the installed version from the Nexus file the mod was
 /// installed from (cached file list), where it differs.
 #[napi(ts_return_type = "Promise<any>")]

@@ -17,6 +17,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type {
   AssetScan,
   Executable,
+  ModDetails,
   NexusIdCandidates,
   OverwriteRules,
   OverwriteRulesResult,
@@ -288,6 +289,18 @@ async function main() {
     baseMeta,
   );
   check('no candidates left', !(native.nexusIdCandidates(ui.handle) as NexusIdCandidates).candidates.some((c) => c.mod === 'Base'));
+
+  // Installed version corrected by hand.
+  const baseIndex = cand?.index ?? 0;
+  const baseVersion = () => (native.modDetails(ui.handle, baseIndex) as ModDetails).meta.version;
+  await native.setModVersion(ui.handle, baseIndex, ' 1.3 ');
+  check('version set by hand', baseVersion() === '1.3', baseVersion());
+  check('version written to meta.ini', /^version=1\.3\r?$/m.test(readFileSync(join(mods, 'Base', 'meta.ini'), 'utf8')));
+  const emptyRefused = await native.setModVersion(ui.handle, baseIndex, ' ').then(
+    () => false,
+    () => true,
+  );
+  check('empty version refused', emptyRefused && baseVersion() === '1.3', baseVersion());
 
   // Mods with a GitHub repository as their web page (the update check for them is offered only then).
   check('no GitHub mods', native.githubModCount(ui.handle) === 0);

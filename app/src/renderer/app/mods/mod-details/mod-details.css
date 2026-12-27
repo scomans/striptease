@@ -119,6 +119,9 @@ tr.hidden td {
 .nexus dd {
   margin: 0;
 }
+.version {
+  width: 12em;
+}
 .details-head {
   display: flex;
   align-items: center;
