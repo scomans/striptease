@@ -165,7 +165,7 @@
         @for (u of results(); track u.mod) {
           <div class="res" [class.bad]="!!u.skipped" [class.attn]="!!u.needsChoices">
             <span class="icon">{{ u.skipped ? '✕' : u.needsChoices ? '!' : '✓' }}</span>
-            <span class="name" [title]="u.mod">{{ u.mod }}</span>
+            <button class="link name" title="Show this mod in the mod list" (click)="pages.showMod(u.mod)">{{ u.mod }}</button>
             <span class="muted ver">{{ r.mods.get(u.mod)?.from || '?' }} ➔ {{ r.mods.get(u.mod)?.to || '?' }}</span>
             <span class="what" [title]="u.skipped || u.needsChoices || ''">
               @if (u.needsChoices) {
@@ -223,13 +223,33 @@
           </span>
           <span class="c-name" [title]="m.nexus?.summary ?? ''">
             <button class="link" (click)="open.set(open() === m.index ? -1 : m.index)">{{ m.name }}</button>
+            <button
+              class="link to-mod"
+              title="Show this mod in the mod list"
+              aria-label="Show this mod in the mod list"
+              (click)="pages.showMod(m.name)"
+            >
+              ☰
+            </button>
             @if (!m.enabled) {
               <span class="badge" title="The mod is disabled in this profile">disabled</span>
             }
           </span>
-          <span class="c-ver"
-            >{{ m.version || '?' }} ➔ <strong>{{ m.newestVersion }}</strong></span
-          >
+          <span class="c-ver">
+            @if (archived(m)) {
+              {{ m.version || '?' }}
+              <span
+                class="badge warn"
+                [title]="
+                  'The author archived this file on Nexus without a successor. It may still be needed: check the mod page (↗), now at version ' +
+                  m.newestVersion
+                "
+                >archived, check</span
+              >
+            } @else {
+              {{ m.version || '?' }} ➔ <strong>{{ m.newestVersion }}</strong>
+            }
+          </span>
           <span class="c-risk">
             <span [class]="'risk ' + m.risk">{{ riskText(m.risk) }}</span>
             @if (m.skse.updateMayFix) {

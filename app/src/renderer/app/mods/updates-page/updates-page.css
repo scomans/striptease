@@ -73,6 +73,18 @@
 .link:hover {
   text-decoration: underline;
 }
+.link:focus-visible {
+  outline: 1px solid var(--st-color-accent);
+}
+.link.to-mod {
+  flex: none;
+  padding: 0 4px;
+  color: var(--st-color-fg-muted);
+}
+.link.to-mod:hover {
+  color: var(--st-color-accent);
+  text-decoration: none;
+}
 .risk {
   padding: 0 6px;
   border-radius: 8px;

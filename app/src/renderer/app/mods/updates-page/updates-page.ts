@@ -22,6 +22,7 @@ import { Backend, Themes, Trpc } from '../../shell/services';
 import { VirtualList } from '../../shell/virtual-list/virtual-list';
 import { ApplyProgress } from '../../changes/apply-progress/apply-progress';
 import { Dialogs } from '../../shell/dialogs';
+import { Pages } from '../../shell/pages';
 import { Workspace } from '../../shell/workspace';
 
 const FILTER_KEY = 'striptease.updates.filter';
@@ -69,6 +70,9 @@ const WHY_TEXT: Record<SkippedFile['why'], string> = {
   patch: 'patch for your version, becomes its own mod',
 };
 
+/** Nexus's file category for files the author archived. */
+const ARCHIVED = 7;
+
 /** The files that belong to the update itself: replacements and patches. */
 function installable(m: ModUpdate): boolean {
   return m.candidates.length > 0 || m.skipped.some((s) => s.why === 'patch');
@@ -84,6 +88,7 @@ function installable(m: ModUpdate): boolean {
 export class UpdatesPage {
   readonly ws = inject(Workspace);
   readonly nexus = inject(Nexus);
+  readonly pages = inject(Pages);
   private readonly backend = inject(Backend);
   private readonly trpc = inject(Trpc).client;
   private readonly dialogs = inject(Dialogs);
@@ -323,6 +328,14 @@ export class UpdatesPage {
     if (state) return STATE_TEXT[state];
     if (this.addition(m)) return 'The chosen file does not replace this mod: install it with the button in the row.';
     return this.noFile(m);
+  }
+
+  /**
+   * The author archived the installed file and nothing on the page looks like its successor
+   * (often a patch): the page's version says nothing about it, the user has to look.
+   */
+  archived(m: ModUpdate): boolean {
+    return m.installedFile?.categoryId === ARCHIVED && !m.candidates.length && !m.skipped.some((s) => s.why === 'similarName');
   }
 
   patches(m: ModUpdate): SkippedFile[] {
