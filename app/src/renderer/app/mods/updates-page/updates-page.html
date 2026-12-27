@@ -327,7 +327,11 @@
               }
             }
             <button class="st-button ghost" title="Open on Nexus" (click)="openPage(m.url)">↗</button>
-            <button class="st-button ghost" [title]="m.ignored ? 'Show this update again' : 'Ignore this version'" (click)="ignore(m)">
+            <button
+              class="st-button ghost"
+              [title]="m.ignored ? 'Show this update again' : 'Ignore this update until a newer file for this mod appears'"
+              (click)="ignore(m)"
+            >
               {{ m.ignored ? 'Unignore' : 'Ignore' }}
             </button>
           </span>

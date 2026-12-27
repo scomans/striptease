@@ -281,16 +281,24 @@ fn has_patch(files: &FileList, main: &FileInfo, owned: &[i64]) -> bool {
 /// newest of their kind, whatever version the mod page has: a patch or optional file has
 /// its own version, which says nothing next to the page's. A main file with patches on
 /// Nexus needs one of them among `owned`, the files installed from the page by any mod.
-/// False when in doubt.
+/// False when in doubt; files up to the version `ignored` (the update the user chose to
+/// ignore, or empty) raise none.
 pub fn is_newest(
     files: &FileList,
     installed: &[i64],
     installed_version: &str,
     owned: &[i64],
+    ignored: &str,
 ) -> bool {
+    let unseen = |f: &FileInfo| ignored.is_empty() || version::is_newer(&f.version, ignored);
     let is_main = |f: &FileInfo| f.category_id == category::MAIN;
     let newest = |f: &FileInfo| {
-        let others = || files.files.iter().filter(|o| o.file_id != f.file_id);
+        let others = || {
+            files
+                .files
+                .iter()
+                .filter(|o| o.file_id != f.file_id && unseen(o))
+        };
         f.is_current()
             // A later main file may be the successor under a new name; one with the same
             // version is a variant (texture sizes).
@@ -550,20 +558,20 @@ mod tests {
             ],
             file_updates: vec![upd(3, 2, 5)],
         };
-        assert!(is_newest(&files, &[2], "1.1.0.0", &[]));
-        assert!(is_newest(&files, &[1], "1.3", &[]));
+        assert!(is_newest(&files, &[2], "1.1.0.0", &[], ""));
+        assert!(is_newest(&files, &[1], "1.3", &[], ""));
         // Outdated, unknown on Nexus, nothing recorded, or a wrong installed version.
-        assert!(!is_newest(&files, &[3], "1.0", &[]));
-        assert!(!is_newest(&files, &[2, 3], "1.1", &[]));
-        assert!(!is_newest(&files, &[77], "1.1", &[]));
-        assert!(!is_newest(&files, &[], "1.1", &[]));
-        assert!(!is_newest(&files, &[2], "1.0", &[]));
+        assert!(!is_newest(&files, &[3], "1.0", &[], ""));
+        assert!(!is_newest(&files, &[2, 3], "1.1", &[], ""));
+        assert!(!is_newest(&files, &[77], "1.1", &[], ""));
+        assert!(!is_newest(&files, &[], "1.1", &[], ""));
+        assert!(!is_newest(&files, &[2], "1.0", &[], ""));
         // A later main file with another name may be the successor of a main file only.
         files
             .files
             .push(file(4, "Remastered", "2.0", category::MAIN, 10));
-        assert!(!is_newest(&files, &[1], "1.3", &[]));
-        assert!(is_newest(&files, &[2], "1.1", &[]));
+        assert!(!is_newest(&files, &[1], "1.3", &[], ""));
+        assert!(is_newest(&files, &[2], "1.1", &[], ""));
     }
 
     #[test]
@@ -588,20 +596,20 @@ mod tests {
         let r = replacements(&files, &[1]);
         assert!(r.candidates.is_empty());
         assert_eq!(r.skipped[0].why, Why::Patch);
-        assert!(!is_newest(&files, &[1], "7.0", &[1]));
-        assert!(is_newest(&files, &[1], "7.0", &[1, 2]));
-        assert!(is_newest(&files, &[1, 2], "7.0", &[1, 2]));
+        assert!(!is_newest(&files, &[1], "7.0", &[1], ""));
+        assert!(is_newest(&files, &[1], "7.0", &[1, 2], ""));
+        assert!(is_newest(&files, &[1, 2], "7.0", &[1, 2], ""));
         // An outdated patch: the update is one for the patch, not for the main file.
-        assert!(is_newest(&files, &[1], "7.0", &[1, 3]));
-        assert!(!is_newest(&files, &[3], "7.0.1", &[1, 3]));
+        assert!(is_newest(&files, &[1], "7.0", &[1, 3], ""));
+        assert!(!is_newest(&files, &[3], "7.0.1", &[1, 3], ""));
         assert_eq!(replacements(&files, &[3]).candidates[0].file.file_id, 2);
         // An old main file still gets the new main file, not the patch.
         files.file_updates.clear();
         assert_eq!(replacements(&files, &[4]).candidates[0].file.file_id, 1);
-        assert!(!is_newest(&files, &[4], "6.9", &[4, 2]));
+        assert!(!is_newest(&files, &[4], "6.9", &[4, 2], ""));
         // A patch that is not newer than the main file is already part of it.
         files.files[1].version = "7.0".into();
-        assert!(is_newest(&files, &[1], "7.0", &[1]));
+        assert!(is_newest(&files, &[1], "7.0", &[1], ""));
     }
 
     #[test]
@@ -616,8 +624,8 @@ mod tests {
             ],
             file_updates: vec![],
         };
-        assert!(is_newest(&files, &[2], "1.0.0.0", &[2, 4]));
-        assert!(!is_newest(&files, &[2], "1.0.0.0", &[2]));
+        assert!(is_newest(&files, &[2], "1.0.0.0", &[2, 4], ""));
+        assert!(!is_newest(&files, &[2], "1.0.0.0", &[2], ""));
     }
 
     #[test]
@@ -646,8 +654,8 @@ mod tests {
         };
         assert_eq!(why(1, 2), Why::OtherName);
         assert_eq!(why(3, 4), Why::SimilarName);
-        assert!(is_newest(&files, &[3], "1.1", &[3]));
-        assert!(!is_newest(&files, &[1], "1.0", &[1]));
+        assert!(is_newest(&files, &[3], "1.1", &[3], ""));
+        assert!(!is_newest(&files, &[1], "1.0", &[1], ""));
     }
 
     #[test]
@@ -656,6 +664,34 @@ mod tests {
         assert!(!same_name("Cool Mod 2k", "Cool Mod 4k"));
         assert!(!same_name("Wheeler - Refined - Patch", "Wheeler - Refined"));
         assert!(!same_name("Snowburst", "Snowburst PBR"));
+    }
+
+    #[test]
+    fn an_ignored_update_stays_ignored_until_a_newer_file_fits() {
+        // Like Nexus mod 78809: another main file that may be the successor, and patches
+        // for other mods that keep raising the version of the page.
+        let mut files = FileList {
+            files: vec![
+                file(1, "Shrines - FIXES", "4.3", category::MAIN, 1),
+                file(2, "Shrines - WINTERSUN Fixes", "5.7", category::MAIN, 5),
+                file(3, "Shrines - Bruma", "7.6", category::OPTIONAL, 9),
+            ],
+            file_updates: vec![],
+        };
+        assert!(!is_newest(&files, &[1], "4.3.0.0", &[1], ""));
+        assert!(!is_newest(&files, &[1], "4.3.0.0", &[1], "4.6.0.0"));
+        assert!(is_newest(&files, &[1], "4.3.0.0", &[1], "7.5.0.0"));
+        // A patch or main file that came after ignoring is news again.
+        files
+            .files
+            .push(file(4, "Shrines hotfix", "7.7", category::UPDATE, 10));
+        assert!(!is_newest(&files, &[1], "4.3.0.0", &[1], "7.5.0.0"));
+        assert!(is_newest(&files, &[1], "4.3.0.0", &[1], "7.7"));
+        // So is a sure successor, whatever was ignored.
+        files
+            .files
+            .push(file(5, "Shrines - FIXES", "7.0", category::MAIN, 11));
+        assert!(!is_newest(&files, &[1], "4.3.0.0", &[1], "7.7"));
     }
 
     #[test]

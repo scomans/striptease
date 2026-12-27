@@ -345,7 +345,9 @@ fn installed_files(m: &striptease_index::ModRow, id: i64) -> Vec<i64> {
 
 /// Nexus only has a version for the whole mod page. Where the stored file list shows that
 /// a mod is the newest of its kind, the newest version in `meta.ini` becomes the
-/// installed one; where that no longer holds, it becomes the page's again.
+/// installed one; where that no longer holds, it becomes the page's again. An update the
+/// user ignored stays the newest version until a file appears that may fit the mod: other
+/// files of the page raise its version too.
 fn settle_versions(handle: u32, game: &str) -> napi::Result<Arc<Session>> {
     let first = session(handle)?;
     let _guard = first.shared.serialize_edits()?;
@@ -363,7 +365,10 @@ fn settle_versions(handle: u32, game: &str) -> napi::Result<Arc<Session>> {
             .map(|&i| &s.profile.mods[i])
             .filter(|m| striptease_core::version::is_newer(page, &m.meta.version))
             // Not a version from elsewhere (GitHub).
-            .filter(|m| [page, &m.meta.version].contains(&m.meta.newest_version.as_str()))
+            .filter(|m| {
+                [page, &m.meta.version, &m.meta.ignored_version]
+                    .contains(&m.meta.newest_version.as_str())
+            })
             .collect();
         if outdated.is_empty() || c.files_at < c.info_at {
             continue;
@@ -375,8 +380,15 @@ fn settle_versions(handle: u32, game: &str) -> napi::Result<Arc<Session>> {
             .collect();
         for m in outdated {
             let own = installed_files(m, c.mod_id);
-            let newest = if update::is_newest(&files, &own, &m.meta.version, &owned) {
-                &m.meta.version
+            let version = &m.meta.version;
+            let ignored = m.meta.ignored_version.as_str();
+            let is_newest =
+                |ignored: &str| update::is_newest(&files, &own, version, &owned, ignored);
+            let newer = striptease_core::version::is_newer;
+            let newest = if is_newest("") {
+                version
+            } else if newer(ignored, version) && newer(page, ignored) && is_newest(ignored) {
+                ignored
             } else {
                 page
             };
