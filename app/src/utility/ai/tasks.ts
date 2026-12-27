@@ -179,12 +179,16 @@ mods (for example a patch for a newly installed mod).
     id: 'pick-installer-options',
     title: 'Installer options',
     description: 'Suggest FOMOD installer options for updates that wait for them, or for one archive',
-    argumentHint: '[change set id, mod name, or mod name with archive; empty for all]',
+    argumentHint: '[change set id, mod names, or mod names with archive; empty for all]',
+    argList: true,
     body: `Updates that applied change sets could not install because their FOMOD installer needs
 new choices. Suggest the best options for this setup. Scope: $ARGUMENTS (if empty: all).
-When the scope names a mod with its archive (the user opened its installer to install or
-reinstall it), suggest for that one only, even if it is not a pending update.
-If you suggested options for that archive before, the user wants them checked again: read the installer
+When the scope names mods with their archives (the user is about to install or reinstall
+them), suggest for exactly those, even if they are not pending updates. With several, they
+get installed together: options of one may depend on another (a patch for a mod in the
+scope is wanted although that mod is not installed yet; say so in the reason). Store each
+as soon as it is decided.
+If you suggested options for an archive before, the user wants them checked again: read the installer
 and the setup anew instead of relying on the earlier answer, and store the result even if
 it is the same.
 
@@ -208,7 +212,7 @@ it is the same.
    warnings (a step not shown, a group rule) or options listed in \`withoutReason\`,
    complete the choices and call it again.
 5. Report per mod what you chose. Nothing is installed: the user opens the installer in
-   the app (Changes page, Apply tab, or where they started it), sees your choices
+   the app (Changes page, Apply tab, the downloads, or where they started it), sees your choices
    preselected and installs.
 `,
   },

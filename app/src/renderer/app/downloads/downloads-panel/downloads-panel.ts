@@ -24,10 +24,12 @@ import type { TagManagerData } from '../tag-manager-dialog/tag-manager-dialog';
 import { Dialogs } from '../../shell/dialogs';
 import { formatSize } from '../../shell/format';
 import { Endorsements } from '../endorse/endorse';
+import { InstallerSuggestions } from '../installer-suggestions';
 import { Nexus } from '../nexus-service';
 import { Backend, Themes, Trpc } from '../../shell/services';
 import { ContextMenu, type MenuEntry } from '../../shell/context-menu/context-menu';
 import { DOWNLOAD_MENU } from '../../shell/context-menu/menu-catalogs';
+import { Workspace } from '../../shell/workspace';
 import { VirtualList } from '../../shell/virtual-list/virtual-list';
 
 export interface DownloadDrag {
@@ -39,6 +41,8 @@ export interface DownloadsActions {
   closed(): void;
   /** Install at the tag link or the end. */
   install(files: string[]): void;
+  /** Let the AI CLI pick the installer options before installing. */
+  pickOptions(files: string[]): void;
   dragStart(d: DownloadDrag): void;
 }
 
@@ -95,6 +99,9 @@ export class DownloadsPanel {
   readonly themes = inject(Themes);
   readonly nexus = inject(Nexus);
   readonly endorse = inject(Endorsements);
+  readonly ws = inject(Workspace);
+  /** Installer options the AI CLI picked for downloads (preselected when installing). */
+  readonly suggestions = inject(InstallerSuggestions);
   private readonly backend = inject(Backend);
   private readonly dialogs = inject(Dialogs);
   private readonly trpc = inject(Trpc).client;
@@ -212,6 +219,8 @@ export class DownloadsPanel {
     const many = n > 1 ? ` (${n})` : '';
     const group = (id: string) => DOWNLOAD_MENU.entries.find((e) => e.id === id)?.group;
     const modId = m.row.modId;
+    const ai = this.ws.agentName();
+    const fomods = this.fomods(m.files);
     return [
       {
         id: 'install',
@@ -219,6 +228,16 @@ export class DownloadsPanel {
         group: group('install'),
         disabled: this.readOnly(),
         run: () => this.actions().install(m.files),
+      },
+      {
+        id: 'aiOptions',
+        label: `Let ${ai} pick the options${n > 1 ? ` (${fomods.length})` : ''}`,
+        group: group('aiOptions'),
+        ai: true,
+        hidden: !fomods.length,
+        disabled: this.readOnly() || this.ws.agent()?.found === false,
+        title: `Opens the terminal: ${ai} reads the installers and picks the options that fit your setup (it installs nothing). When it is done, install as usual: its choices are preselected.`,
+        run: () => this.actions().pickOptions(fomods),
       },
       {
         id: 'nexus',
@@ -260,6 +279,12 @@ export class DownloadsPanel {
   private allInstalled(files: string[]): boolean {
     const installed = new Set(this.rows().flatMap((d) => (d.installedAs ? [d.file] : [])));
     return files.every((f) => installed.has(f));
+  }
+
+  /** Those of the files that have an installer with options. */
+  private fomods(files: string[]): string[] {
+    const fomod = new Set(this.rows().flatMap((d) => (d.kind === 'fomod' ? [d.file] : [])));
+    return files.filter((f) => fomod.has(f));
   }
 
   async toggleTag(files: string[], t: DownloadTag, on: boolean) {

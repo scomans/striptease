@@ -223,6 +223,12 @@ export class Workspace {
     await this.runTask({ task: 'place-new-mods' }, handOver ? 'anew' : 'waiting');
   }
 
+  /** Has the AI CLI pick the installer options of archives (one run for all); nothing is installed. */
+  async pickInstallerOptions(installs: { mod: string; file: string }[]): Promise<void> {
+    if (!installs.length) return;
+    await this.runInTerminal({ task: 'pick-installer-options', args: installs.map((i) => `${i.mod} (archive: ${i.file})`) });
+  }
+
   /** Forgets the mods waiting to be sorted in. */
   async clearModsToPlace(): Promise<void> {
     const s = this.session();

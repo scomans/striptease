@@ -28,7 +28,7 @@ const bin = join(root, 'bin');
 const bridge = '/opt/bridge';
 
 /** Hash of Claude Code's project files; update it when a task or the rules change on purpose. */
-const CLAUDE_FILES_SHA = 'd2329f9c7b70ae56492999eb5805927dca0c8894f9ba38655d95e6bb8a65cb87';
+const CLAUDE_FILES_SHA = 'd1a35876b98afb4fbbde031bdee8a7c3dcfa7cea479f308657883b7f9301c53f';
 
 function instance(name: string): string {
   const dir = join(root, name);
@@ -105,6 +105,11 @@ function claudeLaunch() {
     command: `${cli} '/check-after-update 1.6.1170'`,
     task: { prompt: '/check-after-update 1.6.1170', title: 'Check game update: 1.6.1170', changes: false },
   });
+  equal(
+    agentLaunch(dir, bridge, { task: 'pick-installer-options', args: ['A B (archive: a b.7z)', 'C (archive: c.zip)'] })?.task?.prompt,
+    '/pick-installer-options "A B (archive: a b.7z)" "C (archive: c.zip)"',
+    'several installers stay apart',
+  );
   ok(existsSync(join(dir, '.claude', 'CLAUDE.md')), 'launch writes the project files');
 }
 

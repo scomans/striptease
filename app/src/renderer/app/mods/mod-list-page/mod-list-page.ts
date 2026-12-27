@@ -281,6 +281,7 @@ export class ModListPage implements AfterViewInit, MeasuredList {
   private readonly downloadsActions: DownloadsActions = {
     closed: () => this.toggleDownloads(),
     install: (files) => void this.installFiles(files, null),
+    pickOptions: (files) => void this.installer.pickOptions(files),
     dragStart: (d) => this.dnd.startFileDrag(d),
   };
   readonly downloadsInputs = computed(() => ({

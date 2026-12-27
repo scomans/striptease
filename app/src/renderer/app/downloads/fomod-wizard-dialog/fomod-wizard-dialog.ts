@@ -16,6 +16,7 @@ import {
 import type { FomodEvaluation, FomodPluginType, FomodSuggestion, FomodView, GroupChoice } from '../../../../shared/backend-api';
 import { Backend } from '../../shell/services';
 import { Workspace } from '../../shell/workspace';
+import { suggestionFor } from '../installer-suggestions';
 
 export interface WizardData {
   view: FomodView;
@@ -140,8 +141,8 @@ export class FomodWizardDialog {
     const c = this.data.ai;
     if (!c) return;
     const all = await (await this.backend.ready).fomodSuggestions(c.dir).catch((): Record<string, FomodSuggestion> => ({}));
-    const sg = all[c.mod];
-    if (this.destroyRef.destroyed || sg?.file !== c.file || sg.at <= (this.suggestion()?.at ?? 0)) return;
+    const sg = suggestionFor(all, c.mod, c.file);
+    if (this.destroyRef.destroyed || !sg || sg.at <= (this.suggestion()?.at ?? 0)) return;
     const use = this.asking() || !this.touched;
     this.asking.set(false);
     this.suggestion.set(sg);
@@ -176,7 +177,7 @@ export class FomodWizardDialog {
     const c = this.data.ai;
     if (!c) return;
     this.asking.set(true);
-    void this.ws.runInTerminal({ task: 'pick-installer-options', args: [`${c.mod} (archive: ${c.file})`] });
+    void this.ws.pickInstallerOptions([c]);
   }
 
   useSuggestion() {

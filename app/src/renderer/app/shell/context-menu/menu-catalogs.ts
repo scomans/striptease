@@ -48,6 +48,7 @@ export const DOWNLOAD_MENU: MenuCatalog = {
   label: 'Downloads',
   entries: [
     { id: 'install', label: 'Install / reinstall', group: 'install' },
+    { id: 'aiOptions', label: 'Pick installer options with AI', group: 'install' },
     { id: 'nexus', label: 'Open on Nexus', group: 'nexus' },
     { id: 'endorse', label: 'Endorse / withdraw endorsement', group: 'nexus' },
     { id: 'tags', label: 'Tags', group: 'tags' },

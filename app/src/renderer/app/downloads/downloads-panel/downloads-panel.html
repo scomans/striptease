@@ -144,6 +144,9 @@
           @if (!view().compact && d.version) {
             <span class="muted small ver">{{ d.version }}</span>
           }
+          @if (suggestions.forFile(d.file); as sg) {
+            <span class="st-ai" [title]="ws.agentName() + ' picked the installer options: ' + sg.summary"></span>
+          }
           @if (d.protected) {
             <span title="Protected by a tag">🔒</span>
           }

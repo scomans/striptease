@@ -13,6 +13,7 @@ import type {
 } from '../../../shared/backend-api';
 import type { Client } from '../../../shared/rpc';
 import { FomodWizardDialog, type WizardData, type WizardResult } from './fomod-wizard-dialog/fomod-wizard-dialog';
+import { suggestionFor } from './installer-suggestions';
 import { InstallDialog, type InstallChoice, type InstallDialogData } from './install-dialog/install-dialog';
 import { PluginPlacementDialog, type PluginPlacementData } from './plugin-placement-dialog/plugin-placement-dialog';
 import { Dialogs } from '../shell/dialogs';
@@ -119,6 +120,30 @@ export class Installer {
     if (last) void this.refreshReview();
     void this.ws.placeMods(toPlace);
     return last;
+  }
+
+  /**
+   * Has the AI CLI pick the installer options of downloads before they are installed; the
+   * wizard preselects them. Archives without an installer are left out.
+   */
+  async pickOptions(files: string[]): Promise<void> {
+    const h = this.handle();
+    if (h === undefined) return;
+    const installs: { mod: string; file: string }[] = [];
+    this.busy.set(files.length > 1 ? `Reading ${files.length} installers…` : 'Reading the installer…');
+    try {
+      for (const file of files) {
+        const info = await this.whileReading(file, (a) => a.inspectArchive(h, file));
+        if (info?.kind !== 'fomod') continue;
+        const mod = info.installed?.name ?? info.suggested;
+        // Picks are stored by mod name: two files of one mod must not replace each other's.
+        installs.push({ mod: installs.some((i) => i.mod === mod) ? file : mod, file });
+      }
+    } finally {
+      this.busy.set('');
+    }
+    // Reading takes a while; the terminal works on the instance that is open now.
+    if (this.handle() === h) await this.ws.pickInstallerOptions(installs);
   }
 
   /** Reinstalls a mod from its download (FOMOD: with its recorded choices). */
@@ -280,11 +305,11 @@ export class Installer {
       const view = await this.whileReading(file, (a) => a.fomodOpen(h, file, choice.mode === 'new' ? undefined : choice.name));
       if (!view) return undefined;
       const dir = this.ws.session()?.instanceDir;
-      const suggestion = dir ? ((await api.fomodSuggestions(dir))[choice.name] ?? null) : null;
+      const suggestion = dir ? suggestionFor(await api.fomodSuggestions(dir), choice.name, file) : undefined;
       const res = await this.dialogs.open<WizardResult, WizardData>(FomodWizardDialog, {
         view,
         canSaveOnly: choice.mode !== 'new',
-        suggestion: suggestion?.file === file ? suggestion : null,
+        suggestion,
         ai: dir && !/[\\/]/.test(file) ? { dir, mod: choice.name, file } : undefined,
       });
       if (!res) {
