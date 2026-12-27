@@ -27,6 +27,10 @@ p {
   justify-content: flex-start;
   text-align: left;
   white-space: normal;
+  overflow-wrap: anywhere;
+  /* Long choices wrap: the button grows instead of keeping the one-line height. */
+  height: auto;
+  line-height: 1.4;
   padding: var(--st-space-2) var(--st-space-3);
 }
 .free {
