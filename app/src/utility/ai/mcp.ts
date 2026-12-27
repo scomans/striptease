@@ -1320,7 +1320,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         .join('; ');
       const q = await changes.ask(
         s.instanceDir,
-        `Claude wants to run ${def.name}: ${act.title}${shown ? ` (${shown})` : ''}`,
+        `The AI wants to run ${def.name}: ${act.title}${shown ? ` (${shown})` : ''}`,
         ['Run', "Don't run"],
         false,
         Math.min(waitSeconds || 120, changes.MAX_WAIT_S),

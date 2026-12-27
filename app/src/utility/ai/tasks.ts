@@ -399,8 +399,9 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   file that came with a mod, use \`saveTo\`: an update of the mod would overwrite edits in
   place. The user's own settings live in their \`configMods\` (\`instance_summary\`,
   \`list_config_files\`): save there, with several in the one that has this file or files
-  like it, and ask when that is unclear. Without any, suggest a name for a new one. Change only settings you know the meaning of, from the comments in the file or the
-  mod's documentation.
+  like it, and ask when that is unclear. Without any, suggest a name for a new one.
+  Change only settings you know the meaning of, from the comments in the file or the mod's
+  documentation.
 - Plugin order: prefer LOOT rules (\`propose_loot_rules\`, sorted by LOOT afterwards)
   over moving plugins by hand; LOOT keeps rules for later sorts. Check existing rules
   and the LOOT groups with \`loot_rules\`.
