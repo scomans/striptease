@@ -312,6 +312,11 @@ export class FomodWizardDialog {
     }
   }
 
+  /** Installs with last time's choices, whatever is selected here. */
+  repeatPrevious() {
+    this.ref.close({ choices: this.view.previous?.choices ?? [], saveOnly: false });
+  }
+
   /** The current (normalized) selection of every visible group. */
   finish(saveOnly: boolean) {
     const ev = this.evaluation();

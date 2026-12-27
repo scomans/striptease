@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::Serialize;
 
 use crate::config::{
-    Condition, FileItem, FileState, GroupKind, ModuleConfig, PluginType, TypeDescriptor,
+    Condition, FileItem, FileState, GroupKind, ModuleConfig, PluginType, TypeDescriptor, hash,
 };
 
 /// The setup an installer is evaluated against.
@@ -259,6 +259,31 @@ pub fn evaluate(cfg: &ModuleConfig, ctx: &dyn Context, choices: &Choices) -> Eva
         flags_at,
         dependencies_met,
     }
+}
+
+/// Identifies the steps (and which are visible), groups and options with their types, as
+/// evaluated. Descriptions, images and files do not count.
+pub fn offer(cfg: &ModuleConfig, eval: &Evaluation) -> String {
+    let steps: Vec<_> = cfg
+        .steps
+        .iter()
+        .zip(&eval.steps)
+        .map(|(s, se)| {
+            let groups: Vec<_> = s
+                .groups
+                .iter()
+                .zip(&se.groups)
+                .map(|(g, ge)| {
+                    let options: Vec<_> =
+                        g.plugins.iter().map(|p| &p.name).zip(&ge.types).collect();
+                    (&g.name, g.kind, options)
+                })
+                .collect();
+            (&s.name, se.visible, groups)
+        })
+        .collect();
+    // Names and unit enums always serialize.
+    hash(&serde_json::to_vec(&steps).unwrap_or_default())
 }
 
 /// The file items to install, in installation order: required files, the selected

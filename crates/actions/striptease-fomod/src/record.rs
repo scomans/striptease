@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::config::ModuleConfig;
-use crate::eval::{Choices, Evaluation};
+use crate::eval::{Choices, Evaluation, offer};
 
 /// Where a record came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -59,6 +59,9 @@ pub struct Record {
     /// `xxh3:` hash of `ModuleConfig.xml` (empty for imports).
     #[serde(default)]
     pub config_hash: String,
+    /// `xxh3:` hash of what the installer offered (empty for imports and older records).
+    #[serde(default)]
+    pub offer: String,
     /// Archive file name it was installed from.
     #[serde(default)]
     pub archive: String,
@@ -128,6 +131,7 @@ impl Record {
         Record {
             module: cfg.name.clone(),
             config_hash: cfg.hash.clone(),
+            offer: offer(cfg, eval),
             steps,
             flags: eval.flags.clone(),
             ..Default::default()

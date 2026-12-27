@@ -500,6 +500,54 @@ fn choosing_nothing_differs_from_a_removed_option() {
 }
 
 #[test]
+fn choices_repeat_only_while_the_offer_is_unchanged() {
+    let c = cfg();
+    let setup = Setup::new(&["JKs Skyrim.esp"]);
+    // 2K instead of the recommended 4K, and JK's recommended patch declined.
+    let ch = Choices::from([((0, 0), vec![0]), ((2, 0), vec![])]);
+    let rec = Record::from_eval(&c, &evaluate(&c, &setup, &ch));
+    assert!(repeatable(&c, &rec, &setup));
+    // Another mod makes a patch usable, or one is no longer recommended.
+    let lux = Setup::new(&["JKs Skyrim.esp", "Lux.esp"]);
+    assert!(!repeatable(&c, &rec, &lux));
+    assert!(!repeatable(&c, &rec, &EmptyContext));
+
+    let edited = |from: &str, to: &str| {
+        assert!(CONFIG.contains(from));
+        ModuleConfig::parse(&utf16le(&CONFIG.replace(from, to))).unwrap()
+    };
+    // Other texts and files are no other options; another name is.
+    let texts = edited("Sharper.", "Much sharper.");
+    assert_ne!(texts.hash, c.hash);
+    assert!(repeatable(&texts, &rec, &setup));
+    assert!(!repeatable(&edited("\"4K\"", "\"8K\""), &rec, &setup));
+    // Also in a step that these choices do not show.
+    assert!(!repeatable(&edited("\"Square\"", "\"Oval\""), &rec, &setup));
+
+    // Not chosen in the installer.
+    let mut other = rec.clone();
+    other.source = RecordSource::Reconstructed;
+    assert!(!repeatable(&c, &other, &setup));
+}
+
+#[test]
+fn records_without_an_offer_repeat_only_if_the_setup_has_no_say() {
+    let old = |c: &ModuleConfig| {
+        let mut r = Record::from_eval(c, &evaluate(c, &EmptyContext, &Choices::new()));
+        r.offer.clear();
+        r
+    };
+    let c = cfg();
+    assert!(!repeatable(&c, &old(&c), &EmptyContext));
+    let mut fixed = cfg();
+    fixed.steps.pop(); // the patches for other mods
+    let rec = old(&fixed);
+    assert!(repeatable(&fixed, &rec, &EmptyContext));
+    fixed.hash = "xxh3:other".into();
+    assert!(!repeatable(&fixed, &rec, &EmptyContext));
+}
+
+#[test]
 fn review_finds_new_recommendations_removed_targets_and_new_steps() {
     let c = cfg();
     // Installed without Lux, with JK's patch chosen while JK was active.

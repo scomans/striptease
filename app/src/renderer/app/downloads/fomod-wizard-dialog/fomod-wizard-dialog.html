@@ -33,6 +33,20 @@
       </button>
     }
   </header>
+  @if (view.previous?.repeatable) {
+    <div class="repeat">
+      <span>The installer offers the same options as last time.</span>
+      <span class="st-spacer"></span>
+      <button
+        class="st-button primary"
+        type="button"
+        title="Installs right away with the choices from last time, whatever is selected below"
+        (click)="repeatPrevious()"
+      >
+        Install as last time
+      </button>
+    </div>
+  }
   @if (suggestion(); as sg) {
     <div class="ai">
       <strong class="st-ai"
@@ -45,7 +59,7 @@
       </button>
     </div>
   }
-  @if (view.previous && !view.previous.sameInstaller && view.previous.hasChoices) {
+  @if (view.previous && !view.previous.sameInstaller && !view.previous.repeatable && view.previous.hasChoices) {
     <div class="note muted">
       The previous choices come from {{ sourceLabel(view.previous.source)
       }}{{ view.previous.confidence !== null ? ' (' + pct(view.previous.confidence) + ' certain)' : '' }}

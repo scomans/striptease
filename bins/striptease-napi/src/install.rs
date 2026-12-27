@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use striptease_core::fsutil::write_atomic;
 use striptease_core::{EntryState, ModEntry};
 use striptease_fomod::{
-    Choices, Context, FileState, ModuleConfig, Record, RecordSource, evaluate, review,
+    Choices, Context, FileState, ModuleConfig, Record, RecordSource, evaluate, repeatable, review,
 };
 use striptease_index::LoadedProfile;
 use striptease_installer::download::{
@@ -704,6 +704,7 @@ pub fn fomod_open(handle: u32, file: String, mod_name: Option<String>) -> AsyncT
                 "source": r.source,
                 "confidence": r.confidence,
                 "sameInstaller": !r.config_hash.is_empty() && r.config_hash == cfg.hash,
+                "repeatable": repeatable(cfg, r, &ctx),
                 "hasChoices": r.has_choices(),
                 "marks": marks,
                 "none": r.chose_none(cfg),

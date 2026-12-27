@@ -20,7 +20,8 @@ h2 {
 .note {
   font-size: var(--st-font-size-small);
 }
-.ai {
+.ai,
+.repeat {
   display: flex;
   align-items: center;
   gap: var(--st-space-2);
@@ -28,6 +29,9 @@ h2 {
   border-radius: 6px;
   background: color-mix(in srgb, var(--st-color-accent) 14%, transparent);
   font-size: var(--st-font-size-small);
+}
+.repeat {
+  background: color-mix(in srgb, var(--st-color-success) 14%, transparent);
 }
 .type.ai-tag {
   color: var(--st-color-accent);

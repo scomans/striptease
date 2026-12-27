@@ -850,6 +850,8 @@ export interface FomodView {
     source: FomodRecordSource;
     confidence: number | null;
     sameInstaller: boolean;
+    /** Every step, group and option is offered as it was then: the choices can be installed again as they are. */
+    repeatable: boolean;
     hasChoices: boolean;
     marks: [number, number, number, number][];
     /** Groups where nothing was chosen: [step, group]. */
@@ -891,6 +893,8 @@ export interface FomodRecord {
   module: string;
   version: string;
   configHash: string;
+  /** Hash of what the installer offered (empty: unknown). */
+  offer: string;
   archive: string;
   confidence: number | null;
   steps: { name: string; groups: { name: string; chosen: string[] }[] }[];

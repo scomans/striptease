@@ -451,6 +451,9 @@ async function main() {
   await native.installArchive(s.handle, { file: 'Skeleton-3.zip', name: 'Skeleton', mode: 'replace', wizard: wiz.id, choices: [] });
   edited(s.handle, null);
   check('installed another way, it is no longer open', (await open()).length === 0, await open());
+  const again = (await native.fomodOpen(s.handle, 'Skeleton-3.zip', 'Skeleton')) as FomodView;
+  check('the same installer can repeat its choices', again.previous?.repeatable === true, again.previous);
+  native.fomodClose(again.id);
   rmSync(join(skeleton, 'Extra.txt'));
   writeFileSync(join(downloads, 'Skeleton-1.zip'), fomodZip('v1', false));
   writeFileSync(join(skeleton, 'Body.txt'), 'B, v1');

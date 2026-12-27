@@ -6,6 +6,7 @@ pub mod config;
 pub mod eval;
 pub mod reconstruct;
 pub mod record;
+pub mod repeat;
 pub mod review;
 pub mod xml;
 
@@ -22,6 +23,7 @@ pub use eval::{
 };
 pub use reconstruct::{Installed, InstalledFile, Reconstruction, reconstruct};
 pub use record::{Record, RecordGroup, RecordSource, RecordStep};
+pub use repeat::repeatable;
 pub use review::{ReviewItem, ReviewKind, review};
 
 #[derive(Debug, thiserror::Error)]
