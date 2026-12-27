@@ -215,7 +215,7 @@ export class DownloadsPanel {
     return [
       {
         id: 'install',
-        label: `Install${many}`,
+        label: `${this.allInstalled(m.files) ? 'Reinstall' : 'Install'}${many}`,
         group: group('install'),
         disabled: this.readOnly(),
         run: () => this.actions().install(m.files),
@@ -254,6 +254,12 @@ export class DownloadsPanel {
       },
       { id: 'delete', label: `Delete to trash${many}…`, group: group('delete'), danger: true, run: () => void this.remove(m.files) },
     ];
+  }
+
+  /** A mod of this profile came from each of these files (MO2's installed mark also stays on deleted mods). */
+  private allInstalled(files: string[]): boolean {
+    const installed = new Set(this.rows().flatMap((d) => (d.installedAs ? [d.file] : [])));
+    return files.every((f) => installed.has(f));
   }
 
   async toggleTag(files: string[], t: DownloadTag, on: boolean) {
