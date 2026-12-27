@@ -13,7 +13,7 @@ use napi_derive::napi;
 use serde_json::{Value, json};
 use striptease_analysis::striptease_loot::{LootPlugin, Severity};
 use striptease_analysis::{AnalysisOptions, ProfileAnalysis};
-use striptease_core::EntryState;
+use striptease_core::{EntryState, version};
 use striptease_knowledge::{Annotation, Knowledge};
 use striptease_plugins::heatmap::Heatmap;
 
@@ -90,7 +90,7 @@ pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
             }
             match notes.annotation(&m.name) {
                 Some(a) if !a.summary.is_empty() => {
-                    if a.summary_for_version != m.meta.version {
+                    if version::plain(&a.summary_for_version) != m.meta.shown_version() {
                         f |= flag::SUMMARY_STALE;
                     }
                 }
@@ -449,7 +449,7 @@ fn sort_mods(s: &Session, visible: &mut Vec<u32>, key: &str, desc: bool) -> napi
                     let t = lower(format!("{tags} {cat}").trim());
                     K::Text(t.is_empty(), t)
                 }
-                "version" => K::Text(m.meta.version.is_empty(), lower(&m.meta.version)),
+                "version" => K::Text(m.meta.version.is_empty(), lower(m.meta.shown_version())),
                 "nexus" => K::Num(m.meta.mod_id.unwrap_or(i64::MAX)),
                 _ => K::Num(0),
             };
@@ -524,7 +524,7 @@ pub fn set_mod_summary(handle: u32, index: u32, text: String, by: String) -> nap
         .profile
         .mods
         .get(index as usize)
-        .map(|m| m.meta.version.clone())
+        .map(|m| m.meta.shown_version().to_string())
         .ok_or_else(|| err("index out of range"))?;
     let mut written = false;
     update_annotation(&s, index, |kb, name| {
@@ -596,7 +596,12 @@ pub fn mod_details(handle: u32, index: u32) -> napi::Result<Json> {
     let summary = Knowledge::open(&s.profile.instance.data_dir())
         .and_then(|kb| kb.mod_record(&m.name))
         .map_err(err)?
-        .summary;
+        .summary
+        .map(|mut x| {
+            // Older summaries were stored with MO2's scheme letter.
+            x.for_version = version::plain(&x.for_version).to_string();
+            x
+        });
 
     let conflicts = crate::mod_conflicts(handle, index)?;
     let peers = |v: &[crate::ConflictPeer]| {
@@ -690,8 +695,8 @@ pub fn mod_details(handle: u32, index: u32) -> napi::Result<Json> {
         "winning": m.winning,
         "losing": m.losing,
         "meta": {
-            "version": m.meta.version,
-            "newestVersion": m.meta.newest_version,
+            "version": m.meta.shown_version(),
+            "newestVersion": m.meta.shown_newest_version(),
             "nexusId": m.meta.mod_id,
             "url": m.meta.url,
             "installationFile": m.meta.installation_file,

@@ -625,7 +625,7 @@ fn compute_preview(
                 "mod": mod_name,
                 "modId": mod_id,
                 "fileId": file_id,
-                "from": m.meta.version,
+                "from": m.meta.shown_version(),
                 "to": version,
                 "risk": risk,
                 "reason": reason,

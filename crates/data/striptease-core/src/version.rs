@@ -5,6 +5,11 @@
 //! words case-insensitively. Missing trailing parts count as zero, so "1.0" equals
 //! "1.0.0". A trailing pre-release word (alpha, beta, rc, …) sorts before the release,
 //! any other trailing word ("1.0a", a hotfix letter) after it.
+//!
+//! MO2 puts a letter for its version scheme in front of some versions in `meta.ini`:
+//! `f` (decimal number, "f1.01"), `n` (numbers and letters, "n1.0a") and `d` (date,
+//! "d2024.5.1"). The letter is not part of the version. Nexus never sends it, so a
+//! decimal version on one side makes both sides compare as decimals: 1.5 > 1.45.
 
 use std::cmp::Ordering;
 
@@ -16,12 +21,42 @@ enum Part {
 
 const PRERELEASE: &[&str] = &["alpha", "beta", "rc", "pre", "preview", "dev", "test"];
 
-fn parts(v: &str) -> Vec<Part> {
-    let v = v.trim();
-    let v = v
-        .strip_prefix(['v', 'V'])
+/// `v` without one of the letters `prefixes` directly in front of its first digit.
+fn strip_letter<'a>(v: &'a str, prefixes: &[char]) -> Option<&'a str> {
+    v.strip_prefix(prefixes)
         .filter(|r| r.starts_with(|c: char| c.is_ascii_digit()))
-        .unwrap_or(v);
+}
+
+/// The version as its author wrote it, without MO2's scheme letter ("f1.01" is "1.01").
+pub fn plain(v: &str) -> &str {
+    let v = v.trim();
+    strip_letter(v, &['f', 'n', 'd']).unwrap_or(v)
+}
+
+/// Integer and fraction digits of a plain decimal number such as "1.01" or "v2".
+fn decimal(v: &str) -> Option<(u64, &str)> {
+    let v = plain(v);
+    let v = strip_letter(v, &['v', 'V']).unwrap_or(v);
+    let (int, frac) = v.split_once('.').unwrap_or((v, ""));
+    if !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((int.parse().ok()?, frac.trim_end_matches('0')))
+}
+
+/// Compares as decimals if MO2 marked one side as such and both sides are decimals.
+fn compare_decimal(a: &str, b: &str) -> Option<Ordering> {
+    let marked = |v: &str| strip_letter(v.trim(), &['f']).is_some();
+    if !marked(a) && !marked(b) {
+        return None;
+    }
+    // Fractions without trailing zeros order like their digit strings.
+    Some(decimal(a)?.cmp(&decimal(b)?))
+}
+
+fn parts(v: &str) -> Vec<Part> {
+    let v = plain(v);
+    let v = strip_letter(v, &['v', 'V']).unwrap_or(v);
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut digits = false;
@@ -59,6 +94,9 @@ fn parts(v: &str) -> Vec<Part> {
 
 /// Compares two version strings; `None` if either has no parts at all.
 pub fn compare(a: &str, b: &str) -> Option<Ordering> {
+    if let Some(o) = compare_decimal(a, b) {
+        return Some(o);
+    }
     let (pa, pb) = (parts(a), parts(b));
     if pa.is_empty() || pb.is_empty() {
         return None;
@@ -139,6 +177,33 @@ mod tests {
             assert_eq!(compare(a, b), Some(want), "{a} vs {b}");
         }
         assert_eq!(compare("", "1"), None);
+    }
+
+    #[test]
+    fn mo2_scheme_letters_are_not_part_of_the_version() {
+        use Ordering::*;
+        let cases = [
+            ("f1.01", "1.01", Equal),
+            ("f1.01", "0.5", Greater),
+            ("f1.01", "1.1", Less),
+            ("f1.5", "1.45", Greater),
+            ("f1.5", "v1.50", Equal),
+            ("f1.0", "1", Equal),
+            // Not a decimal on the other side: compared part by part.
+            ("f1.5", "1.5.1", Less),
+            ("n1.0a", "1.0a", Equal),
+            ("n1.0a", "1.0b", Less),
+            ("d2024.5.1", "2024.5.1", Equal),
+            ("d2024.5.1", "2024.10.1", Less),
+        ];
+        for (a, b, want) in cases {
+            assert_eq!(compare(a, b), Some(want), "{a} vs {b}");
+            assert_eq!(compare(b, a), Some(want.reverse()), "{b} vs {a}");
+        }
+        assert!(!is_newer("1.01", "f1.01"));
+        assert_eq!(plain("f1.01"), "1.01");
+        assert_eq!(plain("final"), "final");
+        assert_eq!(plain("v1.0"), "v1.0");
     }
 
     #[test]

@@ -625,9 +625,7 @@ pub fn nexus_updates(handle: u32, all: bool) -> AsyncTask<Job<Json>> {
             for i in idx {
                 let m = &s.profile.mods[i];
                 let available = m.meta.update_available();
-                let ignored = !m.meta.newest_version.is_empty()
-                    && m.meta.newest_version == m.meta.ignored_version
-                    && striptease_core::version::is_newer(&m.meta.newest_version, &m.meta.version);
+                let ignored = m.meta.update_ignored();
                 if !all && !available {
                     continue;
                 }
@@ -685,8 +683,8 @@ pub fn nexus_updates(handle: u32, all: bool) -> AsyncTask<Job<Json>> {
                     "name": m.name,
                     "enabled": m.origin.is_some(),
                     "modId": id,
-                    "version": m.meta.version,
-                    "newestVersion": m.meta.newest_version,
+                    "version": m.meta.shown_version(),
+                    "newestVersion": m.meta.shown_newest_version(),
                     "updateAvailable": available,
                     "ignored": ignored,
                     "installedFiles": installed,
@@ -944,7 +942,7 @@ pub fn github_check_updates(handle: u32) -> AsyncTask<Job<Json>> {
                     if striptease_core::version::is_newer(&rel.version(), &m.meta.version) {
                         updates.push(json!({
                             "mod": m.name,
-                            "version": m.meta.version,
+                            "version": m.meta.shown_version(),
                             "newest": rel.version(),
                             "url": rel.html_url,
                         }));
@@ -1037,7 +1035,7 @@ pub fn nexus_fix_versions(handle: u32, indices: Vec<u32>) -> AsyncTask<Job<Json>
                 })
                 .filter(|v| !v.is_empty());
             match version {
-                Some(v) if v != m.meta.version => {
+                Some(v) if v != m.meta.shown_version() => {
                     write_mod_fields(
                         &s.profile.instance.mod_path(&name),
                         &ModNexusFields {
@@ -1046,7 +1044,7 @@ pub fn nexus_fix_versions(handle: u32, indices: Vec<u32>) -> AsyncTask<Job<Json>
                         },
                     )
                     .map_err(err)?;
-                    changed.push(json!({ "mod": name, "from": m.meta.version, "to": v }));
+                    changed.push(json!({ "mod": name, "from": m.meta.shown_version(), "to": v }));
                 }
                 Some(_) => {}
                 None => unknown.push(name),
@@ -1082,7 +1080,7 @@ pub fn nexus_endorse(handle: u32, index: u32, endorse: bool) -> AsyncTask<Job<St
             .ok_or_else(|| err("the mod has no Nexus id"))?;
         let name = m.name.clone();
         let status = client()?
-            .endorse(game, id, &m.meta.version, endorse)
+            .endorse(game, id, m.meta.shown_version(), endorse)
             .map_err(err)?;
         let v = endorsed_value(&status).or(if endorse { Some("1") } else { Some("3") });
         write_mod_fields(
@@ -1133,7 +1131,7 @@ pub fn nexus_endorse_id(handle: u32, mod_id: i64, endorse: bool) -> AsyncTask<Jo
         let version = names
             .first()
             .and_then(|n| s.profile.mods.iter().find(|m| &m.name == n))
-            .map(|m| m.meta.version.clone())
+            .map(|m| m.meta.shown_version().to_string())
             .filter(|v| !v.is_empty());
         let version = match version {
             Some(v) => v,

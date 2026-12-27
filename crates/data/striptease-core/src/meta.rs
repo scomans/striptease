@@ -9,6 +9,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::qtini::QtIni;
+use crate::version;
 
 /// Nexus mod/file pair from the `[installedFiles]` array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -127,8 +128,31 @@ impl ModMeta {
     /// True if Nexus reports a newer version that the user did not choose to ignore
     /// (compared as versions, see [`crate::version`]).
     pub fn update_available(&self) -> bool {
-        crate::version::is_newer(&self.newest_version, &self.version)
-            && self.newest_version != self.ignored_version
+        self.newer_on_nexus() && !self.newest_ignored()
+    }
+
+    /// True if Nexus reports a newer version, but the user chose to ignore it.
+    pub fn update_ignored(&self) -> bool {
+        self.newer_on_nexus() && self.newest_ignored()
+    }
+
+    fn newer_on_nexus(&self) -> bool {
+        version::is_newer(&self.newest_version, &self.version)
+    }
+
+    fn newest_ignored(&self) -> bool {
+        self.shown_newest_version() == version::plain(&self.ignored_version)
+    }
+
+    /// The installed version for people and for Nexus. `version` itself keeps MO2's
+    /// scheme letter ("f1.01"), which comparing needs.
+    pub fn shown_version(&self) -> &str {
+        version::plain(&self.version)
+    }
+
+    /// Like [`Self::shown_version`], for the newest version on Nexus.
+    pub fn shown_newest_version(&self) -> &str {
+        version::plain(&self.newest_version)
     }
 }
 
@@ -173,6 +197,18 @@ size=1
                 file_id: 581952
             }]
         );
+    }
+
+    #[test]
+    fn mo2_scheme_letter_is_no_update() {
+        let m = ModMeta::parse("[General]\nversion=f1.01\nnewestVersion=1.01\n");
+        assert!(!m.update_available());
+        assert_eq!(m.shown_version(), "1.01");
+
+        let m =
+            ModMeta::parse("[General]\nversion=f1.01\nnewestVersion=1.02\nignoredVersion=f1.02\n");
+        assert!(!m.update_available());
+        assert!(m.update_ignored());
     }
 
     #[test]

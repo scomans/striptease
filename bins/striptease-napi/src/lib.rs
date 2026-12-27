@@ -355,8 +355,8 @@ fn make_mod_rows(s: &Session, indices: &[u32]) -> napi::Result<Vec<ModRow>> {
                     EntryState::Unmanaged => ModState::Unmanaged,
                 },
                 separator: m.is_separator,
-                version: m.meta.version.clone(),
-                newest_version: m.meta.newest_version.clone(),
+                version: m.meta.shown_version().to_string(),
+                newest_version: m.meta.shown_newest_version().to_string(),
                 update_available: m.meta.update_available(),
                 nexus_id: m.meta.mod_id,
                 category: m

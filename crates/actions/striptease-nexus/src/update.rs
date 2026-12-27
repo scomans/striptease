@@ -267,7 +267,7 @@ pub fn hints(entries: &[(String, Vec<String>)]) -> Hints {
 }
 
 fn major(v: &str) -> Option<u64> {
-    v.trim()
+    version::plain(v)
         .trim_start_matches(['v', 'V'])
         .split(|c: char| !c.is_ascii_digit())
         .next()?

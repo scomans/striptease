@@ -1146,7 +1146,7 @@ pub fn mod_hover(handle: u32, index: u32) -> AsyncTask<Job<Json>> {
             "losing": m.losing,
             "overwrites": overwrites,
             "overwrittenBy": overwritten_by,
-            "version": m.meta.version,
+            "version": m.meta.shown_version(),
             "updateAvailable": m.meta.update_available(),
         });
         s.shared.cache_hover_card(&m.name, fp, v.clone());
