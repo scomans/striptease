@@ -3,7 +3,7 @@
 //! Versions are free text ("1.2.3", "v2.0", "1.0a", "2.1.0-beta", "1.6.1170"). They are
 //! split into number and word runs; separators are ignored. Numbers compare by value,
 //! words case-insensitively. Missing trailing parts count as zero, so "1.0" equals
-//! "1.0.0". A trailing pre-release word (alpha, beta, rc, …) sorts before the release,
+//! "1.0.0", and "1.5.0.0b" equals "1.5b". A trailing pre-release word (alpha, beta, rc, …) sorts before the release,
 //! any other trailing word ("1.0a", a hotfix letter) after it.
 //!
 //! MO2 puts a letter for its version scheme in front of some versions in `meta.ini`:
@@ -89,7 +89,23 @@ fn parts(v: &str) -> Vec<Part> {
         }
     }
     flush(&mut cur, digits, &mut out);
+    drop_padding(&mut out);
     out
+}
+
+/// Removes zeros that only fill up the version, at its end or in front of a word: "1.5",
+/// "1.5.0.0" and MO2's "1.5.0.0b" for "1.5b" then compare by what the author wrote.
+fn drop_padding(parts: &mut Vec<Part>) {
+    let mut padding = true;
+    for i in (1..parts.len()).rev() {
+        match parts[i] {
+            Part::Num(0) if padding => {
+                parts.remove(i);
+            }
+            Part::Num(_) => padding = false,
+            Part::Word(_) => padding = true,
+        }
+    }
 }
 
 /// Compares two version strings; `None` if either has no parts at all.
@@ -157,6 +173,26 @@ pub fn is_newer(newer: &str, current: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padding_zeros_do_not_count() {
+        // MO2 fills versions up to four numbers, also in front of a letter.
+        for (new, old) in [
+            ("1.5b", "1.5.0.0"),
+            ("1.4b", "1.4.0.0"),
+            ("1.5.0.0b", "1.5"),
+            ("1.5.1", "1.5.0.0b"),
+            ("1.5.0.1", "1.5b"),
+            ("1.0", "1.0.0.0-beta"),
+        ] {
+            assert_eq!(compare(new, old), Some(Ordering::Greater), "{new} > {old}");
+            assert!(is_newer(new, old) && !is_newer(old, new));
+        }
+        for (a, b) in [("1.5.0.0b", "1.5b"), ("1.0a", "1a"), ("0", "0.0.0")] {
+            assert_eq!(compare(a, b), Some(Ordering::Equal), "{a} = {b}");
+        }
+        assert_eq!(compare("1.0.1", "1.1"), Some(Ordering::Less));
+    }
 
     #[test]
     fn orders_common_schemes() {
