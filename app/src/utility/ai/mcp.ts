@@ -920,7 +920,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         'The FOMOD installer of an archive (an update, or a mod the user installs or reinstalls; `mod` is the ' +
         'name it is installed as) as the user would see it: steps, groups (kind: choose one, any, …) ' +
         'and options with descriptions, their type for this profile (Required, Recommended, NotUsable, … from the ' +
-        "installer's conditions on installed files), the installer's default and what was chosen last time. " +
+        "installer's conditions on installed files), the installer's default and what was chosen last time " +
+        '(maybe with other mods active: chosenLastTime false is no reason against an option that fits now). ' +
         'Steps can depend on earlier choices (shownByDefault is for the defaults).',
       inputSchema: { instanceDir, mod: z.string(), file: z.string().describe('archive in the downloads folder') },
     },
@@ -937,7 +938,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         '(step and group numbers from update_installer, option names exactly as listed) with a reason for every option: ' +
         "the picked ones in `options`, all others in `notChosen`. Base them on the installed mods and the user's setup " +
         'goals (instance_summary). One short sentence each; obvious ones too ("Lux is not installed"). When you pass ' +
-        'over a Recommended option or the default, say what speaks against it here. Groups you leave out keep the ' +
+        'over a Recommended option or the default, say what speaks against it in the current setup ' +
+        '(not just that it was not chosen last time). Groups you leave out keep the ' +
         "installer's default. Call it also when your choices equal last time's or the defaults: only stored choices " +
         'are marked as picked by you in the app. Returns what the installer makes of the choices; on warnings, or ' +
         'when `withoutReason` lists options, complete them and call again with all groups (a call replaces the last one).',

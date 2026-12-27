@@ -198,19 +198,25 @@ it is the same.
    come from the installed files), the default and what was chosen last time.
    When nothing was recorded for an installed mod, run \`save_installer_choices\` first: it
    works out what the installed version was made with, for this and later updates.
-3. Decide per group. Prefer what was chosen last time unless something changed; take
-   compatibility patches only for mods that are installed and active (\`search\`,
-   \`list_mods\`); follow the setup goals for looks, gameplay and performance options.
-   When the choice is pure taste and the goals do not settle it, ask with \`ask_user\`.
+3. Decide per group from the setup as it is now. Take options that fit it, above all
+   Recommended ones, and compatibility patches exactly for the mods that are installed and
+   active (\`search\`, \`list_mods\`). That an option was not chosen last time is no reason
+   against it: the mod it is for may not have been active then. Pass over a Recommended
+   option only for a reason that holds now (it conflicts, another option of the group fits
+   better, a setup goal). Follow the setup goals for looks, gameplay and performance
+   options. Last time's choice shows the user's taste: keep it where several options fit
+   equally well. When the choice is pure taste and neither the goals nor last time's choice
+   settle it, ask with \`ask_user\`.
 4. \`suggest_installer_choices\` for every installer you looked at, with every group
    (no options = none) and a short summary. The user wants to know for every option why
    you picked it or not: give the others in \`notChosen\`. One short sentence, also for
    obvious ones ("Lux is not installed"). Be specific where you pass over a Recommended
-   option or the default: name the mod, goal or earlier choice that decided it. Also when your
-   choices equal last time's, the defaults or what is installed already: the app shows
-   that you picked only when they are stored, otherwise it looks as if you did nothing. On
-   warnings (a step not shown, a group rule) or options listed in \`withoutReason\`,
-   complete the choices and call it again.
+   option or the default: name the mod or goal that decided it; "not chosen last time"
+   alone does not count. When you pick something the user did not choose last time, say what
+   speaks for it now. Store them also when your choices equal last time's, the defaults or
+   what is installed already: the app shows that you picked only when they are stored,
+   otherwise it looks as if you did nothing. On warnings (a step not shown, a group rule)
+   or options listed in \`withoutReason\`, complete the choices and call it again.
 5. Report per mod what you chose. Nothing is installed: the user opens the installer in
    the app (Changes page, Apply tab, the downloads, or where they started it), sees your choices
    preselected and installs.
