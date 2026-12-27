@@ -85,6 +85,8 @@ export class FomodWizardDialog {
     const step = steps[Math.min(this.pos(), steps.length - 1)];
     return step === undefined ? null : { step };
   });
+  /** Only changes when another step is shown (`current` is a new object after every evaluation). */
+  private readonly shownStep = computed(() => this.current()?.step);
   /** The option described beside the list, and where it is. */
   readonly shown = computed(() => {
     const h = this.hover();
@@ -116,6 +118,13 @@ export class FomodWizardDialog {
         const on = box.dataset['on'] === '1';
         if (box.checked !== on) box.checked = on;
       }
+    });
+    // Another step starts at its first group, and its entry in the step list is in view.
+    afterRenderEffect(() => {
+      this.shownStep();
+      const host = this.host.nativeElement;
+      host.querySelector('.groups')?.scrollTo({ top: 0 });
+      host.querySelector('.step.on')?.scrollIntoView({ block: 'nearest' });
     });
     // Stored suggestions announce themselves through the AI state's change counter. The AI
     // CLI may also be working on this installer without having been asked from here.

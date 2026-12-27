@@ -77,14 +77,22 @@
       <div class="st-banner">The installer's requirements are not met by this profile (missing or disabled files).</div>
     }
   }
-  <nav class="steps" aria-label="Steps">
-    @for (s of visibleSteps(); track s; let k = $index) {
-      <button type="button" class="step" [class.on]="k === pos()" (click)="pos.set(k)">
-        {{ view.steps[s]?.name || 'Step ' + (k + 1) }}
-      </button>
+  <div class="body" [class.with-steps]="visibleSteps().length > 1">
+    @if (visibleSteps().length > 1) {
+      <nav class="steps" aria-label="Steps">
+        @for (s of visibleSteps(); track s; let k = $index) {
+          <button
+            type="button"
+            class="step"
+            [class.on]="k === pos()"
+            [attr.aria-current]="k === pos() ? 'step' : null"
+            (click)="pos.set(k)"
+          >
+            {{ view.steps[s]?.name || 'Step ' + (k + 1) }}
+          </button>
+        }
+      </nav>
     }
-  </nav>
-  <div class="body">
     <div class="groups">
       @if (current(); as si) {
         @for (g of view.steps[si.step]?.groups ?? []; track gi; let gi = $index) {
@@ -198,6 +206,9 @@
       <button type="button" class="st-button" title="Store these choices for the mod without installing anything" (click)="finish(true)">
         Save choices only
       </button>
+    }
+    @if (visibleSteps().length > 1) {
+      <span class="muted count">Step {{ pos() + 1 }} of {{ visibleSteps().length }}</span>
     }
     <button type="button" class="st-button" [disabled]="pos() === 0" (click)="pos.set(pos() - 1)">Back</button>
     @if (pos() < visibleSteps().length - 1) {

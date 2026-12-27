@@ -1,5 +1,5 @@
 .wizard {
-  width: min(1100px, 94vw);
+  width: min(1280px, 94vw);
   height: min(760px, calc((100vh - var(--st-terminal-h, 0px)) * 0.92));
   max-height: none;
   overflow: hidden;
@@ -55,17 +55,30 @@ legend .ai-tag {
 .group .legend {
   margin-left: var(--st-space-2);
 }
+/* A column of its own: many steps scroll here instead of taking height from the options. */
 .steps {
   display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 2px;
+  overflow: auto;
+  padding-right: var(--st-space-2);
+  border-right: 1px solid var(--st-color-border);
 }
 .step {
   all: unset;
   cursor: pointer;
-  padding: 2px var(--st-space-2);
+  flex: none;
+  padding: var(--st-space-1) var(--st-space-2);
   border-radius: var(--st-radius);
   color: var(--st-color-fg-muted);
+  overflow-wrap: anywhere;
+}
+.step:hover {
+  background: var(--st-color-row-hover);
+}
+.step:focus-visible {
+  outline: 2px solid var(--st-color-focus);
+  outline-offset: -2px;
 }
 .step.on {
   background: var(--st-color-selection);
@@ -75,8 +88,12 @@ legend .ai-tag {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(320px, 1fr) minmax(280px, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--st-space-3);
+}
+.body.with-steps {
+  grid-template-columns: minmax(150px, 220px) minmax(0, 1.2fr) minmax(0, 1fr);
 }
 .groups {
   overflow: auto;
@@ -158,6 +175,9 @@ legend .ai-tag {
   white-space: pre-wrap;
   color: var(--st-color-fg-muted);
 }
+.count {
+  white-space: nowrap;
+}
 .small {
   font-size: var(--st-font-size-small);
 }
@@ -177,4 +197,22 @@ footer {
 .loading progress {
   width: 120px;
   accent-color: var(--st-color-accent);
+}
+/* No room for three columns: the description goes below the options. */
+@media (max-width: 900px) {
+  header {
+    flex-wrap: wrap;
+  }
+  .body.with-steps {
+    grid-template-columns: minmax(120px, 180px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .with-steps .steps {
+    grid-row: 1 / -1;
+  }
+  .with-steps .info {
+    border-left: 0;
+    border-top: 1px solid var(--st-color-border);
+    padding: var(--st-space-2) 0 0;
+  }
 }
