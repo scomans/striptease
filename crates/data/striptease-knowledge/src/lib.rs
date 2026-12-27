@@ -634,6 +634,7 @@ mod tests {
         let mut kb = Knowledge::open(&dir).unwrap();
         kb.import_json().unwrap();
         assert_eq!(marked(&kb), ["My settings"]);
+        drop(kb); // Windows cannot delete files that are still open.
         fs::remove_dir_all(dir).unwrap();
     }
 
