@@ -141,7 +141,10 @@ impl ModMeta {
     }
 
     fn newest_ignored(&self) -> bool {
+        // MO2 pads what it writes: Nexus's "1.2" is ignored as "1.2.0.0".
         self.shown_newest_version() == version::plain(&self.ignored_version)
+            || version::compare(&self.newest_version, &self.ignored_version)
+                == Some(std::cmp::Ordering::Equal)
     }
 
     /// The installed version for people and for Nexus. `version` itself keeps MO2's
@@ -209,6 +212,18 @@ size=1
             ModMeta::parse("[General]\nversion=f1.01\nnewestVersion=1.02\nignoredVersion=f1.02\n");
         assert!(!m.update_available());
         assert!(m.update_ignored());
+    }
+
+    #[test]
+    fn mo2_pads_the_ignored_version() {
+        let of = |newest: &str| {
+            ModMeta::parse(&format!(
+                "[General]\nversion=1.0.0.0\nnewestVersion={newest}\nignoredVersion=1.2.0.0\n"
+            ))
+        };
+        assert!(of("1.2").update_ignored());
+        assert!(!of("1.2").update_available());
+        assert!(of("1.3").update_available());
     }
 
     #[test]
