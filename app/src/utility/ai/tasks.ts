@@ -115,8 +115,8 @@ If no mods are named here, call \`take_mods_to_place\` once: it returns the mods
 the app and takes them off its list. Handle all of them in this run. A mod that is no
 longer installed is left out.
 
-1. \`instance_summary\` for the setup goals; \`list_mods\` to see the separators and
-   the order around where the mods sit now.
+1. \`instance_summary\` for the setup goals; \`list_separators\` for the user's
+   scheme; \`list_mods\` for the order around where the mods sit now.
 2. For each of these mods: \`mod_details\` (what it is, its plugins, notes, Nexus category)
    and \`file_conflicts\` (which installed mods share files with it).
 3. Check whether a new mod **replaces** an installed one or is **incompatible** with one:

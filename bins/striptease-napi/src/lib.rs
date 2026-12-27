@@ -417,6 +417,19 @@ pub fn query_mods(
     })
 }
 
+/// Every separator and mod group in priority order, whatever the session's filter and
+/// collapsed blocks (for MCP tools sharing a session with the UI).
+#[napi(catch_unwind)]
+pub fn separators(handle: u32) -> napi::Result<Vec<ModRow>> {
+    let s = session(handle)?;
+    let indices: Vec<u32> = (0u32..)
+        .zip(&s.profile.mods)
+        .filter(|(_, m)| m.is_separator)
+        .map(|(i, _)| i)
+        .collect();
+    make_mod_rows(&s, &indices)
+}
+
 /// Full-list index of a mod by name (exact, then case-insensitive).
 #[napi(catch_unwind)]
 pub fn mod_index(handle: u32, name: String) -> napi::Result<Option<u32>> {

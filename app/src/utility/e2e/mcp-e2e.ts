@@ -104,6 +104,7 @@ async function main() {
     'list_backups',
     'save_mod_summary',
     'take_mods_to_place',
+    'list_separators',
   ];
   check(
     'tools listed',
@@ -119,6 +120,22 @@ async function main() {
   check('mods to sort in taken together', JSON.stringify(taken?.['mods']) === '["First","Second"]', taken);
   const again = (await call('take_mods_to_place', {})).json;
   check('mods to sort in taken once', JSON.stringify(again?.['mods']) === '[]', again);
+
+  // ----- separators: all of them, and each mod names its own -------------------------------
+  type Separator = { name: string; priority: number };
+  const seps = ((await call('list_separators', {})).json?.['separators'] ?? []) as Separator[];
+  const sepsOnDisk = modlist(profileDir)
+    .filter((e) => e.name.endsWith('_separator'))
+    .map((e) => e.name.replace(/_separator$/, ''))
+    .reverse();
+  check('every separator is listed, in priority order', seps.map((s) => s.name).join('\n') === sepsOnDisk.join('\n'), seps);
+  const listedMods = ((await call('list_mods', { limit: 500 })).json?.['mods'] ?? []) as (Separator & { separator?: string })[];
+  check(
+    'mods name the separator they are under',
+    listedMods.some((m) => m.separator) === seps.some((s) => listedMods.some((m) => m.priority > s.priority)) &&
+      listedMods.every((m) => !m.separator || seps.some((s) => s.name === m.separator && s.priority < m.priority)),
+    listedMods.slice(0, 5),
+  );
 
   // ----- pick two neighbouring enabled mods and two active plugins ------------------------
   const before = modlist(profileDir);

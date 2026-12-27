@@ -126,7 +126,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     {
       title: 'List mods',
       description:
-        'Mods in priority order (separators left out), filtered by state flags (a mod matches if it has any of them) ' +
+        'Mods in priority order, each with the innermost separator it is under (`list_separators` lists the separators ' +
+        'themselves), filtered by state flags (a mod matches if it has any of them) ' +
         'and/or text (name, tags, notes, plugin names) and/or Nexus mod id (finds the installed copies of a Nexus ' +
         'mod, e.g. one a mod page links to). Returns the total and one page.',
       inputSchema: {
@@ -148,12 +149,17 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         const all = native.queryMods(s.handle, q ?? '', flags, 0, page.total).rows.filter((r) => r.nexusId === nexusId);
         page = { total: all.length, rows: all.slice(offset, offset + limit) };
       }
+      const separators = native.modSeparators(
+        s.handle,
+        page.rows.map((r) => r.name),
+      );
       return text({
         total: page.total,
         offset,
-        mods: page.rows.map((r) => ({
+        mods: page.rows.map((r, i) => ({
           priority: r.priority,
           name: r.name,
+          separator: separators[i] ?? undefined,
           nexusId: r.nexusId ?? undefined,
           state: r.state,
           version: r.version || undefined,
@@ -163,6 +169,32 @@ function buildServer(defaultInstance: string | undefined): McpServer {
           files: r.files,
           winning: r.winning || undefined,
           losing: r.losing || undefined,
+        })),
+      });
+    }),
+  );
+
+  server.registerTool(
+    'list_separators',
+    {
+      title: 'List separators',
+      description:
+        'All separators of the mod list in priority order: the structure the user sorts mods into. A separator holds ' +
+        'the mods after it up to the next one (a mod group, `group`, can end earlier); `level` > 0 means nested in ' +
+        'the closest separator before it with a lower level. `mods` and `enabled` count the whole block, nested separators included. The names work as ' +
+        '`intoSeparator`.',
+      inputSchema: { instanceDir, profile },
+    },
+    tool(async ({ instanceDir, profile }) => {
+      const s = await open(instanceDir, profile);
+      return text({
+        separators: native.separators(s.handle).map((r) => ({
+          priority: r.priority,
+          name: r.name.replace(/_separator$/, ''),
+          level: r.level,
+          group: r.group || undefined,
+          mods: r.blockMods,
+          enabled: r.blockEnabled,
         })),
       });
     }),

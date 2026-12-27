@@ -1318,6 +1318,12 @@ export declare function searchFiles(handle: number, query: string, limit: number
 export declare function selectProfile(dir: string, name: string): void
 
 /**
+ * Every separator and mod group in priority order, whatever the session's filter and
+ * collapsed blocks (for MCP tools sharing a session with the UI).
+ */
+export declare function separators(handle: number): Array<ModRow>
+
+/**
  * Exterior cells the active plugins touch, per worldspace, as JSON text (see
  * `striptease_plugins::heatmap::Heatmap`; without landscape heights, see
  * [`session_heatmap_heights`]). Text, not an object: a large profile has hundreds of
