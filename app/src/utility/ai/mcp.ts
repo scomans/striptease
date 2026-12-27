@@ -1101,7 +1101,10 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         'has broken SKSE DLLs that the update may fix. Use it to plan updates, then propose them with ' +
         'propose_change_set operations {op:"updateMod", mod, modId, fileId, version, risk, reason}. Updates always ' +
         "wait for the user's approval; FOMOD mods reuse their stored installer choices, or ask the user. `fomod` is " +
-        'only known for mods with a FOMOD record: without it the file can still have an installer.',
+        'only known for mods with a FOMOD record: without it the file can still have an installer. `patches` go on top ' +
+        'of the installed main file as their own mod: never use them in updateMod (it would replace the whole mod), ' +
+        'the user installs them on the Updates page. `similarFiles` only have a similar name and are often for ' +
+        'something else: propose one only when it clearly replaces the installed file.',
       inputSchema: {
         instanceDir,
         profile,
@@ -1136,6 +1139,12 @@ function buildServer(defaultInstance: string | undefined): McpServer {
             confidence: Math.round(c.confidence * 100) / 100,
             downloaded: m.downloaded.some((d) => d.fileId === c.file.fileId) || undefined,
           })),
+          patches: m.skipped.some((f) => f.why === 'patch')
+            ? m.skipped.filter((f) => f.why === 'patch').map(({ fileId, name, version }) => ({ fileId, name, version }))
+            : undefined,
+          similarFiles: m.skipped.some((f) => f.why === 'similarName')
+            ? m.skipped.filter((f) => f.why === 'similarName').map(({ fileId, name, version }) => ({ fileId, name, version }))
+            : undefined,
           changelog: m.changelog.slice(-5),
           filesKnown: m.filesKnown,
           checkedAt: m.checkedAt ? new Date(m.checkedAt * 1000).toISOString() : null,

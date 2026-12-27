@@ -305,7 +305,7 @@ fn reads_mod_files_changelogs_and_updates() {
     assert_eq!(info.endorsement.unwrap().endorse_status, "Undecided");
     let files = c.mod_files(GAME, 100, false).unwrap();
     assert_eq!(files.files.len(), 2);
-    let cands = striptease_nexus::update::candidates(&files, &[1], "1.0");
+    let cands = striptease_nexus::update::replacements(&files, &[1]).candidates;
     assert_eq!(cands[0].file.file_id, 2);
     let log = c.changelogs(GAME, 100).unwrap();
     let ex = striptease_nexus::update::changelog_between(&log, "1.0", "1.2");

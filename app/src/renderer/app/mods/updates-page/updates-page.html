@@ -25,7 +25,7 @@
   <button class="st-button st-ai" [disabled]="!mods().length" (click)="ws.runInTerminal({ task: 'update-mods' })">
     Plan with {{ ws.agentName() }}
   </button>
-  <button class="st-button primary" [disabled]="!selected().size || readOnly() || busy()" (click)="updateSelected()">
+  <button class="st-button primary" [disabled]="!selected().size || readOnly()" (click)="updateSelected()">
     Update {{ selected().size || '' }} selected
   </button>
 </div>
@@ -138,10 +138,22 @@
     <st-apply-progress [title]="o.title" [files]="o.files" [changeSet]="o.id" idleText="preparing…" />
   </div>
 }
+@if (updater.waiting(); as waiting) {
+  @if (waiting.length) {
+    <div class="st-card run">
+      <div class="run-head">
+        <strong>{{ waiting.length }} waiting</strong>
+        <span class="muted small">installed together when the current step is done; downloads run already</span>
+        <span class="st-spacer"></span>
+        <button class="st-button ghost" (click)="clearQueue()">Clear queue</button>
+      </div>
+    </div>
+  }
+}
 @if (run(); as r) {
   <div class="st-card run">
     @if (busy()) {
-      <st-apply-progress [title]="'Updating ' + r.mods.size + ' mod(s)'" [files]="runFiles()" idleText="preparing…" />
+      <st-apply-progress [title]="'Updating ' + runFiles().length + ' mod(s)'" [files]="runFiles()" idleText="preparing…" />
     } @else {
       <div class="run-head">
         <strong>Update finished</strong>
@@ -200,7 +212,7 @@
     <ng-template let-i>
       @let m = mods()[i];
       @if (m) {
-        <div class="cols" [class.ignored]="m.ignored" [class.open]="openMod() === m">
+        <div class="cols" [class.ignored]="m.ignored" [class.pending]="!!updater.state(m.name)" [class.open]="openMod() === m">
           <span class="c-check" [title]="blocked(m)" [class.blocked]="!!blocked(m)">
             <input
               type="checkbox"
@@ -239,29 +251,81 @@
             }
           </span>
           <span class="c-file">
-            @if (m.candidates.length) {
-              <select class="st-select" (change)="choose(m, $any($event.target).value)">
+            @if (m.candidates.length || m.skipped.length) {
+              <select
+                class="st-select"
+                [title]="noFile(m)"
+                [disabled]="!!updater.state(m.name)"
+                (change)="choose(m, $any($event.target).value)"
+              >
+                @if (!m.candidates.length) {
+                  <option value="" disabled [selected]="chosen(m) === null">
+                    {{ patches(m).length ? 'patch available, pick one…' : 'no matching file, pick one…' }}
+                  </option>
+                }
                 @for (c of m.candidates; track c.file.fileId) {
                   <option [value]="c.file.fileId" [selected]="c.file.fileId === chosen(m)">
                     {{ c.file.name }} {{ c.file.version || c.file.modVersion }} ({{ via(c.via) }}, {{ pct(c.confidence) }})
                   </option>
                 }
+                @if (patches(m).length) {
+                  <optgroup label="Patches: installed in addition to this mod">
+                    @for (s of patches(m); track s.fileId) {
+                      <option [value]="s.fileId" [selected]="s.fileId === chosen(m)">
+                        {{ s.name }} {{ s.version }} ({{ why(s.why) }})
+                      </option>
+                    }
+                  </optgroup>
+                }
+                @if (unmatched(m).length) {
+                  <optgroup label="Not matched: check before installing">
+                    @for (s of unmatched(m); track s.fileId) {
+                      <option [value]="s.fileId" [selected]="s.fileId === chosen(m)">
+                        {{ s.name }} {{ s.version }} ({{ why(s.why) }})
+                      </option>
+                    }
+                  </optgroup>
+                }
               </select>
             } @else if (!m.filesKnown) {
-              <span class="muted small" [title]="blocked(m)">file list not loaded</span>
+              <span class="muted small" [title]="noFile(m)">file list not loaded</span>
             } @else {
-              <span class="muted small" [title]="blocked(m)">no matching file</span>
+              <span class="muted small" [title]="noFile(m)">no matching file</span>
             }
           </span>
           <span class="c-act">
-            <button
-              class="st-button"
-              [disabled]="!!blocked(m) || readOnly() || busy()"
-              [title]="blocked(m) || 'Update this mod now to the file chosen in this row'"
-              (click)="updateOne(m)"
-            >
-              Update
-            </button>
+            @switch (updater.state(m.name)) {
+              @case ('waiting') {
+                <button class="st-button" title="Take this mod out of the queue" (click)="unqueue([m.name])">Queued ✕</button>
+              }
+              @case ('choices') {
+                <button class="st-button" disabled [title]="blocked(m)">Needs choices ↑</button>
+              }
+              @case ('installing') {
+                <button class="st-button" disabled>Installing…</button>
+              }
+              @case ('done') {
+                <button class="st-button" disabled [title]="blocked(m)">Updated ✓</button>
+              }
+              @case ('running') {
+                <button class="st-button" disabled>Updating…</button>
+              }
+              @default {
+                <button
+                  class="st-button"
+                  [disabled]="!!noFile(m) || readOnly()"
+                  [title]="
+                    noFile(m) ||
+                    (addition(m)
+                      ? 'Install the chosen file as its own mod behind this one'
+                      : 'Update this mod now to the file chosen in this row')
+                  "
+                  (click)="updateOne(m)"
+                >
+                  {{ addition(m) ? 'Install…' : 'Update' }}
+                </button>
+              }
+            }
             <button class="st-button ghost" title="Open on Nexus" (click)="openPage(m.url)">↗</button>
             <button class="st-button ghost" [title]="m.ignored ? 'Show this update again' : 'Ignore this version'" (click)="ignore(m)">
               {{ m.ignored ? 'Unignore' : 'Ignore' }}

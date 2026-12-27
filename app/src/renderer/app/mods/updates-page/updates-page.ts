@@ -5,10 +5,17 @@
 // hands the judgement to the AI CLI (/update-mods), which proposes a change set.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 
-import type { GithubCheckResult, ModUpdate, NexusIdCandidates, UpdateCheckResult, UpdateRisk } from '../../../../shared/backend-api';
+import type {
+  GithubCheckResult,
+  ModUpdate,
+  NexusIdCandidates,
+  SkippedFile,
+  UpdateCheckResult,
+  UpdateRisk,
+} from '../../../../shared/backend-api';
 import { Installer } from '../../downloads/installer';
 import { InstallerSuggestions } from '../../downloads/installer-suggestions';
-import { ModUpdates } from '../mod-updates';
+import { ModUpdates, isAddition } from '../mod-updates';
 import { SafeHtmlPipe } from '../../shell/safe-html';
 import { Nexus } from '../../downloads/nexus-service';
 import { Backend, Themes, Trpc } from '../../shell/services';
@@ -43,6 +50,29 @@ function loadFilter(): UpdateFilter {
 }
 
 const RISK_TEXT: Record<UpdateRisk, string> = { low: 'low risk', medium: 'check first', high: 'risky' };
+
+const STATE_TEXT: Record<NonNullable<ReturnType<ModUpdates['state']>>, string> = {
+  waiting: 'This mod waits for its update.',
+  running: 'This mod is being updated.',
+  choices: 'Downloaded, but its installer has questions: use "Install with choices…" at the top. Dismiss the results to start over.',
+  installing: 'This mod is being installed with your choices.',
+  done: 'This mod was updated. The row is free again once you dismiss the results at the top.',
+};
+
+const WHY_TEXT: Record<SkippedFile['why'], string> = {
+  installedUnknown: 'installed file unknown',
+  otherLinked: 'author linked another file',
+  otherKind: 'other file type, becomes its own mod',
+  otherName: 'different name',
+  notNewer: 'not newer',
+  similarName: 'similar name, may be for something else',
+  patch: 'patch for your version, becomes its own mod',
+};
+
+/** The files that belong to the update itself: replacements and patches. */
+function installable(m: ModUpdate): boolean {
+  return m.candidates.length > 0 || m.skipped.some((s) => s.why === 'patch');
+}
 
 @Component({
   selector: 'st-updates-page',
@@ -93,7 +123,7 @@ export class UpdatesPage {
     const files = (cs.preview?.updates ?? []).map((u) => ({ modId: u.modId, fileId: u.fileId, name: u.mod }));
     return { id: cs.id, title: `Applying #${cs.id}: ${cs.title}`, files };
   });
-  readonly runFiles = computed(() => [...(this.run()?.mods.entries() ?? [])].map(([name, m]) => ({ ...m, name })));
+  readonly runFiles = computed(() => this.updater.running().map((j) => ({ modId: j.op.modId, fileId: j.op.fileId, name: j.name })));
   readonly resultSummary = computed(() => {
     const r = this.results();
     const ok = r.filter((u) => !u.skipped && !u.needsChoices).length;
@@ -118,7 +148,7 @@ export class UpdatesPage {
         (f.showIgnored || !m.ignored) &&
         (!f.hideDisabled || m.enabled) &&
         (!f.risks.length || f.risks.includes(m.risk)) &&
-        (!f.updatable || m.candidates.length > 0),
+        (!f.updatable || installable(m)),
     );
   });
   /** Counts per filter chip (over the updates that are not ignored). */
@@ -128,7 +158,7 @@ export class UpdatesPage {
       low: live.filter((m) => m.risk === 'low').length,
       medium: live.filter((m) => m.risk === 'medium').length,
       high: live.filter((m) => m.risk === 'high').length,
-      updatable: live.filter((m) => m.candidates.length > 0).length,
+      updatable: live.filter(installable).length,
       disabled: live.filter((m) => !m.enabled).length,
       ignored: this.all().length - live.length,
     };
@@ -139,7 +169,7 @@ export class UpdatesPage {
   });
   readonly allSelected = computed(() => {
     const sel = this.selected();
-    const pickable = this.mods().filter((m) => this.chosen(m) !== null);
+    const pickable = this.mods().filter((m) => !this.blocked(m));
     return pickable.length > 0 && pickable.every((m) => sel.has(m.index));
   });
   readonly summary = computed(() => {
@@ -193,15 +223,23 @@ export class UpdatesPage {
       const r = await api.nexusUpdates(h, false);
       if (this.handle() !== h) return;
       this.ids.set(await api.nexusIdCandidates(h));
+      this.follow(r.mods);
       this.all.set(r.mods);
-      const keep = new Set(r.mods.map((m) => m.index));
-      this.selected.update((s) => new Set([...s].filter((i) => keep.has(i))));
       this.error.set('');
     } catch (e) {
       this.error.set(e instanceof Error ? e.message : String(e));
     } finally {
       this.loaded.set(true);
     }
+  }
+
+  /** Moves what is kept by list index to where the mods are in the new list (installs shift it). */
+  private follow(mods: ModUpdate[]) {
+    const now = new Map(mods.map((m) => [m.name, m.index]));
+    const moved = new Map(this.all().map((m) => [m.index, now.get(m.name)]));
+    this.selected.update((s) => new Set([...s].map((i) => moved.get(i)).filter((i) => i !== undefined)));
+    this.choice.update((c) => new Map([...c].flatMap(([i, f]) => (moved.get(i) === undefined ? [] : [[moved.get(i)!, f]]))));
+    this.open.update((i) => moved.get(i) ?? -1);
   }
 
   async check(force: boolean) {
@@ -268,19 +306,49 @@ export class UpdatesPage {
     this.selected.update((s) => new Set([...s].filter((i) => shown.has(i))));
   }
 
-  /** Why a row cannot be selected for updating ('' when it can). */
-  blocked(m: ModUpdate): string {
+  /** Why a row has no file to install ('' when it has one). */
+  noFile(m: ModUpdate): string {
     if (this.chosen(m) !== null) return '';
     if (!m.filesKnown) return 'The file list of this mod is not loaded yet. Run "Check for updates" (or "Check all") to fetch it.';
-    return 'No file on Nexus matches the installed one (no update link from the author, no file with the same name, no single main file). Pick the file on the Nexus page (↗) and install it by hand.';
+    if (this.patches(m).length) return 'The author has a patch for your version. Pick it to install it as its own mod behind this one.';
+    return (
+      'No file on Nexus matches the installed one (no update link from the author, no file with the same name, no single main file). ' +
+      (m.skipped.length ? 'Pick one of the other files in the list.' : 'Install it by hand from the Nexus page (↗).')
+    );
+  }
+
+  /** Why a row cannot be selected for updating ('' when it can). */
+  blocked(m: ModUpdate): string {
+    const state = this.updater.state(m.name);
+    if (state) return STATE_TEXT[state];
+    if (this.addition(m)) return 'The chosen file does not replace this mod: install it with the button in the row.';
+    return this.noFile(m);
+  }
+
+  patches(m: ModUpdate): SkippedFile[] {
+    return m.skipped.filter((s) => s.why === 'patch');
+  }
+
+  unmatched(m: ModUpdate): SkippedFile[] {
+    return m.skipped.filter((s) => s.why !== 'patch');
+  }
+
+  /** The chosen file, if it becomes its own mod instead of replacing this one. */
+  addition(m: ModUpdate): SkippedFile | null {
+    const id = this.chosen(m);
+    return m.skipped.find((s) => s.fileId === id && isAddition(s)) ?? null;
   }
 
   chosen(m: ModUpdate): number | null {
-    return this.choice().get(m.index) ?? m.candidates[0]?.file.fileId ?? null;
+    const id = this.choice().get(m.index);
+    // A choice from before a reload may name a file that is no longer listed.
+    const listed = m.candidates.some((c) => c.file.fileId === id) || m.skipped.some((s) => s.fileId === id);
+    return (listed ? id : m.candidates[0]?.file.fileId) ?? null;
   }
 
   choose(m: ModUpdate, fileId: string) {
     this.choice.update((c) => new Map(c).set(m.index, Number(fileId)));
+    if (this.addition(m)) this.toggle(m.index, false);
   }
 
   toggle(index: number, on: boolean) {
@@ -297,7 +365,7 @@ export class UpdatesPage {
       on
         ? new Set(
             this.mods()
-              .filter((m) => this.chosen(m) !== null)
+              .filter((m) => !this.blocked(m))
               .map((m) => m.index),
           )
         : new Set(),
@@ -306,6 +374,10 @@ export class UpdatesPage {
 
   riskText(r: UpdateRisk) {
     return RISK_TEXT[r];
+  }
+
+  why(w: SkippedFile['why']) {
+    return WHY_TEXT[w];
   }
 
   via(v: string) {
@@ -376,24 +448,29 @@ export class UpdatesPage {
     await this.load();
   }
 
-  /** Updates the selected mods as one change set (see `ModUpdates`). */
+  /** Updates the selected mods (see `ModUpdates`); the selection is free for the next ones. */
   async updateSelected() {
-    const sel = this.selected();
     const mods = this.all()
-      .filter((m) => sel.has(m.index))
+      .filter((m) => this.selected().has(m.index))
       .map((mod) => ({ mod, fileId: this.chosen(mod) }));
-    await this.updater.update(mods);
     this.selected.set(new Set());
+    await this.updater.update(mods);
   }
 
-  /** One click in a row: updates just this mod to the file chosen in its row. */
+  /** One click in a row: updates just this mod to the file chosen in its row, or adds that file. */
   async updateOne(m: ModUpdate) {
-    await this.updater.update([{ mod: m, fileId: this.chosen(m) }]);
-    this.selected.update((s) => {
-      const n = new Set(s);
-      n.delete(m.index);
-      return n;
-    });
+    this.toggle(m.index, false);
+    const addition = this.addition(m);
+    if (addition) await this.updater.installAddition(m, addition);
+    else await this.updater.update([{ mod: m, fileId: this.chosen(m) }]);
+  }
+
+  unqueue(names: string[]) {
+    void this.updater.unqueue(names);
+  }
+
+  clearQueue() {
+    this.unqueue(this.updater.waiting().map((j) => j.name));
   }
 
   dismissRun() {

@@ -33,7 +33,7 @@
     Downloads
   </button>
 </div>
-@if (installer.busy(); as b) {
+@if (installer.busy() || updater.status(); as b) {
   <div class="st-banner info">{{ b }}</div>
 }
 @if (installer.importOffer(); as offer) {

@@ -37,7 +37,8 @@
 .head-row.cols {
   height: auto;
 }
-.cols.ignored {
+.cols.ignored,
+.cols.pending > :not(.c-act) {
   opacity: 0.55;
 }
 .cols.open {

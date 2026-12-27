@@ -32,6 +32,7 @@ const archives: Record<string, Buffer> = {
   'DynDOLOD Resources SE-52897-9.zip': zip({ 'Meshes/LOD/x.nif': 'lod' }),
   'TestMod-1234-2-0.zip': zip({ 'TestMod.esp': 'v2 plugin', 'textures/new.dds': 'new' }),
   'Extra-1234-3.zip': zip({ 'Extra.esp': 'extra' }),
+  'LightPatch-555-7-1.zip': zip({ 'Light.esp': '7.1' }),
 };
 const files = [
   {
@@ -61,6 +62,15 @@ const files = [
     file_name: 'Extra-1234-3.zip',
     uploaded_timestamp: 3,
   },
+  {
+    file_id: 4,
+    name: 'Compatibility Patch',
+    version: '0.5',
+    category_id: 3,
+    category_name: 'OPTIONAL',
+    file_name: 'Patch-1234-0-5.zip',
+    uploaded_timestamp: 1,
+  },
 ];
 
 /** A tool resource (DynDOLOD Resources SE): an old and the current main file. */
@@ -84,7 +94,28 @@ const resourceFiles = [
     uploaded_timestamp: 2,
   },
 ];
-const allFiles = () => [...files, ...resourceFiles];
+/** A main file with a later patch on top of it (like Lux 7.0 and its "main plugin update" 7.1). */
+const luxFiles = [
+  {
+    file_id: 20,
+    name: 'Light (main)',
+    version: '7.0',
+    category_id: 1,
+    category_name: 'MAIN',
+    file_name: 'Light-555-7-0.zip',
+    uploaded_timestamp: 1,
+  },
+  {
+    file_id: 21,
+    name: 'Light (main plugin update)',
+    version: '7.1',
+    category_id: 2,
+    category_name: 'UPDATE',
+    file_name: 'LightPatch-555-7-1.zip',
+    uploaded_timestamp: 2,
+  },
+];
+const allFiles = () => [...files, ...resourceFiles, ...luxFiles];
 
 /** While set, the CDN holds its answers (a download that runs long enough to cancel). */
 let slowCdn = false;
@@ -150,6 +181,9 @@ const server = createServer((req, res) => {
     );
   if (req.method === 'POST' && url.pathname === `${g}/52897/endorse.json`) return send(200, { status: 'Endorsed', message: 'ok' }, rl);
   if (url.pathname === `${g}/52897/files.json`) return send(200, { files: resourceFiles, file_updates: [] }, rl);
+  if (url.pathname === `${g}/555/files.json`) return send(200, { files: luxFiles, file_updates: [] }, rl);
+  if (url.pathname === `${g}/555.json`)
+    return send(200, { mod_id: 555, name: 'Light', version: '7.1', category_id: 1, available: true, status: 'published' }, rl);
   if (url.pathname === `${g}/52897.json`)
     return send(
       200,
@@ -242,6 +276,17 @@ async function main() {
   const other = join(inst, 'mods', 'OtherMod');
   mkdirSync(other, { recursive: true });
   writeFileSync(join(other, 'meta.ini'), '[General]\ngameName=SkyrimSE\nmodid=1234\nversion=2.0\nrepository=Nexus\n');
+  // The current patch from the same page: its version is older than the page's, yet there
+  // is no update for it.
+  const patch = join(inst, 'mods', 'PatchMod');
+  mkdirSync(patch, { recursive: true });
+  const patchMeta = (newest: string) =>
+    writeFileSync(
+      join(patch, 'meta.ini'),
+      `[General]\ngameName=SkyrimSE\nmodid=1234\nversion=0.5\nnewestVersion=${newest}\nrepository=Nexus\n` +
+        '[installedFiles]\n1\\modid=1234\n1\\fileid=4\nsize=1\n',
+    );
+  patchMeta('');
   // Installed by another manager with option B: no installer choices are recorded.
   const skeleton = join(inst, 'mods', 'Skeleton');
   mkdirSync(skeleton, { recursive: true });
@@ -256,7 +301,7 @@ async function main() {
     writeFileSync(join(downloads, `Skeleton-${v}.zip`), fomodZip(`v${v}`, extra));
     writeFileSync(join(downloads, `Skeleton-${v}.zip.meta`), `[General]\ngameName=SkyrimSE\nmodID=77\nfileID=${v}\nversion=${v}.0\n`);
   }
-  writeFileSync(join(inst, 'profiles', 'Default', 'modlist.txt'), '+TestMod\n+OtherMod\n+Skeleton\n');
+  writeFileSync(join(inst, 'profiles', 'Default', 'modlist.txt'), '+TestMod\n+OtherMod\n+Skeleton\n+PatchMod\n');
   console.log(`instance: ${inst}`);
 
   initNexus();
@@ -280,12 +325,26 @@ async function main() {
     /newestVersion=2\.0/.test(meta) && /lastNexusQuery=/.test(meta) && /nexusCategory=42/.test(meta),
     meta,
   );
+  check('no update for a current patch', /newestVersion=0\.5/.test(readFileSync(join(patch, 'meta.ini'), 'utf8')), r.updatedMods);
+  // As an earlier check left it: corrected from the stored file list, without a query.
+  patchMeta('2.0');
+  await native.refreshSession(s.handle);
   const r2 = (await native.nexusCheckUpdates(s.handle, false)) as UpdateCheckResult;
   check('second check skips fresh mods', r2.checked === 0 && r2.skipped === 1, r2);
+  check(
+    'a stored false update is corrected',
+    /newestVersion=0\.5/.test(readFileSync(join(patch, 'meta.ini'), 'utf8')) && r2.updates === 1,
+    r2,
+  );
 
   const ups = (await native.nexusUpdates(s.handle, false)) as { mods: ModUpdate[] };
   const u = ups.mods[0];
   check('assessment: candidate via the author link', u?.candidates[0]?.file.fileId === 2 && u.candidates[0].via === 'chain', u?.candidates);
+  check(
+    'assessment: the rest of the files with a reason',
+    Array.isArray(u?.skipped) && u.skipped.every((f) => f.why && !u.installedFiles.includes(f.fileId) && f.fileId !== 2),
+    u?.skipped,
+  );
   check('assessment: changelog and hints', u?.changelog.length === 2 && u.hints.savegame && u.hints.skse && u.risk !== 'low', {
     changelog: u?.changelog,
     hints: u?.hints,
@@ -518,6 +577,40 @@ async function main() {
   const hidden = ((await native.downloadsList(s.handle)) as DownloadRow[]).find((d) => d.file === 'Extra-1234-3.zip');
   check('hide sets the removed flag', !!hidden?.removed);
   check('queue persisted in the config folder', readdirSync(process.env.STRIPTEASE_CONFIG_DIR!).includes('downloads-queue.json'));
+
+  // A patch for a main file: offered as an addition while it is missing, and once it is
+  // installed (as its own mod behind the main one) the main mod is up to date.
+  const light = join(inst, 'mods', 'Light');
+  mkdirSync(light, { recursive: true });
+  writeFileSync(join(light, 'Light.esp'), '7.0');
+  writeFileSync(
+    join(light, 'meta.ini'),
+    '[General]\ngameName=SkyrimSE\nmodid=555\nversion=7.0\nrepository=Nexus\n[installedFiles]\n1\\modid=555\n1\\fileid=20\nsize=1\n',
+  );
+  const modlist = join(inst, 'profiles', 'Default', 'modlist.txt');
+  writeFileSync(modlist, `${readFileSync(modlist, 'utf8').trimEnd()}\n+Light\n`);
+  const s3 = await openUiSession(inst);
+  await native.nexusMod(s3.handle, native.modIndex(s3.handle, 'Light')!, true);
+  const lightUpdate = async () =>
+    ((await native.nexusUpdates(s3.handle, false)) as { mods: ModUpdate[] }).mods.find((x) => x.name === 'Light');
+  const missing = await lightUpdate();
+  check('a missing patch is offered as an addition', !missing?.candidates.length && missing?.skipped[0]?.why === 'patch', missing);
+  const patchId = native.downloadAdd(s3.handle, 555, 21, 'patch');
+  const patchItem = () => (native.downloadQueue() as { items: QueueItem[] }).items.find((q) => q.id === patchId);
+  for (let i = 0; i < 40 && patchItem()?.status !== 'done'; i++) await new Promise((r) => setTimeout(r, 250));
+  await native.installArchive(s3.handle, {
+    file: patchItem()!.fileName,
+    name: 'Light patch',
+    mode: 'new',
+    enable: true,
+    target: native.modIndex(s3.handle, 'Light')! + 1,
+  });
+  await native.nexusSettleUpdates(s3.handle);
+  check('the patch lands behind its main mod', native.modIndex(s3.handle, 'Light patch') === native.modIndex(s3.handle, 'Light')! + 1);
+  check(
+    'with the patch installed the main mod is up to date',
+    !(await lightUpdate()) && readFileSync(join(light, 'Light.esp'), 'utf8') === '7.0',
+  );
 
   server.close();
   console.log(failed ? `${failed} check(s) failed` : 'all checks passed');

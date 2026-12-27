@@ -1046,6 +1046,17 @@ export interface UpdateCandidate {
   confidence: number;
 }
 
+/**
+ * A file of the mod page that was not matched, with the reason; the user can still pick it.
+ * `patch`: a newer update file that goes on top of the installed main file.
+ */
+export interface SkippedFile {
+  fileId: number;
+  name: string;
+  version: string;
+  why: 'installedUnknown' | 'otherLinked' | 'otherKind' | 'otherName' | 'notNewer' | 'similarName' | 'patch';
+}
+
 export interface UpdateHints {
   savegame: boolean;
   requirements: boolean;
@@ -1067,7 +1078,10 @@ export interface ModUpdate {
   installedFiles: number[];
   installedFile: NexusFile | null;
   installedFileRemoved: boolean;
+  /** Files that match the installed one, best first. */
   candidates: UpdateCandidate[];
+  /** The other current files of the mod page (without the installed ones), newest first. */
+  skipped: SkippedFile[];
   /** Changelog since the installed version, oldest first: [version, lines]. */
   changelog: [string, string[]][];
   hints: UpdateHints;
@@ -1563,6 +1577,8 @@ export type BackendApi = {
   updateApplyProgress(): { running: boolean; done: number; total: number; current: string };
   nexusUpdates(handle: number, all: boolean): Promise<{ game: string; mods: ModUpdate[] }>;
   nexusIgnoreUpdate(handle: number, indices: number[], ignore: boolean): Promise<number>;
+  /** Looks again which mods are up to date (after installing a patch), without a request. */
+  nexusSettleUpdates(handle: number): Promise<void>;
   /** Mods without a Nexus ID and those whose archive name gives one. */
   nexusIdCandidates(handle: number): NexusIdCandidates;
   /** Writes the Nexus ID read from the archive name into the mods' meta.ini; returns how many. */

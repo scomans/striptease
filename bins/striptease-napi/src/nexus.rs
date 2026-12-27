@@ -333,6 +333,81 @@ fn nexus_mods(s: &Session, game: &str) -> BTreeMap<i64, Vec<usize>> {
     out
 }
 
+/// The Nexus files installed in a mod that come from the mod page `id`.
+fn installed_files(m: &striptease_index::ModRow, id: i64) -> Vec<i64> {
+    m.meta
+        .installed_files
+        .iter()
+        .filter(|f| f.mod_id == id)
+        .map(|f| f.file_id)
+        .collect()
+}
+
+/// Nexus only has a version for the whole mod page. Where the stored file list shows that
+/// a mod is the newest of its kind, the newest version in `meta.ini` becomes the
+/// installed one; where that no longer holds, it becomes the page's again.
+fn settle_versions(handle: u32, game: &str) -> napi::Result<Arc<Session>> {
+    let first = session(handle)?;
+    let _guard = first.shared.serialize_edits()?;
+    let s = session(handle)?;
+    let groups = nexus_mods(&s, game);
+    let kb = Knowledge::open(&s.profile.instance.data_dir()).map_err(err)?;
+    let mut touched: Vec<&str> = Vec::new();
+    for c in kb.nexus_all(game).map_err(err)? {
+        let (Some(idx), Some(info)) = (groups.get(&c.mod_id), &c.info) else {
+            continue;
+        };
+        let page = info["version"].as_str().unwrap_or_default();
+        let outdated: Vec<_> = idx
+            .iter()
+            .map(|&i| &s.profile.mods[i])
+            .filter(|m| striptease_core::version::is_newer(page, &m.meta.version))
+            // Not a version from elsewhere (GitHub).
+            .filter(|m| [page, &m.meta.version].contains(&m.meta.newest_version.as_str()))
+            .collect();
+        if outdated.is_empty() || c.files_at < c.info_at {
+            continue;
+        }
+        let Some(files) = files_of(&c) else { continue };
+        let owned: Vec<i64> = idx
+            .iter()
+            .flat_map(|&i| installed_files(&s.profile.mods[i], c.mod_id))
+            .collect();
+        for m in outdated {
+            let own = installed_files(m, c.mod_id);
+            let newest = if update::is_newest(&files, &own, &m.meta.version, &owned) {
+                &m.meta.version
+            } else {
+                page
+            };
+            if newest == m.meta.newest_version {
+                continue;
+            }
+            let fields = ModNexusFields {
+                newest_version: Some(newest.to_string()),
+                ..Default::default()
+            };
+            if write_mod_fields(&s.profile.instance.mod_path(&m.name), &fields).is_ok() {
+                touched.push(&m.name);
+            }
+        }
+    }
+    if touched.is_empty() {
+        return Ok(s);
+    }
+    reload_meta(handle, &s, &touched)
+}
+
+/// Looks again which mods are up to date, from the stored Nexus data (no request): after
+/// installing a patch, its main mod no longer has an update.
+#[napi(ts_return_type = "Promise<void>")]
+pub fn nexus_settle_updates(handle: u32) -> AsyncTask<Job<()>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        settle_versions(handle, game_of(&s)?).map(|_| ())
+    })
+}
+
 fn fields_from(info: &ModInfo, at: i64) -> ModNexusFields {
     ModNexusFields {
         newest_version: (!info.version.is_empty()).then(|| info.version.clone()),
@@ -533,15 +608,13 @@ pub fn nexus_check_updates(handle: u32, force: bool) -> AsyncTask<Job<Json>> {
             let mut kb = Knowledge::open(&data_dir).map_err(err)?;
             kb.set_nexus_many(game, &kb_rows, t0).map_err(err)?;
         }
-        let s = session(handle)?;
-        let s = if touched.is_empty() {
-            s
-        } else {
+        if !touched.is_empty() {
             let names: Vec<&str> = touched.iter().map(String::as_str).collect();
             let _guard = s.shared.serialize_edits()?;
             let cur = session(handle)?;
-            reload_meta(handle, &cur, &names)?
-        };
+            reload_meta(handle, &cur, &names)?;
+        }
+        let s = settle_versions(handle, game)?;
         let updates: Vec<&str> = s
             .profile
             .mods
@@ -629,17 +702,14 @@ pub fn nexus_updates(handle: u32, all: bool) -> AsyncTask<Job<Json>> {
                 if !all && !available {
                     continue;
                 }
-                let installed: Vec<i64> = m
-                    .meta
-                    .installed_files
-                    .iter()
-                    .filter(|f| f.mod_id == id)
-                    .map(|f| f.file_id)
-                    .collect();
+                let installed = installed_files(m, id);
                 let files = cache.as_ref().and_then(files_of);
-                let cands = files
+                let update::Replacements {
+                    candidates: cands,
+                    skipped,
+                } = files
                     .as_ref()
-                    .map(|f| update::candidates(f, &installed, &m.meta.version))
+                    .map(|f| update::replacements(f, &installed))
                     .unwrap_or_default();
                 let log = cache.as_ref().map(changelog_of).unwrap_or_default();
                 let excerpt =
@@ -666,10 +736,12 @@ pub fn nexus_updates(handle: u32, all: bool) -> AsyncTask<Job<Json>> {
                 let info = cache.as_ref().and_then(|c| c.info.clone());
                 let downloaded: Vec<Value> = cands
                     .iter()
-                    .filter_map(|c| {
+                    .map(|c| c.file.file_id)
+                    .chain(skipped.iter().map(|x| x.file.file_id))
+                    .filter_map(|f| {
                         downloads
-                            .get(&(id, c.file.file_id))
-                            .map(|f| json!({ "fileId": c.file.file_id, "file": f }))
+                            .get(&(id, f))
+                            .map(|file| json!({ "fileId": f, "file": file }))
                     })
                     .collect();
                 let installed_file = files.as_ref().and_then(|f| {
@@ -691,6 +763,10 @@ pub fn nexus_updates(handle: u32, all: bool) -> AsyncTask<Job<Json>> {
                     "installedFile": installed_file,
                     "installedFileRemoved": files.as_ref().is_some_and(|f| installed.iter().any(|i| !f.files.iter().any(|x| x.file_id == *i && x.is_current()))),
                     "candidates": cands,
+                    "skipped": skipped.iter().map(|x| json!({
+                        "fileId": x.file.file_id, "name": x.file.name, "why": x.why,
+                        "version": if x.file.version.is_empty() { &x.file.mod_version } else { &x.file.version },
+                    })).collect::<Vec<_>>(),
                     "changelog": excerpt,
                     "hints": hints,
                     "risk": match risk { Risk::Low => "low", Risk::Medium => "medium", Risk::High => "high" },
@@ -761,9 +837,11 @@ pub fn nexus_mod(handle: u32, index: u32, refresh: bool) -> AsyncTask<Job<Json>>
             drop(kb);
             write_mod_fields(&s.profile.instance.mod_path(&name), &fields_from(&info, t))
                 .map_err(err)?;
-            let _guard = s.shared.serialize_edits()?;
+            let guard = s.shared.serialize_edits()?;
             let cur = session(handle)?;
             reload_meta(handle, &cur, &[name.as_str()])?;
+            drop(guard);
+            settle_versions(handle, game)?;
         }
         let kb = Knowledge::open(&data_dir).map_err(err)?;
         let cache = kb.nexus(game, id).map_err(err)?;

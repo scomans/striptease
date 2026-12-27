@@ -275,6 +275,7 @@ const api: BackendApi = {
   updateApplyProgress: () => native.updateApplyProgress(),
   nexusUpdates: async (h, all) => (await native.nexusUpdates(h, all)) as { game: string; mods: ModUpdate[] },
   nexusIgnoreUpdate: (h, indices, ignore) => native.nexusIgnoreUpdate(h, indices, ignore),
+  nexusSettleUpdates: (h) => native.nexusSettleUpdates(h),
   nexusIdCandidates: (h) => native.nexusIdCandidates(h) as NexusIdCandidates,
   githubModCount: (h) => native.githubModCount(h),
   githubCheckUpdates: async (h) => (await native.githubCheckUpdates(h)) as GithubCheckResult,

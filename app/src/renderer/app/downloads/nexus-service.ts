@@ -112,6 +112,22 @@ export class Nexus {
     }
   }
 
+  /** Resolves to the file name in the downloads folder once the queue item `id` is done. */
+  async downloaded(id: number): Promise<string> {
+    const api = await this.backend.ready;
+    for (;;) {
+      const item = (await api.downloadQueue()).items.find((q) => q.id === id);
+      if (item?.status === 'done') return item.fileName;
+      if (item?.status === 'waitingForNxm') {
+        throw new Error(`Without Nexus Premium, click "Mod Manager Download" on ${item.pageUrl} first, then install again.`);
+      }
+      if (!item || item.status === 'failed' || item.status === 'cancelled') {
+        throw new Error(`The download ${item?.status === 'cancelled' ? 'was cancelled' : `failed: ${item?.error ?? 'not found'}`}`);
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+
   async refresh(): Promise<void> {
     const api = await this.backend.ready;
     this.status.set(await api.nexusStatus());

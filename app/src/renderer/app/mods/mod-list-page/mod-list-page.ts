@@ -901,19 +901,13 @@ export class ModListPage implements AfterViewInit, MeasuredList {
   async updateMods(indices: number[]) {
     const want = indices.filter((i) => this.rowByIndex(i)?.updateAvailable);
     if (!want.length) return;
-    const names = want.map((i) => this.rowByIndex(i)?.name ?? '');
-    this.installer.busy.set(want.length === 1 ? `Updating ${names[0]}…` : `Updating ${want.length} mods…`);
-    let r: Awaited<ReturnType<ModUpdates['updateIndices']>> | undefined;
-    try {
-      r = await this.ws.edit(() => this.updater.updateIndices(this.session().handle, want));
-    } finally {
-      this.installer.busy.set('');
-    }
+    const r = await this.ws.edit(() => this.updater.updateIndices(this.session().handle, want));
     if (!r) return;
-    const problems = this.updater.error() || r.results.some((u) => u.skipped || u.needsChoices);
     if (r.notUpdatable.length)
       this.ws.editError.set(`No file on Nexus matches the installed one, update by hand on the Updates page: ${r.notUpdatable.join(', ')}`);
-    if (problems) void this.pages.go('updates');
+    // With more in the queue, the last one shows what needs attention.
+    if (this.updater.busy()) return;
+    if (this.updater.error() || this.updater.results().some((u) => u.skipped || u.needsChoices)) void this.pages.go('updates');
   }
 
   async openNexus(modId: number) {
@@ -1007,7 +1001,7 @@ export class ModListPage implements AfterViewInit, MeasuredList {
       e('rename', 'Rename…', () => this.rename(row), { disabled: ro || n !== 1, kbd: k('rename') }),
       e('reinstall', 'Reinstall…', () => this.reinstall(row), { disabled: ro || n !== 1, hidden: !mod }),
       e('update', `Update${u > 1 ? ` (${u})` : n === 1 ? ` to ${row.newestVersion}` : ''}`, () => this.updateMods(m.indices), {
-        disabled: ro || this.updater.busy(),
+        disabled: ro,
         hidden: !mod || !u,
         title: 'Download the newest file from Nexus and replace the mod (undoable)',
       }),

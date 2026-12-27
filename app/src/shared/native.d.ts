@@ -923,6 +923,12 @@ export declare function nexusSetDownloadOptions(cdn: string, parallel: number): 
 /** Checks a key with Nexus and stores it in the keyring (only when valid). */
 export declare function nexusSetKey(key: string): Promise<any>
 
+/**
+ * Looks again which mods are up to date, from the stored Nexus data (no request): after
+ * installing a patch, its main mod no longer has an update.
+ */
+export declare function nexusSettleUpdates(handle: number): Promise<void>
+
 export declare function nexusStatus(): any
 
 /**
