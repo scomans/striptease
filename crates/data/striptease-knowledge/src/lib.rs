@@ -101,6 +101,9 @@ pub struct ModRecord {
     pub fomod: Option<FomodChoice>,
     #[serde(default)]
     pub summary: Option<ModSummary>,
+    /// The user keeps their own configuration files in this mod.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub config_mod: bool,
 }
 
 const JSON_FORMAT: u32 = 2;
@@ -115,6 +118,8 @@ pub struct Annotation {
     /// Text of the summary, empty if there is none.
     pub summary: String,
     pub summary_for_version: String,
+    /// See [`ModRecord::config_mod`].
+    pub config_mod: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -225,7 +230,7 @@ impl Knowledge {
         let row = self
             .conn
             .query_row(
-                "SELECT id, archive_json, notes, fomod_json, summary_json FROM mods WHERE name = ?1",
+                "SELECT id, archive_json, notes, fomod_json, summary_json, config_mod FROM mods WHERE name = ?1",
                 [name],
                 |r| {
                     Ok((
@@ -234,11 +239,12 @@ impl Knowledge {
                         r.get::<_, String>(2)?,
                         r.get::<_, Option<String>>(3)?,
                         r.get::<_, Option<String>>(4)?,
+                        r.get::<_, bool>(5)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((id, archive, notes, fomod, summary)) = row else {
+        let Some((id, archive, notes, fomod, summary, config_mod)) = row else {
             return Ok(ModRecord {
                 format: JSON_FORMAT,
                 name: name.to_string(),
@@ -259,6 +265,7 @@ impl Knowledge {
             tags,
             fomod: fomod.map(|f| serde_json::from_str(&f)).transpose()?,
             summary: summary.map(|s| serde_json::from_str(&s)).transpose()?,
+            config_mod,
         })
     }
 
@@ -317,6 +324,16 @@ impl Knowledge {
             )?;
         }
         tx.commit()?;
+        self.export_mod(name)
+    }
+
+    /// Marks a mod as one the user keeps their own configuration files in.
+    pub fn set_config_mod(&mut self, name: &str, on: bool) -> Result<()> {
+        let id = self.mod_id(name)?;
+        self.conn.execute(
+            "UPDATE mods SET config_mod = ?2 WHERE id = ?1",
+            params![id, on],
+        )?;
         self.export_mod(name)
     }
 
@@ -389,12 +406,12 @@ impl Knowledge {
         self.export_mod(new)
     }
 
-    /// Notes and tags of every mod that has any, in one pass (for list filters and
-    /// search). Mods without notes and tags are left out.
+    /// Notes, tags, summary and config mark of every mod that has any, in one pass (for
+    /// list filters and search). Mods without are left out.
     pub fn annotations(&self) -> Result<Vec<Annotation>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT m.name, m.notes, t.tag, m.summary_json FROM mods m LEFT JOIN tags t ON t.mod_id = m.id
-             WHERE m.notes <> '' OR t.tag IS NOT NULL OR m.summary_json IS NOT NULL
+            "SELECT m.name, m.notes, t.tag, m.summary_json, m.config_mod FROM mods m LEFT JOIN tags t ON t.mod_id = m.id
+             WHERE m.notes <> '' OR t.tag IS NOT NULL OR m.summary_json IS NOT NULL OR m.config_mod
              ORDER BY m.name, t.tag",
         )?;
         let mut out: Vec<Annotation> = Vec::new();
@@ -404,10 +421,11 @@ impl Knowledge {
                 r.get::<_, String>(1)?,
                 r.get::<_, Option<String>>(2)?,
                 r.get::<_, Option<String>>(3)?,
+                r.get::<_, bool>(4)?,
             ))
         })?;
         for row in rows {
-            let (name, notes, tag, summary) = row?;
+            let (name, notes, tag, summary, config_mod) = row?;
             if out.last().is_none_or(|a| a.name != name) {
                 let summary: ModSummary = summary
                     .and_then(|s| serde_json::from_str(&s).ok())
@@ -418,6 +436,7 @@ impl Knowledge {
                     tags: Vec::new(),
                     summary: summary.text,
                     summary_for_version: summary.for_version,
+                    config_mod,
                 });
             }
             if let Some(tag) = tag {
@@ -519,7 +538,8 @@ impl Knowledge {
             && record.notes.is_empty()
             && record.tags.is_empty()
             && record.fomod.is_none()
-            && record.summary.is_none();
+            && record.summary.is_none()
+            && !record.config_mod;
         if empty {
             match fs::remove_file(&path) {
                 Ok(()) => {}
@@ -552,11 +572,11 @@ impl Knowledge {
         let tx = self.conn.transaction()?;
         for r in &records {
             tx.execute(
-                "INSERT INTO mods (name, created_at, notes, archive_json, fomod_json, summary_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                "INSERT INTO mods (name, created_at, notes, archive_json, fomod_json, summary_json, config_mod)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT(name) DO UPDATE SET notes = excluded.notes,
                      archive_json = excluded.archive_json, fomod_json = excluded.fomod_json,
-                     summary_json = excluded.summary_json",
+                     summary_json = excluded.summary_json, config_mod = excluded.config_mod",
                 params![
                     r.name,
                     now(),
@@ -564,6 +584,7 @@ impl Knowledge {
                     r.archive.as_ref().map(serde_json::to_string).transpose()?,
                     r.fomod.as_ref().map(serde_json::to_string).transpose()?,
                     r.summary.as_ref().map(serde_json::to_string).transpose()?,
+                    r.config_mod,
                 ],
             )?;
             for t in &r.tags {
@@ -589,6 +610,34 @@ mod tests {
     }
 
     #[test]
+    fn config_mark_follows_renames_and_recovers() {
+        let dir = tmp("config-mod");
+        let marked = |kb: &Knowledge| -> Vec<String> {
+            let all = kb.annotations().unwrap().into_iter();
+            all.filter(|a| a.config_mod).map(|a| a.name).collect()
+        };
+        {
+            let mut kb = Knowledge::open(&dir).unwrap();
+            kb.set_config_mod("Settings", true).unwrap();
+            kb.set_config_mod("Other", true).unwrap();
+            kb.set_config_mod("Other", false).unwrap();
+            assert!(!kb.json_path("Other").exists());
+            kb.rename_mod("Settings", "My settings").unwrap();
+            assert_eq!(marked(&kb), ["My settings"]);
+            assert!(kb.mod_record("My settings").unwrap().config_mod);
+        }
+        for e in fs::read_dir(&dir).unwrap().flatten() {
+            if e.path().is_file() {
+                fs::remove_file(e.path()).unwrap();
+            }
+        }
+        let mut kb = Knowledge::open(&dir).unwrap();
+        kb.import_json().unwrap();
+        assert_eq!(marked(&kb), ["My settings"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn stores_exports_and_recovers() {
         let dir = tmp("recover");
         {
@@ -607,6 +656,7 @@ mod tests {
                         tags: vec!["core".into(), "ui".into()],
                         summary: String::new(),
                         summary_for_version: String::new(),
+                        config_mod: false,
                     },
                     Annotation {
                         name: "Tagged".into(),
@@ -614,6 +664,7 @@ mod tests {
                         tags: vec!["x".into()],
                         summary: String::new(),
                         summary_for_version: String::new(),
+                        config_mod: false,
                     },
                 ]
             );

@@ -258,6 +258,7 @@ const api: BackendApi = {
   },
   addPlugins: async (h, names, place) => edited(h, (await addPlugins(h, names, place)) as AddPluginsResult),
   fomodRecord: (h, index) => native.fomodRecord(h, index) as FomodRecordInfo,
+  setConfigMods: async (h, indices, on) => native.setConfigMods(h, indices, on),
   setFomodMarker: (h, indices, on) => native.setFomodMarker(h, indices, on),
   fomodReconstruct: async (h, indices, force) => (await native.fomodReconstruct(h, indices, force)) as ReconstructResult[],
   fomodReview: async (h) => (await native.fomodReview(h)) as ReviewEntry[],

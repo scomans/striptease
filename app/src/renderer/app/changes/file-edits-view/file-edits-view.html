@@ -1,0 +1,17 @@
+<strong>Files</strong>
+@for (f of files(); track $index) {
+  <section>
+    <p class="head">
+      <span class="path">{{ f.path }}</span> <span class="muted">{{ target(f) }}</span>
+    </p>
+    <div class="diff" tabindex="0" role="group" [attr.aria-label]="'Changes in ' + f.path">
+      @for (l of f.diff; track $index) {
+        <div [class]="'line ' + l.kind">
+          <span class="no">{{ l.kind === 'gap' ? '' : l.line }}</span><span class="sign">{{ sign[l.kind] }}</span
+          ><span class="text">{{ l.text }}</span>
+        </div>
+      }
+    </div>
+  </section>
+}
+<p class="muted">Undo puts the earlier files back, except files that were changed again since.</p>

@@ -5,7 +5,8 @@
 //!   plugin lists as `(name, active)` pairs, the separator layout (MO2 Improved's
 //!   `[Plugins]` keys) and the LOOT user rules,
 //! - `files/`: copies of `modlist.txt`, `plugins.txt`, `loadorder.txt`,
-//!   `lockedorder.txt` and the profile's INI files.
+//!   `lockedorder.txt` and the profile's INI files,
+//! - `edited/`: mod files as they were before the change set edited them ([`Store::keep`]).
 //!
 //! Kinds: named backups (by the user), automatic snapshots before a change set is
 //! applied, automatic backups before a restore, and snapshots imported from MO2
@@ -400,6 +401,28 @@ impl Store {
             .snapshot_dir(&snap.profile, &snap.id)?
             .join("files")
             .join(name))
+    }
+
+    fn kept_path(&self, snap: &Snapshot, n: usize) -> Result<PathBuf> {
+        Ok(self
+            .snapshot_dir(&snap.profile, &snap.id)?
+            .join("edited")
+            .join(n.to_string()))
+    }
+
+    /// Keeps the contents of a file the change set is about to edit, as number `n`.
+    pub fn keep(&self, snap: &Snapshot, n: usize, contents: &[u8]) -> Result<()> {
+        let path = self.kept_path(snap, n)?;
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(io(dir))?;
+        }
+        write_atomic(&path, contents).map_err(io(&path))
+    }
+
+    /// What [`Store::keep`] stored as number `n`.
+    pub fn kept(&self, snap: &Snapshot, n: usize) -> Result<Vec<u8>> {
+        let path = self.kept_path(snap, n)?;
+        fs::read(&path).map_err(io(&path))
     }
 
     /// Changes name and note of an own snapshot.

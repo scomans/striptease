@@ -4,6 +4,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, li
 import type { ChangeSet } from '../../../../shared/backend-api';
 import { ApplyProgress } from '../apply-progress/apply-progress';
 import { opSummary, when } from '../change-text';
+import { FileEditsView } from '../file-edits-view/file-edits-view';
 import { ListDiffView } from '../list-diff-view/list-diff-view';
 import { Installer } from '../../downloads/installer';
 import { InstallerSuggestions } from '../../downloads/installer-suggestions';
@@ -26,7 +27,7 @@ const STATUS: Record<ChangeSet['status'], string> = {
 @Component({
   selector: 'st-change-set-card',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ListDiffView, ApplyProgress],
+  imports: [ListDiffView, FileEditsView, ApplyProgress],
   templateUrl: './change-set-card.html',
   styleUrl: './change-set-card.css',
 })

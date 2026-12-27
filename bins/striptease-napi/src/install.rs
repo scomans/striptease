@@ -230,14 +230,6 @@ impl FomodState {
     }
 }
 
-/// Recomputes the mod flags of the current snapshot (after a FOMOD marker changed).
-fn refresh_flags(handle: u32) -> napi::Result<u32> {
-    let s = session(handle)?;
-    analysis::compute_flags(&s)?;
-    let (text, flags) = s.filter.read().map_err(err)?.clone();
-    analysis::apply_mod_filter(&s, &text, flags)
-}
-
 fn set_fomod_name(s: &Session, name: &str, on: bool) -> napi::Result<()> {
     s.shared.mark_fomod(name, on)
 }
@@ -1036,7 +1028,7 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
             return Err(err(format!("there is no mod named '{title}'")));
         }
         remember(s, &mut kb, &name, r, &w.pkg)?;
-        refresh_flags(handle)?;
+        analysis::refresh_flags(&*session(handle)?)?;
         let s = session(handle)?;
         return Ok(InstallResult {
             edit: result(&s)?,
@@ -1276,7 +1268,7 @@ pub fn set_fomod_marker(handle: u32, indices: Vec<u32>, on: bool) -> AsyncTask<J
             }
             set_fomod_name(&s, &m.name, on)?;
         }
-        refresh_flags(handle)
+        analysis::refresh_flags(&*session(handle)?)
     })
 }
 
@@ -1327,7 +1319,7 @@ pub fn fomod_save_choices(
         let mut kb = Knowledge::open(&s.profile.instance.data_dir()).map_err(err)?;
         remember(&s, &mut kb, &mod_name, &r, &w.pkg)?;
         drop(kb);
-        refresh_flags(w.handle)?;
+        analysis::refresh_flags(&*session(w.handle)?)?;
         Ok(Json(json!({ "mod": mod_name, "status": "saved" })))
     })
 }
@@ -1422,7 +1414,7 @@ pub fn fomod_reconstruct(handle: u32, indices: Vec<u32>, force: bool) -> AsyncTa
             list.push(v);
         }
         drop(kb);
-        refresh_flags(handle)?;
+        analysis::refresh_flags(&*session(handle)?)?;
         Ok(Json(Value::Array(list)))
     })
 }
@@ -1617,7 +1609,7 @@ pub fn fomod_import(handle: u32, accept: bool) -> AsyncTask<Job<u32>> {
         let mut state = FomodState::load(&data_dir);
         state.import_offered = true;
         state.save(&data_dir)?;
-        refresh_flags(handle)?;
+        analysis::refresh_flags(&*session(handle)?)?;
         Ok(n)
     })
 }

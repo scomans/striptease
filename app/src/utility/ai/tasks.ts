@@ -319,8 +319,9 @@ reorder) as a change set only after asking.
 as for crashes (\`crash_log_summary\`). Otherwise look at the SKSE logs written last (their
 last lines and errors; read more with \`read_log\`) and at Papyrus: many stack dumps or
 overload warnings point at the scripts named most and their mods. When Papyrus was not
-logging in that session, say how to turn it on (Skyrim.ini, [Papyrus] bEnableLogging=1,
-bEnableTrace=1, bLoadDebugInformation=1) and to reproduce the freeze. Rank the suspects, say
+logging in that session, offer to turn it on (Skyrim.ini, [Papyrus] bEnableLogging=1,
+bEnableTrace=1, bLoadDebugInformation=1; an \`editFile\` operation when the profile has its
+own INI files, else say how) and ask to reproduce the freeze. Rank the suspects, say
 how sure you are, and suggest the next step (update, disable, reorder) as a change set only
 after asking.
 `,
@@ -391,6 +392,15 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   yet: take it back with \`withdraw_change_set\` and a short reason.
 - Never edit, move or delete files in this folder yourself (mods, profiles,
   \`ModOrganizer.ini\`, \`plugins.txt\`, \`modlist.txt\`, \`.striptease/\`).
+- Settings in configuration files (INI, JSON, TOML, …): find them with
+  \`list_config_files\`, read them with \`read_config_file\`, and change them with an
+  \`editFile\` operation in a change set, together with the other operations of the same
+  task. The user sees the diff and always approves it. Edit the copy the game loads. For a
+  file that came with a mod, use \`saveTo\`: an update of the mod would overwrite edits in
+  place. The user's own settings live in their \`configMods\` (\`instance_summary\`,
+  \`list_config_files\`): save there, with several in the one that has this file or files
+  like it, and ask when that is unclear. Without any, suggest a name for a new one. Change only settings you know the meaning of, from the comments in the file or the
+  mod's documentation.
 - Plugin order: prefer LOOT rules (\`propose_loot_rules\`, sorted by LOOT afterwards)
   over moving plugins by hand; LOOT keeps rules for later sorts. Check existing rules
   and the LOOT groups with \`loot_rules\`.

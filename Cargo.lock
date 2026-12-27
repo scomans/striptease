@@ -2828,6 +2828,7 @@ dependencies = [
 name = "striptease-changes"
 version = "0.0.1"
 dependencies = [
+ "encoding_rs 0.8.44",
  "serde",
  "serde_json",
  "striptease-core",

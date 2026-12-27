@@ -88,8 +88,9 @@ export function setAutonomy(dir: string, value: Autonomy): Autonomy {
 function autoApplicable(dir: string, cs: ChangeSet): boolean {
   const a = autonomy(dir);
   const p = cs.preview;
-  // Updates replace mod files: they always wait for the user (PLAN 4.6.9).
-  return a.level === 'small' && !!p && !p.error && p.size <= a.maxSize && !p.deactivates && !p.updates?.length;
+  // Updates replace mod files (PLAN 4.6.9) and edits change them: they always wait for the user.
+  const touchesFiles = !!p?.updates?.length || !!p?.files?.length;
+  return a.level === 'small' && !!p && !p.error && p.size <= a.maxSize && !p.deactivates && !touchesFiles;
 }
 
 // ----- change sets -------------------------------------------------------------------------

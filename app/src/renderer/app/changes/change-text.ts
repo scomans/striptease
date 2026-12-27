@@ -39,6 +39,8 @@ export function opSummary(op: ChangeOp): string {
       return 'Sort plugins with LOOT';
     case 'labelMods':
       return `Label ${names(op.items.map((i) => i.mod))}`;
+    case 'editFile':
+      return `${op.content === undefined ? 'Edit' : 'Create'} ${op.path}${op.mod ? ` of ${op.mod}` : ''}${op.saveTo ? ` in ${op.saveTo}` : ''}`;
     case 'updateMod':
       return `Update ${op.mod}${op.version ? ` to ${op.version}` : ''}${op.risk ? ` (risk ${op.risk})` : ''}`;
   }

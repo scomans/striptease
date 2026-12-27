@@ -272,6 +272,84 @@ pub(crate) fn edit_job(
     })
 }
 
+// ----- new and removed mods -------------------------------------------------------------------
+
+/// `meta.ini` of a mod that did not come from an archive.
+const EMPTY_META: &str = "[General]\r\nmodid=0\r\nversion=\r\nnewestVersion=\r\ncategory=0\r\ninstallationFile=\r\n\r\n[installedFiles]\r\nsize=0\r\n";
+
+/// Whether a mod named `title` can be created.
+pub(crate) fn check_new_mod(s: &Session, title: &str) -> napi::Result<()> {
+    striptease_core::profile::validate_name(title).map_err(err)?;
+    if title.ends_with("_separator") {
+        return Err(err("mod names must not end in _separator"));
+    }
+    let listed = |m: &striptease_index::ModRow| m.name.eq_ignore_ascii_case(title);
+    if s.profile.instance.mod_path(title).exists() || s.profile.mods.iter().any(listed) {
+        return Err(err(format!("a mod named '{title}' already exists")));
+    }
+    Ok(())
+}
+
+/// Creates the folder of a new, empty mod.
+pub(crate) fn new_mod_folder(s: &Session, title: &str) -> napi::Result<PathBuf> {
+    let dir = s.profile.instance.mod_path(title);
+    fs::create_dir_all(&dir).map_err(err)?;
+    fs::write(dir.join("meta.ini"), EMPTY_META).map_err(err)?;
+    Ok(dir)
+}
+
+/// Adds a new mod to the other profiles (disabled) and returns its entry for this one:
+/// enabled, for the end of the list (the highest priority).
+pub(crate) fn list_new_mod(s: &Session, title: &str) -> napi::Result<ModEntry> {
+    let entry = |state| ModEntry {
+        name: title.to_string(),
+        state,
+        is_separator: false,
+        priority: 0,
+    };
+    let inst = &s.profile.instance;
+    for p in inst.profiles().map_err(err)? {
+        if p == s.profile.profile {
+            continue;
+        }
+        let mut list = inst.mod_list(&p).map_err(err)?;
+        list.push(entry(EntryState::Disabled));
+        inst.write_mod_list(&p, &list).map_err(err)?;
+    }
+    Ok(entry(EntryState::Enabled))
+}
+
+/// Moves mods into the trash folder and takes them out of every profile.
+pub(crate) fn trash_mods(handle: u32, s: &Session, names: &[String]) -> napi::Result<Arc<Session>> {
+    let inst = &s.profile.instance;
+    let trash = inst.data_dir().join("trash").join("mods");
+    fs::create_dir_all(&trash).map_err(err)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    for name in names {
+        let src = inst.mod_path(name);
+        if src.exists() && fs::rename(&src, trash.join(format!("{name}-{stamp}"))).is_err() {
+            return Err(err(format!(
+                "could not move {} to the trash folder",
+                src.display()
+            )));
+        }
+        rename_in_other_profiles(s, name, None)?;
+    }
+    let removed: HashSet<String> = names.iter().cloned().collect();
+    s.shared.forget_mods(&removed)?;
+    save_pins(s);
+    let entries: Vec<ModEntry> = s
+        .profile
+        .entries()
+        .into_iter()
+        .filter(|e| !removed.contains(&e.name))
+        .collect();
+    commit(handle, s, entries, &[])
+}
+
 // ----- moving ---------------------------------------------------------------------------------
 
 /// Expands a selection to what moves: separators with their block, everything else
@@ -460,11 +538,7 @@ pub fn create_separator(
             0
         };
         fs::create_dir_all(&dir).map_err(err)?;
-        fs::write(
-            dir.join("meta.ini"),
-            "[General]\r\nmodid=0\r\nversion=\r\nnewestVersion=\r\ncategory=0\r\ninstallationFile=\r\n\r\n[installedFiles]\r\nsize=0\r\n",
-        )
-        .map_err(err)?;
+        fs::write(dir.join("meta.ini"), EMPTY_META).map_err(err)?;
         // Members in list order behind the new separator.
         let moved = expand(o, &sel);
         let member_entries: Vec<ModEntry> = moved.iter().map(|&i| entries[i].clone()).collect();
@@ -635,41 +709,13 @@ pub fn remove_mods(handle: u32, indices_: Vec<u32>) -> AsyncTask<Job<EditResult>
     edit_job(handle, move |s| {
         check_writable(s)?;
         let sel = indices(s, &indices_)?;
-        let inst = &s.profile.instance;
-        let trash = inst.data_dir().join("trash").join("mods");
-        fs::create_dir_all(&trash).map_err(err)?;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let mut removed: HashSet<String> = HashSet::new();
-        for &i in &sel {
-            let m = &s.profile.mods[i];
-            if m.state == EntryState::Unmanaged {
-                continue;
-            }
-            let src = inst.mod_path(&m.name);
-            if src.exists() {
-                let dst = trash.join(format!("{}-{stamp}", m.name));
-                if fs::rename(&src, &dst).is_err() {
-                    return Err(err(format!(
-                        "could not move {} to the trash folder",
-                        src.display()
-                    )));
-                }
-            }
-            rename_in_other_profiles(s, &m.name, None)?;
-            removed.insert(m.name.clone());
-        }
-        s.shared.forget_mods(&removed)?;
-        save_pins(s);
-        let entries: Vec<ModEntry> = s
-            .profile
-            .entries()
-            .into_iter()
-            .filter(|e| !removed.contains(&e.name))
+        let names: Vec<String> = sel
+            .iter()
+            .map(|&i| &s.profile.mods[i])
+            .filter(|m| m.state != EntryState::Unmanaged)
+            .map(|m| m.name.clone())
             .collect();
-        commit(handle, s, entries, &[])
+        trash_mods(handle, s, &names)
     })
 }
 

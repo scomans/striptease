@@ -43,7 +43,9 @@ pub mod flag {
     /// No category in `meta.ini` (separators never count).
     pub const NO_CATEGORY: u32 = 1 << 15;
     pub const NO_TAGS: u32 = 1 << 16;
-    pub const COUNT: usize = 17;
+    /// The user keeps their own configuration files in it.
+    pub const CONFIG_MOD: u32 = 1 << 17;
+    pub const COUNT: usize = 18;
 }
 
 /// Recomputes the flags of every mod (cheap: one pass over the mods).
@@ -95,6 +97,9 @@ pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
                     }
                 }
                 _ => f |= flag::NO_SUMMARY,
+            }
+            if notes.annotation(&m.name).is_some_and(|a| a.config_mod) {
+                f |= flag::CONFIG_MOD;
             }
             if m.meta.fomod_plus.is_some() || notes.has_fomod(&m.name) {
                 f |= flag::FOMOD;
@@ -483,28 +488,55 @@ pub(crate) fn update_annotation(
     index: u32,
     change: impl FnOnce(&mut Knowledge, &str) -> striptease_knowledge::Result<()>,
 ) -> napi::Result<()> {
-    let name = mod_name(s, index)?;
+    annotate(s, &mod_name(s, index)?, change)?;
+    refresh_flags(s).map(|_| ())
+}
+
+/// Changes the knowledge base record of a mod and what the session shows of it. The flags of
+/// the mod list are up to the caller.
+pub(crate) fn annotate(
+    s: &Session,
+    name: &str,
+    change: impl FnOnce(&mut Knowledge, &str) -> striptease_knowledge::Result<()>,
+) -> napi::Result<()> {
     let mut kb = Knowledge::open(&s.profile.instance.data_dir()).map_err(err)?;
-    change(&mut kb, &name).map_err(err)?;
-    let record = kb.mod_record(&name).map_err(err)?;
-    {
-        let summary = record.summary.unwrap_or_default();
-        let annotation = (!record.notes.is_empty()
-            || !record.tags.is_empty()
-            || !summary.text.is_empty())
+    change(&mut kb, name).map_err(err)?;
+    let record = kb.mod_record(name).map_err(err)?;
+    let summary = record.summary.unwrap_or_default();
+    let annotation = (!record.notes.is_empty()
+        || !record.tags.is_empty()
+        || !summary.text.is_empty()
+        || record.config_mod)
         .then(|| Annotation {
-            name: name.clone(),
+            name: name.to_string(),
             notes: record.notes,
             tags: record.tags,
             summary: summary.text,
             summary_for_version: summary.for_version,
+            config_mod: record.config_mod,
         });
-        s.shared.set_annotation(&name, annotation)?;
-    }
+    s.shared.set_annotation(name, annotation)
+}
+
+/// Recomputes the mod flags and applies the filter again. Returns the number of visible rows.
+pub(crate) fn refresh_flags(s: &Session) -> napi::Result<u32> {
     compute_flags(s)?;
     let (text, flags) = s.filter.read().map_err(err)?.clone();
-    apply_mod_filter(s, &text, flags)?;
-    Ok(())
+    apply_mod_filter(s, &text, flags)
+}
+
+/// Marks mods as config mods (or removes the mark): the user keeps their own configuration
+/// files there, so edits of the AI go there too. Returns the number of visible rows.
+#[napi(catch_unwind)]
+pub fn set_config_mods(handle: u32, indices: Vec<u32>, on: bool) -> napi::Result<u32> {
+    let s = session(handle)?;
+    for i in indices {
+        let m = s.profile.mods.get(i as usize);
+        if let Some(m) = m.filter(|m| !m.is_separator && m.state != EntryState::Unmanaged) {
+            annotate(&s, &m.name, |kb, name| kb.set_config_mod(name, on))?;
+        }
+    }
+    refresh_flags(&s)
 }
 
 /// Stores the notes of a mod in the knowledge base (`.striptease/`, never in MO2 files).

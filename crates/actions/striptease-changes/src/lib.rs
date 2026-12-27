@@ -10,6 +10,7 @@
 //! - [`snapshot`]: snapshots of a profile's list files, INIs, separator layout and LOOT
 //!   rules; named backups; MO2's own list backups, the per-session backups and MO2
 //!   Improved's snapshots as further sources.
+//! - [`textfile`]: edits of text files that keep encoding and line ends, and their diff.
 //!
 //! Applying operations to a live session lives in the napi crate, which owns the
 //! editing functions; this crate holds everything that can be tested without one.
@@ -18,6 +19,7 @@ pub mod lists;
 pub mod ops;
 pub mod rules;
 pub mod snapshot;
+pub mod textfile;
 
 pub use lists::{Item, ListDiff, Lists, Moved};
 pub use ops::{Anchor, Operation};

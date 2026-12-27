@@ -1,0 +1,60 @@
+:host {
+  display: block;
+}
+p {
+  margin: 0;
+}
+.head {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.head,
+.muted {
+  font-size: var(--st-font-size-small);
+}
+.path,
+.diff {
+  font-family: var(--st-font-mono, monospace);
+}
+.diff {
+  max-height: 360px;
+  margin-bottom: var(--st-space-2);
+  overflow: auto;
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+  font-size: var(--st-font-size-small);
+}
+.line {
+  display: flex;
+}
+.no {
+  flex: none;
+  width: 5ch;
+  padding-right: 1ch;
+  color: var(--st-color-fg-muted);
+  text-align: right;
+  user-select: none;
+}
+.sign {
+  flex: none;
+  width: 2ch;
+  user-select: none;
+}
+.text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.added {
+  background: color-mix(in srgb, var(--st-color-success) 18%, transparent);
+}
+.removed {
+  background: color-mix(in srgb, var(--st-color-danger) 18%, transparent);
+}
+.gap {
+  color: var(--st-color-fg-muted);
+}
+.head .muted {
+  margin-left: var(--st-space-2);
+}

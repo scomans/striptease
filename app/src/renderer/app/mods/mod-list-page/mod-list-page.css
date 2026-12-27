@@ -265,6 +265,9 @@
 .downloads {
   flex: none;
 }
+.badge.config {
+  color: var(--st-color-accent);
+}
 .badge.fomod {
   color: var(--st-color-info);
 }

@@ -13,6 +13,7 @@ pub mod categories;
 pub mod changes;
 pub mod data;
 pub mod edit;
+pub mod files;
 pub mod install;
 pub mod labels;
 pub mod manage;

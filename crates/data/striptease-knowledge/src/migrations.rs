@@ -69,6 +69,8 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE mods ADD COLUMN summary_json TEXT;",
     // 5: change sets can be revised while they wait for approval
     "ALTER TABLE change_sets ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;",
+    // 6: mods the user keeps their own configuration files in
+    "ALTER TABLE mods ADD COLUMN config_mod INTEGER NOT NULL DEFAULT 0;",
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

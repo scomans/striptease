@@ -24,6 +24,7 @@ import {
   type BackupInfo,
   type ChangeEntry,
   type ChangeSet,
+  type ConfigFile,
   type LogFileInfo,
   type LootResult,
   type McpInfo,
@@ -87,6 +88,10 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     };
   }
 
+  /** Mods the user marked for their own configuration files. */
+  const configMods = (handle: number) =>
+    native.queryMods(handle, '', ModFlag.ConfigMod, 0, 50).rows.map((r) => ({ name: r.name, priority: r.priority, state: r.state }));
+
   server.registerTool(
     'instance_summary',
     {
@@ -117,6 +122,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         loot: a.loot,
         overwriteMarkers: a.whiteouts,
         setupGoals: goals.setupGoals(s.instanceDir) || null,
+        configMods: configMods(s.handle),
       });
     }),
   );
@@ -515,6 +521,35 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         reason: z.string().min(1).describe('Why these labels, based on what the mods are (shown to the user)'),
       }),
       z.object({
+        op: z.literal('editFile'),
+        mod: z
+          .string()
+          .optional()
+          .describe(
+            'Mod the file is in, or "Overwrite" for the overwrite folder. Leave out for an INI file of the profile (Skyrim.ini, …)',
+          ),
+        path: z.string().describe('File as listed by list_config_files, e.g. "SKSE/Plugins/Foo.ini"'),
+        edits: z
+          .array(
+            z.object({
+              find: z.string().min(1).describe('Exact text from read_config_file that occurs only once; add lines around it if needed'),
+              replace: z.string(),
+            }),
+          )
+          .optional()
+          .describe('Changes to an existing file, applied in order. Keep each one small'),
+        content: z.string().optional().describe('Text of a new file, instead of edits. Give either mod or saveTo with it'),
+        saveTo: z
+          .string()
+          .optional()
+          .describe(
+            'Put the changed copy into this mod and leave the original alone, so an update of the original does not undo it: ' +
+              "one of the user's configMods (see list_config_files) if there are any. " +
+              'Created (enabled, highest priority, marked as config mod) if it does not exist; an existing one must win over `mod`',
+          ),
+        reason: z.string().min(1).describe('What the setting does and why it should change (shown to the user)'),
+      }),
+      z.object({
         op: z.literal('updateMod'),
         mod: z.string().describe('Installed mod (folder name) to update in place'),
         modId: z.number().int().positive().describe('Nexus mod id'),
@@ -559,6 +594,13 @@ function buildServer(defaultInstance: string | undefined): McpServer {
               mod: l.mod,
               categories: l.categories.after.join(', '),
               tags: l.tags.after.join(', '),
+            })),
+            files: p.files?.map((f) => ({
+              mod: f.mod ?? 'profile',
+              newMod: f.newMod || undefined,
+              path: f.path,
+              linesAdded: f.diff.filter((l) => l.kind === 'added').length,
+              linesRemoved: f.diff.filter((l) => l.kind === 'removed').length,
             })),
             warnings: p.warnings,
             error: p.error,
@@ -613,7 +655,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     {
       title: 'Propose a change set',
       description:
-        'Proposes changes to the mod list, plugin list or LOOT rules as one change set with a reason. Nothing changes ' +
+        'Proposes changes to the mod list, plugin list, LOOT rules or configuration files as one change set with a reason. ' +
+        'What belongs together goes into one set (enable a mod, place it and adjust its INI). Nothing changes ' +
         'until the user approves it in the app (unless the autonomy setting allows small sets); a snapshot is taken ' +
         'before applying, so it can be undone. Returns the preview (what moves, switches on/off, warnings such as ' +
         'missing masters). Mods are named as in the mod list, separators with or without "_separator". Positions are ' +
@@ -1375,6 +1418,58 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     tool(async ({ instanceDir, profile, formKey, plugins }) => {
       const s = await open(instanceDir, profile);
       return text(await native.recordDiff(s.handle, formKey, plugins ?? null));
+    }),
+  );
+
+  const configMod = z
+    .string()
+    .optional()
+    .describe('Mod name, or "Overwrite" for the overwrite folder. Leave out for the INI files of the profile');
+
+  server.registerTool(
+    'list_config_files',
+    {
+      title: 'Configuration files',
+      description:
+        'Text files with settings (INI, JSON, TOML, YAML, XML, CFG, TXT) of a mod, of the overwrite folder or of the ' +
+        'profile. usedFrom is the mod whose copy the game loads: edit that one. configMods are the mods the user keeps ' +
+        'their own settings in: changed files belong there (saveTo).',
+      inputSchema: {
+        instanceDir,
+        profile,
+        mod: configMod,
+        filter: z.string().default('').describe('Part of the path'),
+        limit: z.number().int().min(1).max(500).default(100),
+      },
+    },
+    tool(async ({ instanceDir, profile, mod, filter, limit }) => {
+      const s = await open(instanceDir, profile);
+      const needle = filter.toLowerCase();
+      const files = ((await native.configFiles(s.handle, mod)) as ConfigFile[]).filter((f) => f.path.toLowerCase().includes(needle));
+      return text({ total: files.length, files: files.slice(0, limit), configMods: configMods(s.handle) });
+    }),
+  );
+
+  server.registerTool(
+    'read_config_file',
+    {
+      title: 'Read a configuration file',
+      description:
+        'Lines of a configuration file (see list_config_files), exactly as editFile operations of propose_change_set match ' +
+        'them. Long files come in parts: go on with offset.',
+      inputSchema: {
+        instanceDir,
+        profile,
+        mod: configMod,
+        path: z.string(),
+        offset: z.number().int().min(0).default(0).describe('Lines to skip'),
+        limit: z.number().int().min(1).max(2000).default(500),
+      },
+    },
+    tool(async ({ instanceDir, profile, mod, path, offset, limit }) => {
+      const s = await open(instanceDir, profile);
+      const lines = (await native.readConfigFile(s.handle, mod, path)).split('\n');
+      return text({ totalLines: lines.length, offset, text: lines.slice(offset, offset + limit).join('\n') });
     }),
   );
 

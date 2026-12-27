@@ -65,6 +65,8 @@ export const ModFlag = {
   SummaryStale: 1 << 14,
   NoCategory: 1 << 15,
   NoTags: 1 << 16,
+  /** The user keeps their own configuration files in this mod. */
+  ConfigMod: 1 << 17,
 } as const;
 export type ModFlagName = keyof typeof ModFlag;
 
@@ -1138,6 +1140,18 @@ export type ChangeOp =
       items: { mod: string; categories?: string[]; primary?: string; tags?: string[] }[];
       reason: string;
     }
+  | {
+      op: 'editFile';
+      /** Mod the file is in; without it (and `saveTo`) an INI file of the profile. */
+      mod?: string;
+      path: string;
+      edits?: { find: string; replace: string }[];
+      /** Text of a new file (instead of `edits`). */
+      content?: string;
+      /** Mod that gets the changed copy (created if needed); the original stays. */
+      saveTo?: string;
+      reason: string;
+    }
   | { op: 'updateMod'; mod: string; modId: number; fileId: number; version?: string; risk?: UpdateRisk; reason?: string };
 
 /** A row of the new list near a moved entry. */
@@ -1198,6 +1212,8 @@ export interface ChangePreview {
   updates?: PreviewUpdate[];
   /** `labelMods` operations: categories and tags each mod gets (only changed mods). */
   labels?: PreviewLabel[];
+  /** `editFile` operations: the files and what changes in them. */
+  files?: PreviewFile[];
   computedAt: number;
   /** Set when a refresh could not compute the preview (e.g. a mod is gone). */
   error?: string;
@@ -1220,11 +1236,39 @@ export interface ChangeSet {
   decidedBy: string | null;
   error: string | null;
   /** Only on undo results. */
-  restore?: { missingMods: string[]; missingPlugins: string[] };
+  restore?: { missingMods: string[]; missingPlugins: string[]; filesLeft?: string[] };
   /** What applying did beyond the list (installed updates). */
   result?: { updates?: AppliedUpdate[]; labels?: { mod: string; categories: number[]; tags: string[] }[] } | null;
   /** Counts up when the AI changes the pending set (1: as first proposed). */
   revision: number;
+}
+
+export interface DiffLine {
+  /** `gap`: unchanged lines that are left out. */
+  kind: 'same' | 'removed' | 'added' | 'gap';
+  line: number;
+  text: string;
+}
+
+export interface PreviewFile {
+  /** Mod the file is written to; null for the profile. */
+  mod: string | null;
+  /** The mod does not exist yet. */
+  newMod: boolean;
+  path: string;
+  newFile: boolean;
+  /** Mod whose file the result is based on, when it is written to another one. */
+  copiedFrom: string | null;
+  /** Every changed line, with a few unchanged ones around. */
+  diff: DiffLine[];
+}
+
+/** A configuration file as `configFiles` lists it. */
+export interface ConfigFile {
+  path: string;
+  size: number;
+  /** Mod whose copy the game loads. */
+  usedFrom: string | null;
 }
 
 export interface PreviewLabel {
@@ -1558,6 +1602,8 @@ export type BackendApi = {
   /** Activates plugins of an installed mod; `place`: where LOOT sorts them (others stay). */
   addPlugins(handle: number, names: string[], place: boolean): Promise<AddPluginsResult>;
   fomodRecord(handle: number, index: number): FomodRecordInfo;
+  /** Marks mods as config mods or removes the mark; returns the number of visible rows. */
+  setConfigMods(handle: number, indices: number[], on: boolean): Promise<number>;
   setFomodMarker(handle: number, indices: number[], on: boolean): Promise<number>;
   fomodReconstruct(handle: number, indices: number[], force: boolean): Promise<ReconstructResult[]>;
   fomodReview(handle: number): Promise<ReviewEntry[]>;

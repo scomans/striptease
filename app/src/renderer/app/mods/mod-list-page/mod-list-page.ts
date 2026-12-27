@@ -123,6 +123,7 @@ const CHIPS: { flag: number; label: string }[] = [
   { flag: ModFlag.HasNotes, label: 'Notes' },
   { flag: ModFlag.HasTags, label: 'Tagged' },
   { flag: ModFlag.Fomod, label: 'FOMOD' },
+  { flag: ModFlag.ConfigMod, label: 'Config mods' },
   { flag: ModFlag.NoSummary, label: 'No summary' },
   { flag: ModFlag.SummaryStale, label: 'Old summary' },
   { flag: ModFlag.NoCategory, label: 'No category' },
@@ -935,8 +936,17 @@ export class ModListPage implements AfterViewInit, MeasuredList {
     }
   }
 
-  async setFomodMarker(indices: number[], on: boolean) {
-    const n = await this.ws.edit(async () => (await this.api()).setFomodMarker(this.session().handle, indices, on));
+  setFomodMarker(indices: number[], on: boolean) {
+    return this.mark((api, handle) => api.setFomodMarker(handle, indices, on));
+  }
+
+  setConfigMods(indices: number[], on: boolean) {
+    return this.mark((api, handle) => api.setConfigMods(handle, indices, on));
+  }
+
+  /** Changes a mark of mods; `set` returns the number of rows the filter shows then. */
+  private async mark(set: (api: Client<BackendApi>, handle: number) => Promise<number>) {
+    const n = await this.ws.edit(async () => set(await this.api(), this.session().handle));
     if (typeof n === 'number') {
       this.reset(n);
       void this.ws.refreshCounts();
@@ -974,6 +984,12 @@ export class ModListPage implements AfterViewInit, MeasuredList {
       e('disable', `Disable${many}`, () => this.setEnabled(m.indices, false), { disabled: ro }),
       e('info', 'Information…', () => this.openInfo(row), { kbd: k('info'), hidden: row.separator || n !== 1 }),
       e('categories', `Categories…${many}`, () => this.openCategories(m.indices), { disabled: ro, hidden: !mod && n === 1 }),
+      e(
+        'configMod',
+        `${this.has(row.flags, ModFlag.ConfigMod) ? 'Remove config mod mark' : 'Mark as config mod'}${many}`,
+        () => this.setConfigMods(m.indices, !this.has(row.flags, ModFlag.ConfigMod)),
+        { hidden: !mod, title: 'You keep your own configuration files in this mod: the AI puts changed settings there' },
+      ),
       e('move', 'Move to…', () => this.moveTo(m.indices), { disabled: ro || !this.canMove(), kbd: 'separator, group, priority' }),
       e('claudePlace', `Sort in with ${ai}${many}`, () => this.aiPlace(m.indices), {
         ai: true,

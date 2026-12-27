@@ -9,7 +9,7 @@
 //
 //   STRIPTEASE_CONFIG_DIR=/tmp/cfg STRIPTEASE_TEST_INSTANCE=/tmp/inst pnpm test:mcp
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -105,6 +105,8 @@ async function main() {
     'save_mod_summary',
     'take_mods_to_place',
     'list_separators',
+    'list_config_files',
+    'read_config_file',
   ];
   check(
     'tools listed',
@@ -468,6 +470,161 @@ async function main() {
     { before: metaBefore, after: existsSync(metaIni) ? readFileSync(metaIni, 'utf8') : null },
   );
   if (existsSync(join(dir, 'categories.dat.bak'))) rmSync(join(dir, 'categories.dat.bak'), { force: true });
+
+  // ----- 8. editFile: configuration files, together with list operations, undoable ---------------
+  const CONFIG = 'SKSE/Plugins/E2E.ini';
+  const OWN = 'E2E Settings';
+  const configOf = (mod: string) => join(dir, 'mods', mod, ...CONFIG.split('/'));
+  const original = '[Main]\r\n; Gr\u00f6\u00dfe\r\nfScale=1.0\r\nbEnabled=0\r\n';
+  mkdirSync(dirname(configOf(modA)), { recursive: true });
+  writeFileSync(configOf(modA), original, 'latin1');
+  const configText = (mod: string) => (existsSync(configOf(mod)) ? readFileSync(configOf(mod), 'latin1') : null);
+  const scale = (to: string) => ({ find: 'fScale=1.0', replace: `fScale=${to}` });
+  const proposeEdit = (...operations: Record<string, unknown>[]) =>
+    call('propose_change_set', { title: 'E2E: settings', reason: 'Test', operations });
+  const editA = (extra: Record<string, unknown>) => ({ op: 'editFile', mod: modA, path: CONFIG, reason: 'test', ...extra });
+  const approve = async (pid: number) => {
+    const [r] = await Promise.all([
+      call('apply_change_set', { id: pid, waitSeconds: 30 }),
+      decideWhenRequested(pid, () => changes.apply(dir, pid, 'user')),
+    ]);
+    return r;
+  };
+
+  const configs = await call('list_config_files', { mod: modA });
+  check('list_config_files finds the file', configs.text.includes(CONFIG), configs.text);
+  const readBack = await call('read_config_file', { mod: modA, path: CONFIG });
+  check('read_config_file decodes Windows-1252', String(readBack.json?.['text']).includes('; Gr\u00f6\u00dfe\nfScale=1.0'), readBack.text);
+  const outside = await call('read_config_file', { mod: modA, path: '../../ModOrganizer.ini' });
+  check('files outside the mod cannot be read', outside.isError, outside.text);
+  const noMatch = await proposeEdit(editA({ edits: [{ find: 'fOther=1', replace: 'fOther=2' }] }));
+  check('an edit that does not fit is an error', noMatch.isError && noMatch.text.includes('not in the file'), noMatch.text);
+
+  // One set: switch the mod's state and put its changed settings into a new mod.
+  const enabledBefore = modlist(profileDir).find((e) => e.name === modA)?.state === '+';
+  const listBefore = readFileSync(join(profileDir, 'modlist.txt'), 'utf8');
+  changes.setAutonomy(dir, { level: 'small', maxSize: 50 });
+  const combined = await proposeEdit(
+    { op: 'enableMods', mods: [modA], enabled: !enabledBefore },
+    editA({ saveTo: OWN, edits: [scale('2.5'), { find: 'bEnabled=0', replace: 'bEnabled=1\nbNew=1' }] }),
+  );
+  const combinedId = Number(combined.json?.['id']);
+  const combinedFiles = (await changes.get(dir, combinedId)).preview?.files ?? [];
+  check('edits are never applied without asking', combined.json?.['status'] === 'pending', combined.text);
+  changes.setAutonomy(dir, { level: 'propose', maxSize: 5 });
+  check(
+    'the preview has the diff and the new mod',
+    combinedFiles[0]?.newMod === true &&
+      combinedFiles[0].copiedFrom === modA &&
+      combinedFiles[0].diff
+        .filter((l) => l.kind === 'added')
+        .map((l) => l.text)
+        .join() === 'fScale=2.5,bEnabled=1,bNew=1',
+    combinedFiles,
+  );
+  check('nothing written before approval', configText(OWN) === null);
+  const combinedApplied = await approve(combinedId);
+  check('combined set applied', combinedApplied.json?.['status'] === 'applied', combinedApplied.text);
+  check(
+    'the copy has the edits, encoding and line ends stay',
+    configText(OWN) === original.replace('1.0', '2.5').replace('bEnabled=0', 'bEnabled=1\r\nbNew=1'),
+    configText(OWN),
+  );
+  check('the original is untouched', configText(modA) === original);
+  const listAfter = modlist(profileDir);
+  check(
+    'the mod state changed and the new mod is enabled on top',
+    (listAfter.find((e) => e.name === modA)?.state === '+') !== enabledBefore && listAfter[0]?.name === OWN && listAfter[0].state === '+',
+    listAfter.slice(0, 3),
+  );
+  const configModNames = async () =>
+    ((await call('instance_summary', {})).json?.['configMods'] as { name: string }[]).map((m) => m.name).join();
+  check('a mod made for settings is marked as config mod', (await configModNames()) === OWN, await configModNames());
+  const combinedUndo = await changes.undo(dir, combinedId, 'user');
+  check('undo of the combined set', combinedUndo.status === 'undone' && !combinedUndo.restore?.filesLeft?.length, combinedUndo.restore);
+  check('the new mod is gone', !existsSync(join(dir, 'mods', OWN)) && !modlist(profileDir).some((e) => e.name === OWN));
+  check('the mod list is as before', readFileSync(join(profileDir, 'modlist.txt'), 'utf8') === listBefore);
+
+  // In place, then undo.
+  const inPlace = Number((await proposeEdit(editA({ edits: [scale('3.0')] }))).json?.['id']);
+  await approve(inPlace);
+  check('edit in place', configText(modA) === original.replace('1.0', '3.0'), configText(modA));
+  await changes.undo(dir, inPlace, 'user');
+  check('undo restores the file byte for byte', configText(modA) === original, configText(modA));
+
+  // A config mod the user marked: the AI is told, and a set that ignores it warns.
+  const configMod = modlist(profileDir).find((e) => e.state === '+' && e.name !== modA)!.name;
+  native.setConfigMods(ui.handle, [native.modIndex(ui.handle, configMod)!], true);
+  const configModsListed = (await call('list_config_files', { mod: modA })).json?.['configMods'] as { name: string }[];
+  check('list_config_files names the config mod', configModsListed.map((m) => m.name).join() === configMod, configModsListed);
+  const warningsFor = async (extra: Record<string, unknown>) => {
+    const r = await proposeEdit(editA({ edits: [scale('3.0')], ...extra }));
+    await changes.withdraw(dir, Number(r.json?.['id']), 'ai', 'test');
+    return ((r.json?.['preview'] as { warnings?: string[] })?.warnings ?? []).filter((w) => w.includes('config mod'));
+  };
+  check('an edit beside the config mod warns', (await warningsFor({})).length === 1);
+  check('an edit in the config mod does not', (await warningsFor({ saveTo: configMod })).length === 0);
+  native.setConfigMods(ui.handle, [native.modIndex(ui.handle, configMod)!], false);
+  check('the mark can be removed', (await configModNames()) === '');
+
+  // The user changes the file after applying: undo must not throw that away.
+  const touched = Number((await proposeEdit(editA({ edits: [scale('4.0')] }))).json?.['id']);
+  await approve(touched);
+  writeFileSync(configOf(modA), 'mine=1\r\n');
+  const touchedUndo = await changes.undo(dir, touched, 'user');
+  check(
+    'undo leaves a file alone that changed since',
+    configText(modA) === 'mine=1\r\n' && touchedUndo.restore?.filesLeft?.[0] === CONFIG,
+    touchedUndo.restore,
+  );
+  writeFileSync(configOf(modA), original, 'latin1');
+
+  // The second edit stops fitting between proposal and approval: the first is rolled back.
+  const other = join(dir, 'mods', modA, 'second.json');
+  writeFileSync(other, '{"a": 1}');
+  const breaks = Number(
+    (
+      await proposeEdit(
+        editA({ path: 'new.ini', content: 'x=1\n', mod: undefined, saveTo: OWN }),
+        editA({ path: 'second.json', edits: [{ find: '"a": 1', replace: '"a": 2' }] }),
+      )
+    ).json?.['id'],
+  );
+  writeFileSync(other, '{"b": 1}');
+  const broken = await approve(breaks);
+  check('a set whose edit no longer fits fails', broken.json?.['status'] === 'failed', broken.text);
+  check('and nothing of it stays', !existsSync(join(dir, 'mods', OWN)) && readFileSync(other, 'utf8') === '{"b": 1}');
+  rmSync(other);
+  rmSync(configOf(modA));
+
+  // Profile INIs: only when the profile has its own.
+  const settingsIni = join(profileDir, 'settings.ini');
+  const settingsBefore = existsSync(settingsIni) ? readFileSync(settingsIni) : null;
+  const skyrimIni = join(profileDir, 'Skyrim.ini');
+  const skyrimBefore = existsSync(skyrimIni) ? readFileSync(skyrimIni) : null;
+  const papyrus = {
+    op: 'editFile',
+    path: 'Skyrim.ini',
+    edits: [{ find: 'bEnableLogging=0', replace: 'bEnableLogging=1' }],
+    reason: 'test',
+  };
+  writeFileSync(skyrimIni, '[Papyrus]\r\nbEnableLogging=0\r\n');
+  writeFileSync(settingsIni, '[General]\r\nLocalSettings=false\r\n');
+  const shared = await proposeEdit(papyrus);
+  check('INIs of a profile without its own are refused', shared.isError && shared.text.includes('My Games'), shared.text);
+  writeFileSync(settingsIni, '[General]\r\nLocalSettings=true\r\n');
+  const ini = Number((await proposeEdit(papyrus)).json?.['id']);
+  await approve(ini);
+  check('profile INI edited', readFileSync(skyrimIni, 'utf8') === '[Papyrus]\r\nbEnableLogging=1\r\n');
+  await changes.undo(dir, ini, 'user');
+  check('profile INI restored', readFileSync(skyrimIni, 'utf8') === '[Papyrus]\r\nbEnableLogging=0\r\n');
+  for (const [file, before] of [
+    [settingsIni, settingsBefore],
+    [skyrimIni, skyrimBefore],
+  ] as const) {
+    if (before) writeFileSync(file, before);
+    else rmSync(file);
+  }
 
   const history = (await changes.list(dir, false, 20)) as ChangeSet[];
   report['history'] = history.map((c) => ({ id: c.id, status: c.status, title: c.title }));

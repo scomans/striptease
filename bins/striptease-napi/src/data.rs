@@ -1172,7 +1172,7 @@ pub(crate) fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, &'static str>
 type ModFilesCache = Option<(PathBuf, u64, Arc<Vec<(String, u64)>>)>;
 static MOD_FILES: LazyLock<Mutex<ModFilesCache>> = LazyLock::new(|| Mutex::new(None));
 
-fn walk_rel(root: &Path, dir: &Path, out: &mut Vec<(String, u64)>) {
+pub(crate) fn walk_rel(root: &Path, dir: &Path, out: &mut Vec<(String, u64)>) {
     let Ok(rd) = fs::read_dir(dir) else {
         return;
     };
@@ -1359,9 +1359,6 @@ pub fn mod_file_preview(
     })
 }
 
-/// Text files the mod info dialog may edit.
-const EDITABLE: &[&str] = &["ini", "txt", "json", "toml", "yaml", "yml", "xml", "cfg"];
-
 /// Saves a text file of a mod (INI editor of the mod info dialog). The file must exist.
 #[napi(ts_return_type = "Promise<void>")]
 pub fn write_mod_file(handle: u32, index: u32, path: String, text: String) -> AsyncTask<Job<()>> {
@@ -1370,7 +1367,7 @@ pub fn write_mod_file(handle: u32, index: u32, path: String, text: String) -> As
         check_writable(&s)?;
         let (dir, _) = mod_dir(&s, index)?;
         let p = safe_join(&dir, &path).map_err(err)?;
-        if !EDITABLE.contains(&ext(&path).as_str()) {
+        if !striptease_changes::textfile::is_config_path(&path) {
             return Err(err(
                 "only text files (INI, TXT, JSON, …) can be edited here",
             ));

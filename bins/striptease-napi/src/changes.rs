@@ -36,9 +36,9 @@ use striptease_knowledge::{ChangeStatus, Knowledge};
 use crate::analysis::analyze_now;
 use crate::edit::{check_writable, commit, move_entries};
 use crate::install::file_key;
-use crate::labels;
 use crate::manage::{OrderItem, normalize, plugin_order, write_plugins};
 use crate::{Job, Json, Session, err, session};
+use crate::{files, labels};
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -637,12 +637,15 @@ fn compute_preview(
     let planned_labels = labels::plan(&s, ops)?;
     warnings.extend(labels::unchanged(&planned_labels));
     let label_rows = labels::preview(&s, &planned_labels);
+    let edits = files::plan(&s, ops)?;
+    warnings.extend(files::warnings(&s, ops, &edits)?);
     let size = mod_diff.size()
         + plugin_diff.size()
         + rules_added.len()
         + rules_removed.len()
         + updates.len()
-        + label_rows.len();
+        + label_rows.len()
+        + edits.len();
     let deactivates = !mod_diff.disabled.is_empty() || !plugin_diff.disabled.is_empty();
     Ok(json!({
         "mods": mod_diff,
@@ -650,6 +653,7 @@ fn compute_preview(
         "rules": { "added": rules_added, "removed": rules_removed },
         "updates": updates,
         "labels": label_rows,
+        "files": files::preview(&edits),
         "layoutChanges": modsim.changed_layouts,
         "warnings": warnings,
         "size": size,
@@ -1125,6 +1129,55 @@ impl Drop for UpdateProgress {
     }
 }
 
+/// What applying did that the snapshot does not cover, recorded as it happens.
+#[derive(Default)]
+struct Done {
+    updates: Vec<Value>,
+    labels: Vec<Value>,
+    files: Vec<Value>,
+}
+
+impl Done {
+    fn is_empty(&self) -> bool {
+        self.updates.is_empty() && self.labels.is_empty() && self.files.is_empty()
+    }
+
+    fn to_result(&self) -> Value {
+        json!({ "updates": self.updates, "labels": self.labels, "files": self.files })
+    }
+
+    fn from_result(result: Option<&Value>) -> Self {
+        let list = |k: &str| {
+            result
+                .and_then(|r| r[k].as_array())
+                .cloned()
+                .unwrap_or_default()
+        };
+        Done {
+            updates: list("updates"),
+            labels: list("labels"),
+            files: list("files"),
+        }
+    }
+
+    /// Takes it back, last step first. Returns what was restored and what was left alone.
+    fn revert(&self, handle: u32, store: &Store, snap: &Snapshot) -> napi::Result<Reverted> {
+        let files_left = files::revert(handle, store, snap, &self.files)?;
+        let labels_gone = labels::revert(handle, &self.labels)?;
+        Ok(Reverted {
+            updates: crate::install::revert_updates(handle, &self.updates)?,
+            labels_gone,
+            files_left,
+        })
+    }
+}
+
+struct Reverted {
+    updates: Vec<String>,
+    labels_gone: Vec<String>,
+    files_left: Vec<String>,
+}
+
 /// Applies the operations to the session (see the module docs for the order).
 fn apply_ops(
     handle: u32,
@@ -1132,8 +1185,8 @@ fn apply_ops(
     actor: &str,
     id: i64,
     opts: &AnalysisOptions,
-    updates: &mut Vec<Value>,
-    labelled: &mut Vec<Value>,
+    snap: &Snapshot,
+    done: &mut Done,
 ) -> napi::Result<()> {
     // Updates first: the list operations and a LOOT sort then see the new files.
     let downloads = if ops.iter().any(|o| o.part() == Part::Update) {
@@ -1158,7 +1211,7 @@ fn apply_ops(
         }
         progress.current(mod_name);
         let Some(file) = downloads.get(&(*mod_id, *file_id)).cloned() else {
-            updates.push(json!({
+            done.updates.push(json!({
                 "mod": mod_name, "modId": mod_id, "fileId": file_id,
                 "skipped": "the file is not in the downloads folder",
             }));
@@ -1170,13 +1223,16 @@ fn apply_ops(
         r["modId"] = json!(mod_id);
         r["fileId"] = json!(file_id);
         r["file"] = json!(file);
-        updates.push(r);
+        done.updates.push(r);
         progress.step();
     }
     drop(progress);
-    // Labels after the updates: an update rewrites a mod's folder.
-    labels::apply(handle, ops, labelled)?;
-    let mut mods_changed = updates.iter().any(|u| u.get("trashed").is_some());
+    // Labels and files after the updates: an update rewrites a mod's folder.
+    labels::apply(handle, ops, &mut done.labels)?;
+    let st = store(&*session(handle)?);
+    files::apply(handle, ops, &st, snap, &mut done.files)?;
+    let mut mods_changed =
+        !done.files.is_empty() || done.updates.iter().any(|u| u.get("trashed").is_some());
     if ops.iter().any(|o| o.part() == Part::Mods) {
         let first = session(handle)?;
         let shared = first.shared.clone();
@@ -1424,19 +1480,10 @@ pub fn change_set_apply(
             Some(id),
         )?;
         kb.set_change_snapshot(id, &snap.id).map_err(err)?;
-        let mut updates: Vec<Value> = Vec::new();
-        let mut labelled: Vec<Value> = Vec::new();
-        let applied = apply_ops(
-            handle,
-            &parsed,
-            &rec.actor,
-            id,
-            &opts,
-            &mut updates,
-            &mut labelled,
-        );
-        if !updates.is_empty() || !labelled.is_empty() {
-            kb.set_change_result(id, Some(&json!({ "updates": updates, "labels": labelled })))
+        let mut done = Done::default();
+        let applied = apply_ops(handle, &parsed, &rec.actor, id, &opts, &snap, &mut done);
+        if !done.is_empty() {
+            kb.set_change_result(id, Some(&done.to_result()))
                 .map_err(err)?;
         }
         match applied {
@@ -1471,10 +1518,9 @@ pub fn change_set_apply(
                 let _ = store(&s).cleanup(&s.profile.profile, &keep);
             }
             Err(e) => {
-                // Roll back whatever was written: installed updates, labels, then the lists.
-                let reverted = crate::install::revert_updates(handle, &updates)
-                    .and_then(|_| labels::revert(handle, &labelled));
-                let rollback = reverted
+                // Roll back whatever was written, then the lists.
+                let rollback = done
+                    .revert(handle, &store(&s), &snap)
                     .and_then(|_| restore_snapshot(handle, &snap, &store(&s), ALL_PARTS, &opts));
                 if e.reason == CANCELLED && rollback.is_ok() {
                     // Nothing changed: the set waits for a decision again.
@@ -1557,17 +1603,11 @@ pub fn change_set_undo(
             Some(id),
         )?;
         let opts = options(masterlist, prelude);
-        let reverted = match rec.result.as_ref().and_then(|r| r["updates"].as_array()) {
-            Some(u) => crate::install::revert_updates(handle, u)?,
-            None => Vec::new(),
-        };
-        let unlabelled = match rec.result.as_ref().and_then(|r| r["labels"].as_array()) {
-            Some(l) => labels::revert(handle, l)?,
-            None => Vec::new(),
-        };
+        let reverted = Done::from_result(rec.result.as_ref()).revert(handle, &st, &snap)?;
         let mut result = restore_snapshot(handle, &snap, &st, ALL_PARTS, &opts)?;
-        result["revertedUpdates"] = json!(reverted);
-        result["labelsGone"] = json!(unlabelled);
+        result["revertedUpdates"] = json!(reverted.updates);
+        result["labelsGone"] = json!(reverted.labels_gone);
+        result["filesLeft"] = json!(reverted.files_left);
         kb.set_change_status(id, ChangeStatus::Undone, Some(now_ms()), Some(&by), None)
             .map_err(err)?;
         kb.record_change(

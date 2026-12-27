@@ -236,6 +236,9 @@
                   @if (row.hasNotes) {
                     <span class="badge" title="Has notes">note</span>
                   }
+                  @if (has(row.flags, F.ConfigMod)) {
+                    <span class="badge config" title="Config mod: the AI puts changed settings here">config</span>
+                  }
                   @if (has(row.flags, F.Fomod)) {
                     <span class="badge fomod" title="Installed with a FOMOD installer (see the details for the choices)">FOMOD</span>
                   }

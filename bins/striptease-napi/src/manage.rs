@@ -20,10 +20,12 @@ use striptease_core::pluginlist::{
 };
 use striptease_core::profile::ProfileSettings;
 use striptease_core::qtini::QtIni;
-use striptease_core::{EntryState, Executable, Instance, ModEntry};
+use striptease_core::{EntryState, Executable, Instance};
 use striptease_game::{GameInstall, GameVariant};
 
-use crate::edit::{EditResult, check_writable, commit, edit_job};
+use crate::edit::{
+    EditResult, check_new_mod, check_writable, commit, edit_job, list_new_mod, new_mod_folder,
+};
 use crate::{Job, Json, Session, err, session, variant};
 
 // ----- plugins --------------------------------------------------------------------------------
@@ -1172,47 +1174,11 @@ pub fn overwrite_to_new_mod(
     edit_job(handle, move |s| {
         check_writable(s)?;
         let title = name.trim().to_string();
-        striptease_core::profile::validate_name(&title).map_err(err)?;
-        if title.ends_with("_separator") {
-            return Err(err("mod names must not end in _separator"));
-        }
-        let inst = &s.profile.instance;
-        let dst = inst.mod_path(&title);
-        if dst.exists()
-            || s.profile
-                .mods
-                .iter()
-                .any(|m| m.name.eq_ignore_ascii_case(&title))
-        {
-            return Err(err(format!("a mod named '{title}' already exists")));
-        }
-        fs::create_dir_all(&dst).map_err(err)?;
-        fs::write(
-            dst.join("meta.ini"),
-            "[General]\r\nmodid=0\r\nversion=\r\nnewestVersion=\r\ncategory=0\r\ninstallationFile=\r\n\r\n[installedFiles]\r\nsize=0\r\n",
-        )
-        .map_err(err)?;
+        check_new_mod(s, &title)?;
+        let dst = new_mod_folder(s, &title)?;
         move_overwrite(s, &paths, &dst)?;
-        for p in inst.profiles().map_err(err)? {
-            if p == s.profile.profile {
-                continue;
-            }
-            let mut list = inst.mod_list(&p).map_err(err)?;
-            list.push(ModEntry {
-                name: title.clone(),
-                state: EntryState::Disabled,
-                is_separator: false,
-                priority: 0,
-            });
-            inst.write_mod_list(&p, &list).map_err(err)?;
-        }
         let mut entries = s.profile.entries();
-        entries.push(ModEntry {
-            name: title.clone(),
-            state: EntryState::Enabled,
-            is_separator: false,
-            priority: 0,
-        });
+        entries.push(list_new_mod(s, &title)?);
         commit(handle, s, entries, &[title.as_str()])
     })
 }

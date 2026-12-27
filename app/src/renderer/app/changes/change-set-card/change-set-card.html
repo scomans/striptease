@@ -119,6 +119,9 @@
               <p class="muted small">Only adds: what a mod already has stays. Undo puts the earlier labels back.</p>
             </div>
           }
+          @if (p.files?.length) {
+            <st-file-edits [files]="p.files!" />
+          }
           <st-list-diff label="Mods" [diff]="p.mods" />
           <st-list-diff label="Plugins" [diff]="p.plugins" />
           @if (p.rules.added.length || p.rules.removed.length) {
@@ -247,7 +250,7 @@
           <p class="muted small">
             @switch (c.status) {
               @case ('failed') {
-                Applying failed and was rolled back; the lists are as before.
+                Applying failed and was rolled back; everything is as before.
               }
               @case ('queued') {
                 Approved; MO2 has the instance open, so it is applied as soon as MO2 is closed.
@@ -256,7 +259,7 @@
                 Applied and undone later.
               }
               @default {
-                Applied. A snapshot was taken first; Undo puts the lists back.
+                Applied. A snapshot was taken first; Undo puts the lists{{ c.preview?.files?.length ? ' and files' : '' }} back.
               }
             }
           </p>

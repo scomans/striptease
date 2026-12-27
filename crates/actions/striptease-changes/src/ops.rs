@@ -11,6 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::textfile::{TextEdit, is_config_path};
 use crate::{ChangeError, Result};
 
 /// Where moved entries go. Exactly one field is set.
@@ -164,6 +165,23 @@ pub enum Operation {
         items: Vec<LabelItem>,
         reason: String,
     },
+    /// Changes a text file (INI, JSON, …), or creates one with `content`. The file is in the
+    /// mod `mod` (`Overwrite` for the overwrite folder), or without `mod` one of the
+    /// profile's INI files. With `save_to` the mod's file stays as it is and the changed
+    /// copy goes into that mod, which is created when it does not exist.
+    EditFile {
+        #[serde(rename = "mod", default, skip_serializing_if = "Option::is_none")]
+        mod_name: Option<String>,
+        /// Relative to the mod folder, `/` separated.
+        path: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        edits: Vec<TextEdit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        save_to: Option<String>,
+        reason: String,
+    },
     /// Installs a newer Nexus file over an installed mod (PLAN 4.6.9): the archive is
     /// downloaded before applying, the old folder goes to the trash (undo brings it
     /// back), FOMOD installers reuse the recorded choices.
@@ -195,6 +213,8 @@ pub enum Part {
     Rules,
     /// Categories and tags (`meta.ini` and the knowledge base).
     Labels,
+    /// Text files in mods, the overwrite folder or the profile.
+    Files,
     /// Downloads and installs a mod update.
     Update,
 }
@@ -209,9 +229,9 @@ impl Operation {
             | Operation::RemoveLootRule { reason, .. }
             | Operation::LootSort { reason }
             | Operation::UpdateMod { reason, .. } => reason.as_deref(),
-            Operation::AddLootRule { reason, .. } | Operation::LabelMods { reason, .. } => {
-                Some(reason)
-            }
+            Operation::AddLootRule { reason, .. }
+            | Operation::LabelMods { reason, .. }
+            | Operation::EditFile { reason, .. } => Some(reason),
         }
     }
 
@@ -224,6 +244,7 @@ impl Operation {
             | Operation::LootSort { .. } => Part::Plugins,
             Operation::AddLootRule { .. } | Operation::RemoveLootRule { .. } => Part::Rules,
             Operation::LabelMods { .. } => Part::Labels,
+            Operation::EditFile { .. } => Part::Files,
             Operation::UpdateMod { .. } => Part::Update,
         }
     }
@@ -281,6 +302,22 @@ impl Operation {
             Operation::LabelMods { items, .. } => {
                 let mods: Vec<String> = items.iter().map(|i| i.mod_name.clone()).collect();
                 format!("Label {}", names(&mods))
+            }
+            Operation::EditFile {
+                mod_name,
+                path,
+                content,
+                save_to,
+                ..
+            } => {
+                let verb = if content.is_some() { "Create" } else { "Edit" };
+                let of = mod_name
+                    .as_ref()
+                    .map_or_else(String::new, |m| format!(" of {m}"));
+                let to = save_to
+                    .as_ref()
+                    .map_or_else(String::new, |m| format!(" in {m}"));
+                format!("{verb} {path}{of}{to}")
             }
             Operation::UpdateMod {
                 mod_name,
@@ -392,6 +429,52 @@ impl Operation {
                 }
                 Ok(())
             }
+            Operation::EditFile {
+                mod_name,
+                path,
+                edits,
+                content,
+                save_to,
+                reason,
+            } => {
+                let bad =
+                    |msg: &str| Err(ChangeError::Invalid(format!("editFile for {path}: {msg}")));
+                if reason.trim().is_empty() {
+                    return bad("a reason is required");
+                }
+                if path.contains('\\') || path.split('/').any(|c| matches!(c, "" | "." | "..")) {
+                    return bad(
+                        "the path must be relative to the mod folder, with / between folders",
+                    );
+                }
+                if !is_config_path(path) {
+                    return bad(
+                        "only text files (INI, TXT, JSON, TOML, YAML, XML, CFG) can be edited",
+                    );
+                }
+                if path.eq_ignore_ascii_case("meta.ini") {
+                    return bad("meta.ini belongs to the mod manager");
+                }
+                if edits.iter().any(|e| e.find.is_empty()) {
+                    return bad("an edit has no text to find");
+                }
+                match (content.is_some(), edits.is_empty()) {
+                    (true, false) | (false, true) => {
+                        return bad("give edits for an existing file or content for a new one");
+                    }
+                    (true, true) if mod_name.is_some() == save_to.is_some() => {
+                        return bad("a new file needs either mod or saveTo");
+                    }
+                    (false, false) if mod_name.is_none() && save_to.is_some() => {
+                        return bad("saveTo needs the mod the file is in");
+                    }
+                    _ => {}
+                }
+                if mod_name.is_none() && save_to.is_none() && path.contains('/') {
+                    return bad("without mod only the INI files of the profile can be edited");
+                }
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -423,6 +506,41 @@ mod tests {
                 .is_err()
         );
         assert!(label(r#"{"op":"labelMods","reason":"r","items":[{"mod":"A","categories":["Armor"],"primary":"Weapons"}]}"#).is_err());
+    }
+
+    #[test]
+    fn edit_file_is_checked() {
+        let check = |rest: &str| {
+            serde_json::from_str::<Operation>(&format!(
+                r#"{{"op":"editFile","reason":"r",{rest}}}"#
+            ))
+            .unwrap()
+            .check()
+        };
+        let edits = r#""edits":[{"find":"a=1","replace":"a=2"}]"#;
+        for ok in [
+            format!(r#""mod":"A","path":"SKSE/Plugins/a.ini",{edits}"#),
+            format!(r#""mod":"A","saveTo":"B","path":"a.json",{edits}"#),
+            format!(r#""path":"Skyrim.ini",{edits}"#),
+            r#""saveTo":"B","path":"a.ini","content":"x""#.into(),
+        ] {
+            check(&ok).unwrap();
+        }
+        for bad in [
+            format!(r#""mod":"A","path":"../a.ini",{edits}"#),
+            format!(r#""mod":"A","path":"/etc/a.ini",{edits}"#),
+            format!(r#""mod":"A","path":"b\\..\\a.ini",{edits}"#),
+            format!(r#""mod":"A","path":"a.dll",{edits}"#),
+            format!(r#""mod":"A","path":"meta.ini",{edits}"#),
+            format!(r#""mod":"A","path":"a.ini","content":"x",{edits}"#),
+            format!(r#""saveTo":"B","path":"a.ini",{edits}"#),
+            format!(r#""path":"x/Skyrim.ini",{edits}"#),
+            r#""mod":"A","path":"a.ini""#.into(),
+            r#""path":"new.ini","content":"x""#.into(),
+            r#""mod":"A","path":"a.ini","edits":[{"find":"","replace":"x"}]"#.into(),
+        ] {
+            assert!(check(&bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

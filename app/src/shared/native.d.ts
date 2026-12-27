@@ -167,6 +167,13 @@ export declare function changeSetWithdraw(handle: number, id: number, by: string
 
 export declare function closeSession(handle: number): void
 
+/**
+ * Configuration files of a mod, of the overwrite folder (`Overwrite`) or, without a name, the
+ * INI files of the profile (JSON `[{ path, size, usedFrom }]`). `usedFrom` names the mod
+ * whose copy the game loads.
+ */
+export declare function configFiles(handle: number, modName?: string | undefined | null): Promise<unknown>
+
 export interface ConflictFile {
   path: string
   /** Mod that provides the file in the game. */
@@ -1161,6 +1168,9 @@ export declare function queryMods(handle: number, text: string, flags: number, o
 /** Like [`set_plugin_filter`] + [`plugin_rows`] without changing the session's filter. */
 export declare function queryPlugins(handle: number, text: string, mode: string, offset: number, limit: number): PluginPage
 
+/** Text of a configuration file (see [`config_files`]), as the edits of `editFile` match it. */
+export declare function readConfigFile(handle: number, modName: string | undefined | null, path: string): Promise<string>
+
 /** Text of a log: the end (`max_bytes`) or the lines matching `grep`. */
 export declare function readSkseLog(handle: number, name: string, grep: string | undefined | null, maxBytes: number): unknown
 
@@ -1369,6 +1379,12 @@ export declare function setCategoryFilter(handle: number, id?: number | undefine
  * visible rows.
  */
 export declare function setCollapsed(handle: number, indices: Array<number>, collapsed: boolean): number
+
+/**
+ * Marks mods as config mods (or removes the mark): the user keeps their own configuration
+ * files there, so edits of the AI go there too. Returns the number of visible rows.
+ */
+export declare function setConfigMods(handle: number, indices: Array<number>, on: boolean): number
 
 /**
  * Hides files from the game (renames them to `<name>.mohidden`, like MO2) or unhides

@@ -221,7 +221,12 @@ export class ChangesPage {
         if (!ok) return;
         const r = await this.during(c, action, () => backend.changeSetUndo(dir, c.id));
         const missing = [...(r?.restore?.missingMods ?? []), ...(r?.restore?.missingPlugins ?? [])];
-        if (missing.length) this.ws.editError.set(`Undone; not available any more and skipped: ${missing.join(', ')}`);
+        const left = r?.restore?.filesLeft ?? [];
+        const notes = [
+          ...(missing.length ? [`not available any more and skipped: ${missing.join(', ')}`] : []),
+          ...(left.length ? [`changed since and left as they are: ${left.join(', ')}`] : []),
+        ];
+        if (notes.length) this.ws.editError.set(`Undone; ${notes.join('; ')}`);
         break;
       }
     }
