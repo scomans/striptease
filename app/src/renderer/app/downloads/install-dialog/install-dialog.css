@@ -1,3 +1,11 @@
+/* In a low window the dialog scrolls. Its parts keep their height: the ones that scroll
+   themselves would otherwise be squeezed to nothing and spill over their neighbours. */
+.st-dialog {
+  padding-bottom: 0;
+}
+.st-dialog > * {
+  flex: none;
+}
 h1 {
   margin: 0;
   font-size: var(--st-font-size-large);
@@ -74,7 +82,12 @@ h1 {
 .small {
   font-size: var(--st-font-size-small);
 }
+/* Stays in reach while the rest scrolls. */
 .buttons {
+  position: sticky;
+  bottom: 0;
+  padding: var(--st-space-2) 0 var(--st-space-4);
+  background: var(--st-color-surface);
   display: flex;
   justify-content: flex-end;
   gap: var(--st-space-2);
