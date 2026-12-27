@@ -95,6 +95,7 @@ async function main() {
     'propose_mod_order',
     'propose_loot_rules',
     'revise_change_set',
+    'withdraw_change_set',
     'apply_change_set',
     'get_change_set',
     'list_change_sets',
@@ -231,6 +232,30 @@ async function main() {
   await changes.reject(dir, id3, 'user', 'test');
   const late = await call('revise_change_set', { id: id3, title: 'Too late' });
   check('a rejected set cannot be revised', late.isError, late.text);
+
+  // ----- 2c. withdraw a pending set ---------------------------------------------------------
+  const unwanted = await call('propose_change_set', { title: 'E2E: to be withdrawn', reason: 'Test', operations: [move] });
+  const id4 = Number(unwanted.json?.['id']);
+  const [waiting] = await Promise.all([
+    call('apply_change_set', { id: id4, waitSeconds: 30 }),
+    decideWhenRequested(id4, () => call('withdraw_change_set', { id: id4, reason: 'not needed after all' })),
+  ]);
+  check('withdrawing ends the wait for approval', waiting.json?.['status'] === 'withdrawn', waiting.text);
+  const inHistory = (await changes.list(dir, false)).find((c) => c.id === id4);
+  check(
+    'a withdrawn set stays in the history with the reason',
+    inHistory?.status === 'withdrawn' && inHistory.error === 'not needed after all',
+    inHistory,
+  );
+  check('a withdrawn set is not open', !(await changes.list(dir, true)).some((c) => c.id === id4));
+  const lateApply = await changes.apply(dir, id4, 'user').then(
+    () => 'applied',
+    (e: Error) => e.message,
+  );
+  check('a withdrawn set cannot be applied', lateApply.includes('is withdrawn'), lateApply);
+  check('nothing written by the withdrawn set', JSON.stringify(modlist(profileDir)) === JSON.stringify(before));
+  const withdrawnAgain = await call('withdraw_change_set', { id: id4, reason: 'again' });
+  check('a closed set cannot be withdrawn', withdrawnAgain.isError, withdrawnAgain.text);
 
   // ----- 3. autonomy: small sets apply at once ----------------------------------------------
   changes.setAutonomy(dir, { level: 'small', maxSize: 5 });

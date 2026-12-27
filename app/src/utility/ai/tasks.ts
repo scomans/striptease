@@ -377,6 +377,8 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
 - Something to add or correct in a change set that is still pending: change it with
   \`revise_change_set\` (all operations, old and new). Never propose a second one for
   the same thing; the user would have to reject the first.
+- A change set of yours that turned out wrong or is not needed any more, and is not applied
+  yet: take it back with \`withdraw_change_set\` and a short reason.
 - Never edit, move or delete files in this folder yourself (mods, profiles,
   \`ModOrganizer.ini\`, \`plugins.txt\`, \`modlist.txt\`, \`.striptease/\`).
 - Plugin order: prefer LOOT rules (\`propose_loot_rules\`, sorted by LOOT afterwards)

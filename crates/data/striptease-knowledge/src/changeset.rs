@@ -16,6 +16,8 @@ pub enum ChangeStatus {
     Queued,
     Applied,
     Rejected,
+    /// Taken back by its proposer before it was applied; kept for the history.
+    Withdrawn,
     /// Applied, then rolled back to its snapshot.
     Undone,
     /// Applying failed; nothing was changed or the snapshot was restored.
@@ -29,6 +31,7 @@ impl ChangeStatus {
             ChangeStatus::Queued => "queued",
             ChangeStatus::Applied => "applied",
             ChangeStatus::Rejected => "rejected",
+            ChangeStatus::Withdrawn => "withdrawn",
             ChangeStatus::Undone => "undone",
             ChangeStatus::Failed => "failed",
         }
@@ -39,6 +42,7 @@ impl ChangeStatus {
             "queued" => ChangeStatus::Queued,
             "applied" => ChangeStatus::Applied,
             "rejected" => ChangeStatus::Rejected,
+            "withdrawn" => ChangeStatus::Withdrawn,
             "undone" => ChangeStatus::Undone,
             "failed" => ChangeStatus::Failed,
             _ => ChangeStatus::Pending,
@@ -312,6 +316,44 @@ mod tests {
             .unwrap();
         assert!(kb.change_set(a).unwrap().unwrap().result.is_some());
         assert!(kb.change_set(999).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn withdrawn_sets_stay_listed_but_are_closed() {
+        let dir = std::env::temp_dir().join(format!("striptease-kb-wd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut kb = Knowledge::open(&dir).unwrap();
+        let ops = serde_json::json!([{"op": "lootSort"}]);
+        let id = kb
+            .add_change_set(
+                1,
+                "ai",
+                "Default",
+                "Sort",
+                "why",
+                &ops,
+                None,
+                ChangeStatus::Pending,
+            )
+            .unwrap();
+        kb.set_change_status(
+            id,
+            ChangeStatus::Withdrawn,
+            Some(5),
+            Some("ai"),
+            Some("not needed"),
+        )
+        .unwrap();
+        assert!(kb.change_sets(true, 10).unwrap().is_empty());
+        let all = kb.change_sets(false, 10).unwrap();
+        assert_eq!((all.len(), all[0].status), (1, ChangeStatus::Withdrawn));
+        assert!(!all[0].status.is_open());
+        assert_eq!(all[0].error.as_deref(), Some("not needed"));
+        assert!(
+            !kb.revise_change_set(id, 1, "Late", "", &ops, &serde_json::json!({}))
+                .unwrap()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

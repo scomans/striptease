@@ -14,7 +14,7 @@
       >
     }
     <span class="st-spacer"></span>
-    <span class="muted small">{{ c.actor === 'ai' ? 'AI' : c.actor }} · {{ when(c.createdAt) }} · {{ c.profile }}</span>
+    <span class="muted small">{{ who(c.actor) }} · {{ when(c.createdAt) }} · {{ c.profile }}</span>
   </header>
   @if (requested()) {
     <p class="note">The AI is waiting for your decision.</p>
@@ -25,10 +25,10 @@
       · <span title="Changed after it was first proposed; this is the current version">revised</span>
     }
     @if (c.decidedAt) {
-      · {{ c.decidedBy }} · {{ when(c.decidedAt) }}
+      · {{ who(c.decidedBy) }} · {{ when(c.decidedAt) }}
     }
   </p>
-  @if (c.error && c.status === 'rejected') {
+  @if (c.error && (c.status === 'rejected' || c.status === 'withdrawn')) {
     <p class="muted">Note: {{ c.error }}</p>
   } @else if (c.error) {
     <div class="st-banner">{{ c.error }}</div>
@@ -180,6 +180,8 @@
           </p>
         } @else if (c.status === 'rejected') {
           <p class="muted">Rejected; nothing was applied.</p>
+        } @else if (c.status === 'withdrawn') {
+          <p class="muted">Withdrawn before it was applied; nothing was changed.</p>
         } @else {
           @if (choicesLeft().length) {
             <div class="choices-all">

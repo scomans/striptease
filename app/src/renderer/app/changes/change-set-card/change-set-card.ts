@@ -17,6 +17,7 @@ const STATUS: Record<ChangeSet['status'], string> = {
   queued: 'approved, waiting for MO2 to close',
   applied: 'applied',
   rejected: 'rejected',
+  withdrawn: 'withdrawn, cannot be applied any more',
   undone: 'undone',
   failed: 'failed',
 };
@@ -65,6 +66,8 @@ export class ChangeSetCard {
   );
   readonly riskText: Record<string, string> = { low: 'low risk', medium: 'check first', high: 'risky' };
   readonly status = STATUS;
+  /** Who proposed or decided it, as shown. */
+  readonly who = (actor: string | null) => (actor === 'ai' ? 'AI' : actor);
   readonly summary = opSummary;
   readonly when = when;
 

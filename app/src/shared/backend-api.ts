@@ -1189,7 +1189,7 @@ export interface ChangePreview {
   error?: string;
 }
 
-export type ChangeStatus = 'pending' | 'queued' | 'applied' | 'rejected' | 'undone' | 'failed';
+export type ChangeStatus = 'pending' | 'queued' | 'applied' | 'rejected' | 'withdrawn' | 'undone' | 'failed';
 
 export interface ChangeSet {
   id: number;

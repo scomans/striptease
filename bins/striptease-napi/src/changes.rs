@@ -943,12 +943,14 @@ pub fn change_set_update_by_hand(handle: u32, id: i64, mod_name: String) -> napi
     record_json(&rec)
 }
 
-#[napi(catch_unwind, ts_return_type = "unknown")]
-pub fn change_set_reject(
+/// Ends an open change set without applying it (`status` says who did not want it); the
+/// record stays in the history.
+fn close_open(
     handle: u32,
     id: i64,
-    by: String,
-    note: Option<String>,
+    status: ChangeStatus,
+    by: &str,
+    note: Option<&str>,
 ) -> napi::Result<Json> {
     let s = session(handle)?;
     let mut kb = knowledge(&s)?;
@@ -959,18 +961,16 @@ pub fn change_set_reject(
     if !rec.status.is_open() {
         return Err(err(format!("change set {id} is {}", rec.status.as_str())));
     }
-    kb.set_change_status(
-        id,
-        ChangeStatus::Rejected,
-        Some(now_ms()),
-        Some(&by),
-        note.as_deref(),
-    )
-    .map_err(err)?;
+    kb.set_change_status(id, status, Some(now_ms()), Some(by), note)
+        .map_err(err)?;
+    let verb = match status {
+        ChangeStatus::Withdrawn => "Withdrew",
+        _ => "Rejected",
+    };
     kb.record_change(
-        &by,
-        &format!("Rejected change set {id}: {}", rec.title),
-        &json!({ "changeSet": id, "status": "rejected" }),
+        by,
+        &format!("{verb} change set {id}: {}", rec.title),
+        &json!({ "changeSet": id, "status": status.as_str() }),
     )
     .map_err(err)?;
     let rec = kb
@@ -978,6 +978,23 @@ pub fn change_set_reject(
         .map_err(err)?
         .ok_or_else(|| err("lost the change set"))?;
     record_json(&rec)
+}
+
+/// The user does not want an open change set.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn change_set_reject(
+    handle: u32,
+    id: i64,
+    by: String,
+    note: Option<String>,
+) -> napi::Result<Json> {
+    close_open(handle, id, ChangeStatus::Rejected, &by, note.as_deref())
+}
+
+/// The proposer takes an open change set back: it stays listed but cannot be applied.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn change_set_withdraw(handle: u32, id: i64, by: String, reason: String) -> napi::Result<Json> {
+    close_open(handle, id, ChangeStatus::Withdrawn, &by, Some(&reason))
 }
 
 // ----- applying ---------------------------------------------------------------------------

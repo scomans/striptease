@@ -540,7 +540,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       case 'pending':
         return (
           'Waiting for the user. Call apply_change_set to ask for approval and wait for the decision. To add or correct ' +
-          'something before that, change this set with revise_change_set; do not propose a second one.'
+          'something before that, change this set with revise_change_set; do not propose a second one. If it is not needed ' +
+          'any more, take it back with withdraw_change_set.'
         );
       case 'queued':
         return 'Approved, but MO2 has the instance open; it is applied as soon as MO2 is closed.';
@@ -554,6 +555,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         return 'Applied. A snapshot was taken before; the user can undo it in the app.';
       case 'rejected':
         return 'The user rejected it' + (cs.error ? `: ${cs.error}` : '.') + ' Ask why before proposing again.';
+      case 'withdrawn':
+        return 'You withdrew it; it cannot be applied any more. Propose a new one if it is needed after all.';
       case 'failed':
         return `Applying failed and was rolled back: ${cs.error ?? 'unknown error'}`;
       default:
@@ -679,7 +682,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         'version, so the user does not get two sets for the same thing. operations is the complete new list, not only ' +
         'the additions (get_change_set returns the current one); what you leave out of title, reason and operations ' +
         'stays. Checked like a new set; on an error the old version stays. Returns the new preview. Then call ' +
-        'apply_change_set. Sets already approved, applied or rejected cannot be changed: propose a new one.',
+        'apply_change_set. Sets already approved, applied, rejected or withdrawn cannot be changed: propose a new one.',
       inputSchema: {
         instanceDir,
         id: z.number().int(),
@@ -696,13 +699,34 @@ function buildServer(defaultInstance: string | undefined): McpServer {
   );
 
   server.registerTool(
+    'withdraw_change_set',
+    {
+      title: 'Withdraw a change set',
+      description:
+        'Takes back a change set you proposed that is not applied yet (pending, or queued until MO2 closes), because it ' +
+        'turned out wrong or is not needed any more. The user still sees it in the history with your reason, but it can ' +
+        'no longer be applied; this cannot be reversed. To correct a pending set use revise_change_set instead. ' +
+        'Applied sets cannot be withdrawn: the user can undo them in the app.',
+      inputSchema: {
+        instanceDir,
+        id: z.number().int(),
+        reason: z.string().trim().min(1).describe('Why you take it back, in one short sentence (shown to the user)'),
+      },
+    },
+    tool(async ({ instanceDir, id, reason }) => {
+      const cs = await changes.withdraw(dirOf(instanceDir), id, ACTOR, reason);
+      return text({ ...brief(cs), next: nextStep(cs) });
+    }),
+  );
+
+  server.registerTool(
     'apply_change_set',
     {
       title: 'Ask to apply a change set',
       description:
         'Asks the user to approve a proposed change set in the app and waits for the decision (up to waitSeconds). ' +
         'Changes are only applied after approval, or at once when the autonomy setting allows small change sets. ' +
-        "Returns the final status: applied, rejected (with the user's note), queued (MO2 is open; applied later), " +
+        "Returns the final status: applied, rejected (with the user's note), withdrawn, queued (MO2 is open; applied later), " +
         'failed, applying (approved, still running: call again to wait for the result), or still pending when the ' +
         'wait ran out (call again to keep waiting).',
       inputSchema: {

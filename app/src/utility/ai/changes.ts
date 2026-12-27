@@ -288,6 +288,24 @@ export async function reject(dir: string, id: number, by: string, note?: string)
   return cs;
 }
 
+/**
+ * Takes back an open change set of `actor`: it stays in the history but can no longer be
+ * applied. Throws when it is being applied or was decided already.
+ */
+export async function withdraw(dir: string, id: number, actor: string, reason: string): Promise<ChangeSet> {
+  const rec = await get(dir, id);
+  if (rec.actor !== actor) throw new Error(`change set #${id} was made by ${rec.actor}; only your own can be withdrawn`);
+  const s = await instanceSession(dir);
+  // Checked after the last await: from here to the native call nothing else can start.
+  const k = csKey(dir, id);
+  if (applying.has(k)) throw new Error(`change set #${id} was approved and is being applied; it cannot be withdrawn any more`);
+  if (revising.has(k)) throw new Error(`change set #${id} is being changed right now`);
+  const cs = native.changeSetWithdraw(s.handle, id, actor, reason) as ChangeSet;
+  decided(dir, cs);
+  publish();
+  return cs;
+}
+
 export async function undo(dir: string, id: number, by: string): Promise<ChangeSet> {
   const rec = await get(dir, id);
   const s = await mcpSession(dir, rec.profile);

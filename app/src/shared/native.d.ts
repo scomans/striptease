@@ -138,6 +138,7 @@ export declare function changeSetPropose(handle: number, actor: string, title: s
 /** Computes the preview of a stored change set again against the current state. */
 export declare function changeSetRefresh(handle: number, id: number, masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<unknown>
 
+/** The user does not want an open change set. */
 export declare function changeSetReject(handle: number, id: number, by: string, note?: string | undefined | null): unknown
 
 /**
@@ -160,6 +161,9 @@ export declare function changeSetUndo(handle: number, id: number, by: string, ma
  * (its result entry loses `needsChoices` and gets `byHand`). Returns the updated record.
  */
 export declare function changeSetUpdateByHand(handle: number, id: number, modName: string): unknown
+
+/** The proposer takes an open change set back: it stays listed but cannot be applied. */
+export declare function changeSetWithdraw(handle: number, id: number, by: string, reason: string): unknown
 
 export declare function closeSession(handle: number): void
 
