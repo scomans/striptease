@@ -184,6 +184,9 @@ mods (for example a patch for a newly installed mod).
 new choices. Suggest the best options for this setup. Scope: $ARGUMENTS (if empty: all).
 When the scope names a mod with its archive (the user opened its installer to install or
 reinstall it), suggest for that one only, even if it is not a pending update.
+If you suggested options for that archive before, the user wants them checked again: read the installer
+and the setup anew instead of relying on the earlier answer, and store the result even if
+it is the same.
 
 1. \`instance_summary\` for the setup goals, \`pending_installer_choices\` for the updates.
 2. For each update (or the named archive): \`update_installer\` shows the steps, options

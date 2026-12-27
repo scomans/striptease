@@ -15,7 +15,7 @@
         </button>
       }
     }
-    @if (!suggestion() && data.ai) {
+    @if (data.ai) {
       <button
         class="st-button st-ai"
         type="button"
@@ -29,7 +29,13 @@
         "
         (click)="askAgent()"
       >
-        {{ asking() ? ws.agentName() + ' is picking…' : 'Let ' + ws.agentName() + ' pick the options' }}
+        {{
+          asking()
+            ? ws.agentName() + ' is picking…'
+            : suggestion()
+              ? 'Let ' + ws.agentName() + ' check again'
+              : 'Let ' + ws.agentName() + ' pick the options'
+        }}
       </button>
     }
   </header>
