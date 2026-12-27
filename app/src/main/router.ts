@@ -23,6 +23,7 @@ export interface RouterDeps {
   themes: Themes;
   terminalWindow: TerminalWindow;
   updater: Updater;
+  focusMainWindow(): void;
   onReport(kind: 'selftest' | 'bench', report: unknown): Promise<void>;
 }
 
@@ -106,6 +107,9 @@ export function createRouter(deps: RouterDeps) {
 
     /** Brings the detached terminal to the front. */
     focusTerminalWindow: t.procedure.mutation(() => deps.terminalWindow.focus()),
+
+    /** Brings the main window to the front (the user clicked a notification). */
+    focusMainWindow: t.procedure.mutation(() => deps.focusMainWindow()),
 
     instances: t.router({
       list: t.procedure.query(() => deps.instances.list()),

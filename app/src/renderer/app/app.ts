@@ -17,6 +17,7 @@ import { RouterOutlet } from '@angular/router';
 
 import type { StartMode } from '../../shared/app-api';
 import type { Executable, LaunchInfo, OpenResult } from '../../shared/backend-api';
+import { AiNotifications } from './changes/ai-notifications';
 import { AiQuestions } from './changes/ai-questions/ai-questions';
 import { AppUpdate } from './shell/app-update';
 import { type BenchResult, BenchPage } from './shell/bench-page/bench-page';
@@ -174,6 +175,8 @@ export class App {
       onCleanup(() => ro.disconnect());
     });
     this.nexus.start();
+    // Watches the AI state from now on.
+    inject(AiNotifications);
     // The selected AI CLI: its name in labels, its mark (styles.css) before AI buttons.
     void this.ws.loadAgents();
     effect(() => {

@@ -28,6 +28,8 @@ const headless = mode !== 'normal';
 const customConfig = !!process.env.STRIPTEASE_CONFIG_DIR;
 app.setPath('userData', configDir());
 registerSchemes();
+// Windows shows notifications only for the id of the installed shortcut (`appId` in electron-builder.yml).
+if (process.platform === 'win32' && !process.defaultApp) app.setAppUserModelId('io.github.scomans.striptease');
 
 // nxm:// links (PLAN Phase 6): the browser starts the app with the link as argument. A
 // running app gets it through the single-instance lock; the new process quits.
@@ -39,6 +41,10 @@ function onNxm(url: string): void {
   if (forwardNxm) forwardNxm(url);
   else pendingNxm.push(url);
 }
+function focusMainWindow(): void {
+  if (mainWindow?.isMinimized()) mainWindow.restore();
+  mainWindow?.focus();
+}
 const secondInstance = !headless && !app.requestSingleInstanceLock();
 if (!headless) {
   if (secondInstance) {
@@ -47,10 +53,7 @@ if (!headless) {
     app.on('second-instance', (_event, argv) => {
       const url = nxmArg(argv);
       if (url) onNxm(url);
-      if (mainWindow) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.focus();
-      }
+      focusMainWindow();
     });
   }
 }
@@ -170,6 +173,7 @@ async function createWindow() {
       terminalWindow,
       // Development runs Electron on the app folder (`process.defaultApp`), which has no feed.
       updater: new Updater(mode === 'normal' && !process.defaultApp),
+      focusMainWindow,
       onReport: async (kind, report) => {
         const r = report as { instance?: string };
         const mcp =

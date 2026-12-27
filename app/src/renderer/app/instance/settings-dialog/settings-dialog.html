@@ -138,6 +138,35 @@
             </label>
             <span class="muted hint">Every AI button types its task into the same chat, which remembers the earlier ones.</span>
           </div>
+          <div class="field">
+            <span class="label">Desktop notifications</span>
+            <label>
+              <input
+                type="checkbox"
+                [checked]="prefs.notifyReviews()"
+                (change)="prefs.update({ notifyReviews: $any($event.target).checked })"
+              />
+              When {{ ws.agentName() }} waits for your approval of a change set
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                [checked]="prefs.notifyQuestions()"
+                (change)="prefs.update({ notifyQuestions: $any($event.target).checked })"
+              />
+              When {{ ws.agentName() }} asks you a question
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                [checked]="prefs.notifyInFront()"
+                [disabled]="!prefs.notifyReviews() && !prefs.notifyQuestions()"
+                (change)="prefs.update({ notifyInFront: $any($event.target).checked })"
+              />
+              Also while the main window is in front
+            </label>
+            <span class="muted hint">Clicking a notification brings the app to the front.</span>
+          </div>
           <ul class="how">
             <li>
               <strong>Your own CLI.</strong> It runs in the terminal panel in the instance folder, with your login and your subscription.

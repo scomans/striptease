@@ -49,6 +49,12 @@ export interface UiPrefs {
   overwriteWarning?: boolean;
   /** Every task for the AI CLI gets a terminal tab (default); off: all go into one chat. */
   taskTabs?: boolean;
+  /** Desktop notification when the AI CLI waits for the approval of a change set (default off). */
+  notifyReviews?: boolean;
+  /** Desktop notification when the AI CLI asks a question (default off). */
+  notifyQuestions?: boolean;
+  /** Show these notifications also while the main window is in front (default off). */
+  notifyInFront?: boolean;
   modColumns?: ColumnPref[];
   menus?: Record<string, MenuPref>;
   /** Action id → key combination (e.g. `Ctrl+Shift+G`; `''` = none). */
