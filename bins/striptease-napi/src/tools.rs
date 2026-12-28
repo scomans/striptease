@@ -21,7 +21,7 @@ use striptease_game::GameVariant;
 use striptease_index::LoadedProfile;
 use striptease_tools::catalog::{self, Automation, OutputPolicy};
 use striptease_tools::command::{self, Context, Game};
-use striptease_tools::detect::{self, DetectedTool, ExeInput};
+use striptease_tools::detect::{self, DetectedTool, ExeInput, ToolSource};
 use striptease_tools::records::{self, FormKey, PluginFile};
 use striptease_tools::run::{self, Destinations, Provider, RunDir, RunRecord, RunStatus};
 use striptease_tools::{Params, logs, setup, sidecar};
@@ -43,16 +43,20 @@ fn exe_inputs(p: &LoadedProfile) -> Vec<ExeInput> {
     let outputs = crate::manage::custom_overwrites(inst, &p.profile);
     inst.executables
         .iter()
-        .map(|e| ExeInput {
-            title: e.title.clone(),
-            binary: PathBuf::from(e.binary.to_string_lossy().replace('\\', "/")),
-            arguments: e.arguments.clone(),
-            working_directory: e.working_directory.clone(),
-            steam_app_id: e.steam_app_id.clone(),
-            output_mod_path: outputs
-                .iter()
-                .find(|(t, _)| t == &e.title)
-                .map(|(_, m)| inst.mod_path(m)),
+        .map(|e| {
+            let binary = PathBuf::from(e.binary.to_string_lossy().replace('\\', "/"));
+            ExeInput {
+                title: e.title.clone(),
+                virtual_binary: striptease_index::virtual_path(inst, &p.tree, &binary),
+                binary,
+                arguments: e.arguments.clone(),
+                working_directory: e.working_directory.clone(),
+                steam_app_id: e.steam_app_id.clone(),
+                output_mod_path: outputs
+                    .iter()
+                    .find(|(t, _)| t == &e.title)
+                    .map(|(_, m)| inst.mod_path(m)),
+            }
         })
         .collect()
 }
@@ -93,6 +97,33 @@ pub fn tools_list(handle: u32) -> napi::Result<Json> {
         "toolsDir": setup::tools_dir(&s.profile.instance.base_dir),
         "recordsHelper": helper_path().map(|p| p.to_string_lossy().into_owned()),
     })))
+}
+
+/// Tools that enabled mods bring along (BodySlide, Pandora, Nemesis, …) and that are not
+/// on the Run page yet: `[{ title, binary, arguments, mod }]`. `binary` is the file in the
+/// mod's folder, as MO2 stores it.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn mod_programs(handle: u32) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let p = &s.profile;
+    let g = game(crate::variant(&p.instance));
+    let list: Vec<Value> = detected(p)
+        .iter()
+        .filter(|d| d.via.is_none())
+        .filter_map(|d| {
+            let ToolSource::Mod { r#mod, .. } = &d.source else {
+                return None;
+            };
+            let binary = real_binary(p, d);
+            Some(json!({
+                "title": binary.file_stem()?.to_string_lossy(),
+                "binary": binary,
+                "arguments": command::run_arguments(d.id, &binary, g),
+                "mod": r#mod,
+            }))
+        })
+        .collect();
+    Ok(Json(json!(list)))
 }
 
 /// What a downloaded tool archive holds and where it would be installed.
@@ -203,7 +234,7 @@ fn real_binary(p: &LoadedProfile, t: &DetectedTool) -> PathBuf {
         && let Some(node) = p.tree.node(striptease_tree::ROOT).lookup(&rel)
         && let Some(o) = p.tree.node(node).winner()
     {
-        return p.origin_dir(o).join(&rel);
+        return p.origin_file(o, &rel);
     }
     t.binary.clone()
 }
@@ -541,7 +572,7 @@ pub fn tool_run_prepare(
             )));
         }
         let installs = detected(p);
-        let install = installs
+        let mut install = installs
             .iter()
             .filter(|d| d.id == def.id)
             .find(|d| match &binary {
@@ -555,6 +586,7 @@ pub fn tool_run_prepare(
                     def.name
                 ))
             })?;
+        install.binary = striptease_index::virtual_path(&p.instance, &p.tree, &install.binary);
         let params_v = Params::from_value(&params);
         let inputs = plugin_files(p);
         let mut named: Vec<String> = params_v.strings("plugins");

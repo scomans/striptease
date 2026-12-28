@@ -775,6 +775,13 @@ export interface ModPage {
   rows: Array<ModRow>
 }
 
+/**
+ * Tools that enabled mods bring along (BodySlide, Pandora, Nemesis, …) and that are not
+ * on the Run page yet: `[{ title, binary, arguments, mod }]`. `binary` is the file in the
+ * mod's folder, as MO2 stores it.
+ */
+export declare function modPrograms(handle: number): unknown
+
 export interface ModRow {
   /** Index in the full (unfiltered) list. */
   index: number

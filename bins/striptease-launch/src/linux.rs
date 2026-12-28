@@ -137,6 +137,7 @@ impl Opts {
 
 pub struct Prepared {
     pub instance: Instance,
+    pub tree: striptease_tree::FileTree,
     pub profile: String,
     pub staging: PathBuf,
     pub work_root: PathBuf,
@@ -291,6 +292,7 @@ pub fn prepare(opts: &Opts) -> Result<Prepared> {
         .unwrap_or_default();
     Ok(Prepared {
         instance: p.instance,
+        tree: p.tree,
         profile: p.profile,
         staging,
         work_root,
@@ -403,20 +405,19 @@ fn tool(args: &[String]) -> Result<ExitCode> {
         .install
         .as_ref()
         .context("the game install of this instance was not found")?;
-    let plan = runner::plan(
-        install,
-        std::path::Path::new(exe),
-        exe_args,
-        opts.steam_app_id,
-    )?;
+    let in_overlay =
+        |p: &std::path::Path| striptease_index::virtual_path(&prepared.instance, &prepared.tree, p);
+    let exe = in_overlay(std::path::Path::new(exe));
+    let plan = runner::plan(install, &exe, exe_args, opts.steam_app_id)?;
     log(&format!(
         "tool (profile '{}'): {:?} env {:?}",
         prepared.profile, plan.program, plan.env
     ));
     let cwd = opts
         .cwd
-        .clone()
-        .or_else(|| std::path::Path::new(exe).parent().map(PathBuf::from));
+        .as_deref()
+        .map(in_overlay)
+        .or_else(|| exe.parent().map(PathBuf::from));
     if let Some(list) = &opts.affinity {
         set_affinity(list)?;
     }

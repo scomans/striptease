@@ -38,6 +38,8 @@
   padding: var(--st-space-2);
   border: 1px solid var(--st-color-border);
   border-radius: var(--st-radius);
+}
+.exe[tabindex] {
   cursor: pointer;
 }
 .exe.selected {
@@ -110,4 +112,7 @@ h3 {
   font-size: var(--st-font-size-small);
   color: var(--st-color-fg-muted);
   text-transform: uppercase;
+}
+.found {
+  margin-top: var(--st-space-3);
 }

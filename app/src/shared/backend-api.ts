@@ -492,6 +492,15 @@ export interface Executable {
   insideGame?: boolean;
 }
 
+/** A tool that a mod brings along, ready to be added to the executables. */
+export interface ModProgram {
+  title: string;
+  /** The file in the mod's folder; it is started inside the virtual `Data` folder. */
+  binary: string;
+  arguments: string;
+  mod: string;
+}
+
 // ----- tool adapters (PLAN Phase 7) -----------------------------------------------------
 
 export type ToolAutomation = 'builtin' | 'cli' | 'assisted' | 'gui';
@@ -1524,6 +1533,8 @@ export type BackendApi = {
   // Executables and launching.
   listExecutables(dir: string, profile: string): Executable[];
   defaultExecutables(dir: string): Executable[];
+  /** Tools inside enabled mods (BodySlide, Pandora, Nemesis, …) that are not in the list yet. */
+  modPrograms(handle: number): ModProgram[];
   saveExecutables(dir: string, profile: string, list: Executable[]): void;
   launch(dir: string, profile: string, title: string): LaunchInfo;
   launches(): LaunchInfo[];

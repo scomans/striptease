@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use striptease_index::{OpenOptions, open_profile};
+use striptease_index::{OpenOptions, open_profile, virtual_path};
 use striptease_usvfs::{Usvfs, flags};
 
 pub fn main() -> ExitCode {
@@ -135,8 +135,9 @@ fn run() -> Result<ExitCode> {
         }
     }
 
-    let exe = PathBuf::from(exe);
+    let exe = virtual_path(&p.instance, &p.tree, Path::new(exe));
     let cwd = cwd
+        .map(|c| virtual_path(&p.instance, &p.tree, &c))
         .or_else(|| exe.parent().map(PathBuf::from))
         .unwrap_or_else(|| p.instance.game_path.clone());
     let mut line = quote(&exe.to_string_lossy());

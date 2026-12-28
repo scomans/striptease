@@ -22,7 +22,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 use striptease_core::{Category, EntryState, Instance, InstanceError, ModEntry, ModMeta};
 use striptease_tree::{
-    FileTree, OriginFiles, OriginId, OriginSummary, ScanResult, dir_mtime, scan_dir,
+    FileTree, OriginFiles, OriginId, OriginSummary, ROOT, ScanResult, dir_mtime, scan_dir,
 };
 
 pub use cache::IndexCache;
@@ -117,6 +117,35 @@ impl LoadedProfile {
             self.instance.mod_path(self.tree.origins().name(origin))
         }
     }
+}
+
+/// Where a started program finds `path`: a file or folder of a mod is part of the virtual
+/// `Data` folder, together with the files of all other mods (BodySlide's slider sets).
+/// MO2 stores such programs with their path in the mods folder. Every other path stays as
+/// it is, also one that `Data` does not have (mod switched off) or that no longer exists,
+/// and one in a mod's `Root/` folder.
+pub fn virtual_path(instance: &Instance, tree: &FileTree, path: &Path) -> PathBuf {
+    let in_mod = path.strip_prefix(&instance.mods_dir).ok().and_then(|p| {
+        let mut parts = p.components();
+        parts.next()?;
+        Some(parts.as_path().to_string_lossy().replace('\\', "/"))
+    });
+    let node = in_mod
+        .filter(|rel| !rel.is_empty() && path.exists())
+        .and_then(|rel| tree.node(ROOT).lookup(&rel));
+    let Some(node) = node else {
+        return path.to_path_buf();
+    };
+    let rel = tree.node(node).path();
+    if rel
+        .split('/')
+        .next()
+        .is_some_and(|d| d.eq_ignore_ascii_case("root"))
+    {
+        return path.to_path_buf();
+    }
+    let data = striptease_core::fsutil::join_case_insensitive(&instance.game_path, "Data");
+    striptease_core::fsutil::join_case_insensitive(&data, &rel)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -557,6 +586,15 @@ mod tests {
                 .lookup("skse/log.txt")
                 .is_some()
         );
+
+        // A mod's program runs inside `Data`; other paths stay.
+        let virt = |rel: &str| virtual_path(&p.instance, &p.tree, &root.join(rel));
+        let data = p.instance.game_path.join("Data");
+        assert_eq!(virt("mods/Low/low.esp"), data.join("low.esp"));
+        write(&root.join("mods/Disabled/tool.exe"), "");
+        for same in ["mods/Disabled/tool.exe", "mods/Gone/low.esp", "tools/x.exe"] {
+            assert_eq!(virt(same), root.join(same));
+        }
 
         // Second open: everything from the cache.
         let p = open_profile(&root, None, OpenOptions::default()).unwrap();

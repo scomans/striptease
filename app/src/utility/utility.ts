@@ -52,6 +52,7 @@ import type {
   ToolArchive,
   ToolCandidates,
   ToolDotnet,
+  ModProgram,
   ToolsInfo,
   LogFileInfo,
 } from '../shared/backend-api';
@@ -205,6 +206,7 @@ const api: BackendApi = {
 
   listExecutables: (dir, profile) => native.listExecutables(dir, profile) as Executable[],
   defaultExecutables: (dir) => native.defaultExecutables(dir) as Executable[],
+  modPrograms: (h) => native.modPrograms(h) as ModProgram[],
   saveExecutables: (dir, profile, list) => native.saveExecutables(dir, profile, list),
   launch: (dir, profile, title) => launch(dir, profile, title),
   launches: () => launches(),

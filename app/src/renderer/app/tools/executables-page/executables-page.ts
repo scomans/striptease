@@ -3,9 +3,12 @@
 // program through `striptease-launch` with the profile's mods.
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 
-import type { Executable, LaunchInfo } from '../../../../shared/backend-api';
+import type { Executable, LaunchInfo, ModProgram } from '../../../../shared/backend-api';
 import { Backend, Trpc } from '../../shell/services';
 import { Workspace } from '../../shell/workspace';
+
+/** Program paths compare without case and with either slash (MO2 stores both). */
+const samePath = (a: string, b: string) => a.toLowerCase().replaceAll('\\', '/') === b.toLowerCase().replaceAll('\\', '/');
 
 const EMPTY: Executable = {
   title: '',
@@ -30,6 +33,9 @@ export class ExecutablesPage {
   private readonly backend = inject(Backend);
   private readonly trpc = inject(Trpc).client;
   readonly list = signal<Executable[]>([]);
+  private readonly modPrograms = signal<ModProgram[]>([]);
+  /** Tools of the mods that are not in the list (nor in its unsaved changes). */
+  readonly found = computed(() => this.modPrograms().filter((p) => !this.list().some((e) => samePath(e.binary, p.binary))));
   readonly current = signal(0);
   readonly dirty = signal(false);
   readonly error = signal('');
@@ -52,9 +58,11 @@ export class ExecutablesPage {
 
   private async load() {
     const s = this.ws.session();
-    if (!s || this.dirty()) return;
+    if (!s) return;
     const b = await this.backend.ready;
     try {
+      this.modPrograms.set(await b.modPrograms(s.handle));
+      if (this.dirty()) return;
       this.list.set(await b.listExecutables(s.instanceDir, s.profile));
       this.modNames.set(await b.modNames(s.handle));
     } catch (e) {
@@ -83,12 +91,21 @@ export class ExecutablesPage {
     this.dirty.set(true);
   }
 
+  /** Puts a mod's tool into the list and opens it in the editor (output mod, arguments). */
+  addFound(p: ModProgram) {
+    const titles = new Set(this.list().map((e) => e.title.trim().toLowerCase()));
+    let title = p.title;
+    for (let n = 2; titles.has(title.toLowerCase()); n++) title = `${p.title} ${n}`;
+    this.list.update((l) => [...l, { ...EMPTY, title, binary: p.binary, arguments: p.arguments }]);
+    this.current.set(this.list().length - 1);
+    this.dirty.set(true);
+  }
+
   async addDefaults() {
     const s = this.ws.session();
     if (!s) return;
     const defaults = await (await this.backend.ready).defaultExecutables(s.instanceDir);
-    const have = new Set(this.list().map((e) => e.binary.toLowerCase().replaceAll('\\', '/')));
-    const missing = defaults.filter((d) => !have.has(d.binary.toLowerCase().replaceAll('\\', '/')));
+    const missing = defaults.filter((d) => !this.list().some((e) => samePath(e.binary, d.binary)));
     if (!missing.length) {
       this.info.set('All defaults are already in the list.');
       setTimeout(() => this.info.set(''), 3000);

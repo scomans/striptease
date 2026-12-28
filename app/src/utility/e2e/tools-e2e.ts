@@ -27,6 +27,7 @@ import type {
   ToolArchive,
   ToolDotnet,
   ToolRun,
+  ModProgram,
   ToolsInfo,
 } from '../../shared/backend-api';
 import * as changes from '../ai/changes';
@@ -203,6 +204,23 @@ async function main() {
     'catalog lists the table tools',
     ['loot', 'synthesis', 'dyndolod', 'pandora', 'bodyslide', 'smash'].every((id) => info.catalog.some((t) => t.id === id)),
   );
+
+  // The Run page offers tools of mods; once added, they are the same tool, not a second one.
+  const [program] = native.modPrograms(ui.handle) as ModProgram[];
+  check(
+    'tool of a mod offered for the Run page',
+    program?.binary === join(mods, 'SSEEdit', 'SSEEdit.exe') && program.mod === 'SSEEdit',
+    program,
+  );
+  const before = native.listExecutables(dir, profile) as Executable[];
+  const entry = { ...program!, workingDirectory: null, steamAppId: '', hide: false, toolbar: false, outputMod: 'Patch', cpuAffinity: '' };
+  native.saveExecutables(dir, profile, [...before, entry]);
+  const saved = (native.listExecutables(dir, profile) as Executable[]).find((e) => e.title === entry.title);
+  check('added tool can start and has its output mod', saved?.exists === true && saved.outputMod === 'Patch', saved);
+  check('added tool is not offered again', (native.modPrograms(ui.handle) as ModProgram[]).length === 0);
+  const asEntry = (native.toolsList(ui.handle) as ToolsInfo).installed.filter((t) => t.id === 'xedit');
+  check('added tool detected once', asEntry.length === 1 && asEntry[0]!.source.kind === 'executable', asEntry);
+  native.saveExecutables(dir, profile, before);
 
   // QuickAutoClean through the fake launcher.
   const started = await tools.startRun(dir, profile, { tool: 'xedit', action: 'quickAutoClean', params: { plugin: 'Patch.esp' } }, 'user');

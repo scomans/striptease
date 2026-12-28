@@ -42,6 +42,25 @@
     } @empty {
       <p class="muted">No executables yet. "Add defaults" adds SKSE and the game.</p>
     }
+    @if (found().length) {
+      <h3 class="found">Found in your mods</h3>
+      @for (p of found(); track p.binary) {
+        <div class="exe">
+          <div class="exe-main">
+            <strong>{{ p.title }}</strong>
+            <div class="muted small">{{ p.mod }}</div>
+          </div>
+          <button
+            class="st-button"
+            [disabled]="readOnly()"
+            title="Add it to the list, then choose its output mod and save"
+            (click)="addFound(p)"
+          >
+            Add
+          </button>
+        </div>
+      }
+    }
   </div>
   @if (selectedExe(); as e) {
     <form class="editor" (submit)="$event.preventDefault()">

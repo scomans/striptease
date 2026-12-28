@@ -14,6 +14,8 @@ use crate::catalog::{Automation, TOOLS, ToolDef, tool_for_exe};
 pub struct ExeInput {
     pub title: String,
     pub binary: PathBuf,
+    /// Where the running program is: inside `Data` for a program of a mod.
+    pub virtual_binary: PathBuf,
     pub arguments: String,
     pub working_directory: Option<PathBuf>,
     pub steam_app_id: String,
@@ -80,7 +82,7 @@ pub fn detect(exes: &[ExeInput], tree: Option<&FileTree>, data_dir: &Path) -> Ve
                 title: e.title.clone(),
             },
             binary: e.binary.clone(),
-            exists: e.binary.is_file() || in_data(tree, data_dir, &e.binary),
+            exists: e.binary.is_file() || in_data(tree, data_dir, &e.virtual_binary),
             arguments: e.arguments.clone(),
             working_directory: e.working_directory.clone(),
             steam_app_id: e.steam_app_id.clone(),
@@ -106,7 +108,7 @@ pub fn detect(exes: &[ExeInput], tree: Option<&FileTree>, data_dir: &Path) -> Ve
                     .replace('\\', "/")
                     .eq_ignore_ascii_case(&wanted)
             };
-            if out.iter().any(|d| same(&d.binary)) {
+            if exes.iter().any(|e| same(&e.virtual_binary)) {
                 continue;
             }
             let r#mod = tree
@@ -227,7 +229,8 @@ mod tests {
             },
             ExeInput {
                 title: "Pandora".into(),
-                binary: "/game/Data/Pandora Behaviour Engine+.exe".into(),
+                binary: "/mods/Pandora/Pandora Behaviour Engine+.exe".into(),
+                virtual_binary: "/game/Data/Pandora Behaviour Engine+.exe".into(),
                 ..Default::default()
             },
             ExeInput {
@@ -240,7 +243,7 @@ mod tests {
         let ids: Vec<_> = found.iter().map(|d| d.id).collect();
         assert_eq!(ids, ["xedit", "pandora", "bodyslide"]);
         assert!(!found[0].exists);
-        // The Pandora executable points into Data, which the tree provides.
+        // The Pandora executable is a program of a mod: found once, as the Run page entry.
         assert!(found[1].exists);
         assert!(matches!(found[1].source, ToolSource::Executable { .. }));
         match &found[2].source {
