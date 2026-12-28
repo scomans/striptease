@@ -17,6 +17,7 @@ pub mod record;
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -171,6 +172,20 @@ fn scan_file(path: &Path) -> Result<PluginScan, String> {
 
 fn has_ext(name: &str, ext: &str) -> bool {
     name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(ext)
+}
+
+/// Whether a plugin loads as a master (ESM flag or `.esm`/`.esl` extension). Reads only
+/// the start of the file; [`analyze`] reports the same as [`PluginInfo::is_master`].
+pub fn loads_as_master(path: &Path) -> bool {
+    let by_name = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("esm") || e.eq_ignore_ascii_case("esl"));
+    // Record header: type (4 bytes), size (4), flags (4).
+    let mut head = [0u8; 12];
+    by_name
+        || fs::File::open(path)
+            .and_then(|mut f| f.read_exact(&mut head))
+            .is_ok_and(|()| head.starts_with(b"TES4") && head[8] & 1 != 0)
 }
 
 /// Skims all plugins (using the cache) and computes masters, flags and conflicts.

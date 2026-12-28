@@ -5,7 +5,11 @@
 //!   with `#` are comments. Implicitly active masters are not listed.
 //! - `loadorder.txt`: every plugin in load order, including the implicit masters.
 //!
-//! Both files are written the way MO2 writes them (header line, CRLF), so MO2 and
+//! - `plugins.striptease.txt` (ours, only while needed): `plugins.txt` including the
+//!   plugins of disabled mods, which the two files above leave out. They come back at
+//!   their place and in their state once a mod provides them again.
+//!
+//! Both MO2 files are written the way MO2 writes them (header line, CRLF), so MO2 and
 //! LOOT keep reading them.
 
 use std::collections::HashSet;
@@ -79,6 +83,41 @@ pub fn build_load_order(
         push(name, &mut out);
     }
     out
+}
+
+/// Parses `plugins.striptease.txt` (same format as `plugins.txt`).
+pub fn parse_remembered(text: &str) -> Vec<PluginEntry> {
+    parse_plugins_txt(text)
+        .into_iter()
+        .map(|(name, active)| PluginEntry {
+            name,
+            active,
+            implicit: false,
+        })
+        .collect()
+}
+
+/// Adds the plugins only `remembered` has to `order`, each right behind the plugin it
+/// followed there. `order` wins for everything it lists.
+pub fn with_remembered(
+    mut order: Vec<PluginEntry>,
+    remembered: Vec<PluginEntry>,
+) -> Vec<PluginEntry> {
+    let mut seen: HashSet<String> = order.iter().map(|p| p.name.to_lowercase()).collect();
+    // Implicit plugins load first, whatever was remembered.
+    let first = order.iter().take_while(|p| p.implicit).count();
+    let mut previous: Option<String> = None;
+    for p in remembered {
+        let key = p.name.to_lowercase();
+        if seen.insert(key.clone()) {
+            let at = previous
+                .and_then(|k| order.iter().position(|o| o.name.to_lowercase() == k))
+                .map_or(first, |i| (i + 1).max(first));
+            order.insert(at, p);
+        }
+        previous = Some(key);
+    }
+    order
 }
 
 /// `plugins.txt` content: every plugin except the implicitly active ones, in load
@@ -396,6 +435,41 @@ mod tests {
         assert_eq!(
             restorable_plugins(&list, &stored),
             ["A.esp", "B.esp", "C.esp"]
+        );
+    }
+
+    #[test]
+    fn remembered_plugins_return_to_their_place() {
+        let entry = |name: &str, active: bool, implicit: bool| PluginEntry {
+            name: name.into(),
+            active,
+            implicit,
+        };
+        let order = vec![
+            entry("Skyrim.esm", true, true),
+            entry("Update.esm", true, true),
+            entry("C.esp", true, false),
+            entry("a.esp", false, false),
+        ];
+        let remembered =
+            parse_remembered("*First.esp\nSkyrim.esm\nEarly.esm\n*A.esp\n*B1.esp\nB2.esp\nC.esp\n");
+        let v: Vec<(String, bool)> = with_remembered(order, remembered)
+            .into_iter()
+            .map(|p| (p.name, p.active))
+            .collect();
+        let v: Vec<(&str, bool)> = v.iter().map(|(n, a)| (n.as_str(), *a)).collect();
+        assert_eq!(
+            v,
+            [
+                ("Skyrim.esm", true),
+                ("Update.esm", true),
+                ("Early.esm", false),
+                ("First.esp", true),
+                ("C.esp", true),
+                ("a.esp", false),
+                ("B1.esp", true),
+                ("B2.esp", false),
+            ]
         );
     }
 

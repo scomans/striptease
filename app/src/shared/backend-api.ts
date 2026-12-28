@@ -719,7 +719,7 @@ export interface LaunchInfo {
   /** Files the overwrite rules sorted out after the program exited. */
   overwriteRules?: { moved: number; discarded: number };
   /** Plugins that were enabled at the start and are not in `plugins.txt` any more. */
-  pluginsSwitchedOff?: { plugin: string; mod: string | null }[];
+  pluginsSwitchedOff?: { plugin: string; mod: string }[];
 }
 
 /** Data for the hover card of a mod. */

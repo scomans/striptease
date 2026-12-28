@@ -108,7 +108,7 @@ async function checkPlugins(dir: string, profile: string, before: string[], info
   if (!before.length) return;
   try {
     const h = (await mcpSession(dir, profile)).handle;
-    const off = native.pluginsSwitchedOff(h, before) as { plugin: string; mod: string | null }[];
+    const off = native.pluginsSwitchedOff(h, before) as { plugin: string; mod: string }[];
     if (off.length) info.pluginsSwitchedOff = off;
   } catch {
     // session gone or profile unreadable

@@ -5,7 +5,8 @@
 //! An edit writes `modlist.txt` (atomically, after a one-time backup per session), then
 //! rebuilds the profile from memory (`striptease_index::rebuild`, ~60 ms for 170,000
 //! files) and installs a new [`Session`] snapshot under the same handle. Readers that
-//! still hold the old snapshot finish undisturbed.
+//! still hold the old snapshot finish undisturbed. The plugin list follows: plugins whose
+//! mod was disabled or removed leave it, those of enabled mods return to their place.
 //!
 //! Every write first checks the write lock: MO2 holding the instance or another app
 //! process editing it makes the instance read-only.
@@ -21,6 +22,7 @@ use napi_derive::napi;
 use serde_json::{Value, json};
 use striptease_core::layout::{Outline, SepLayout, qsettings_key};
 use striptease_core::lock::mo2_running;
+use striptease_core::pluginlist::PluginEntry;
 use striptease_core::qtini::QtIni;
 use striptease_core::{EntryState, ModEntry};
 use striptease_index::LoadedProfile;
@@ -247,7 +249,54 @@ pub(crate) fn commit(
         .write_mod_list(&s.profile.profile, &entries)
         .map_err(err)?;
     let profile = striptease_index::rebuild(&s.profile, entries, refresh);
-    install(handle, derive(s, Arc::new(profile))?)
+    let new = derive(s, Arc::new(profile))?;
+    sync_plugins(&new)?;
+    install(handle, new)
+}
+
+/// Brings `plugins.txt` and `loadorder.txt` in line with the plugins the mods provide.
+fn sync_plugins(s: &Session) -> napi::Result<()> {
+    let p = &s.profile;
+    let Some(plugins) = striptease_analysis::changed_plugins(p, crate::variant(&p.instance)) else {
+        return Ok(());
+    };
+    backup(s, "plugins.txt");
+    backup(s, "loadorder.txt");
+    let order: Vec<PluginEntry> = plugins
+        .iter()
+        .map(|i| PluginEntry {
+            name: i.name.clone(),
+            active: i.active,
+            implicit: i.implicit,
+        })
+        .collect();
+    p.instance
+        .write_plugin_order(&p.profile, &order)
+        .map_err(err)?;
+    // Plugin edits before the next analysis must start from the new list.
+    let Some(a) = s.analysis.read().map_err(err)?.clone() else {
+        return Ok(());
+    };
+    let masters: HashMap<String, bool> = a
+        .plugins
+        .plugins
+        .iter()
+        .map(|i| (i.name.to_lowercase(), i.is_master))
+        .collect();
+    let pending = order
+        .into_iter()
+        .zip(&plugins)
+        .map(|(e, i)| {
+            let known = masters.get(&e.name.to_lowercase()).copied();
+            let master = known.unwrap_or_else(|| {
+                i.path
+                    .as_deref()
+                    .is_some_and(striptease_plugins::loads_as_master)
+            });
+            (e, master)
+        })
+        .collect();
+    s.shared.set_pending_plugins(a, pending)
 }
 
 /// Reads `meta.ini` of the named mods again (files and list unchanged) and installs the

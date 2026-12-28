@@ -1589,7 +1589,7 @@ pub fn active_plugins(dir: String, profile: String) -> napi::Result<Vec<String>>
 
 /// Plugins of `before` (from [`active_plugins`]) that `plugins.txt` no longer enables,
 /// with the mod providing each (PLAN Phase 9, Load Order Detective): something switched
-/// them off while the program ran.
+/// them off while the program ran. Plugins whose mod was disabled meanwhile do not count.
 #[napi(catch_unwind, ts_return_type = "unknown")]
 pub fn plugins_switched_off(handle: u32, before: Vec<String>) -> napi::Result<Json> {
     let s = session(handle)?;
@@ -1601,12 +1601,10 @@ pub fn plugins_switched_off(handle: u32, before: Vec<String>) -> napi::Result<Js
     let off: Vec<Value> = before
         .iter()
         .filter(|n| !now.contains(*n))
-        .map(|n| {
-            let origin = inputs
-                .iter()
-                .find(|i| i.name.eq_ignore_ascii_case(n))
-                .map(|i| i.origin.clone().unwrap_or_else(|| "game".into()));
-            json!({ "plugin": n, "mod": origin })
+        .filter_map(|n| {
+            let i = inputs.iter().find(|i| i.name.eq_ignore_ascii_case(n))?;
+            let origin = i.origin.as_deref().unwrap_or("game");
+            Some(json!({ "plugin": n, "mod": origin }))
         })
         .collect();
     Ok(Json(json!(off)))

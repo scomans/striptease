@@ -76,7 +76,7 @@ export class ExecutablesPage {
   }
 
   switchedOffText(off: NonNullable<LaunchInfo['pluginsSwitchedOff']>): string {
-    return off.map((o) => (o.mod ? `${o.plugin} (${o.mod})` : o.plugin)).join('\n');
+    return off.map((o) => `${o.plugin} (${o.mod})`).join('\n');
   }
 
   patch(p: Partial<Executable>) {

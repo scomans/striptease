@@ -136,3 +136,75 @@ plugins:
     let _ = serde_json::to_string(&a.mods).unwrap();
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn plugins_leave_and_return_with_their_mod() {
+    let root = std::env::temp_dir().join(format!("striptease-plugin-sync-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let game = root.join("game");
+    write(&game.join("SkyrimSE.exe"), b"");
+    write(&game.join("Data/Skyrim.esm"), b"");
+    let inst = root.join("instance");
+    write(
+        &inst.join("ModOrganizer.ini"),
+        format!(
+            "[General]\ngameName=Skyrim Special Edition\ngamePath=@ByteArray({})\nselected_profile=@ByteArray(Default)\n",
+            game.display()
+        )
+        .as_bytes(),
+    );
+    let profile = inst.join("profiles/Default");
+    write(
+        &profile.join("plugins.txt"),
+        b"*A.esp\n*Shared.esp\n*B.esp\nOff.esp\n*C.esp\n",
+    );
+    write(
+        &profile.join("loadorder.txt"),
+        b"Skyrim.esm\nA.esp\nShared.esp\nB.esp\nOff.esp\nC.esp\n",
+    );
+    for file in [
+        "One/A.esp",
+        "One/Shared.esp",
+        "One/C.esp",
+        "Two/B.esp",
+        "Two/Off.esp",
+        "Two/Shared.esp",
+    ] {
+        write(&inst.join("mods").join(file), b"");
+    }
+
+    // Opens the profile with these mods and writes the plugin files if they changed.
+    let sync = |mods: &str| {
+        write(&profile.join("modlist.txt"), mods.as_bytes());
+        let p = open_profile(&inst, None, OpenOptions::default()).unwrap();
+        let plugins = changed_plugins(&p, GameVariant::SkyrimSE)?;
+        let order: Vec<_> = plugins
+            .into_iter()
+            .map(|i| pluginlist::PluginEntry {
+                name: i.name,
+                active: i.active,
+                implicit: i.implicit,
+            })
+            .collect();
+        p.instance.write_plugin_order(&p.profile, &order).unwrap();
+        assert!(changed_plugins(&p, GameVariant::SkyrimSE).is_none());
+        let text = fs::read_to_string(profile.join("plugins.txt")).unwrap();
+        let lines: Vec<String> = text.lines().skip(1).map(str::to_string).collect();
+        Some(lines.join(" "))
+    };
+    let all = "*A.esp *Shared.esp *B.esp Off.esp *C.esp";
+    assert_eq!(sync("+Two\n+One\n"), None);
+    // Another mod still provides Shared.esp.
+    assert_eq!(
+        sync("-Two\n+One\n").as_deref(),
+        Some("*A.esp *Shared.esp *C.esp")
+    );
+    assert_eq!(sync("-Two\n-One\n").as_deref(), Some(""));
+    assert_eq!(
+        sync("+Two\n-One\n").as_deref(),
+        Some("*Shared.esp *B.esp Off.esp")
+    );
+    assert_eq!(sync("+Two\n+One\n").as_deref(), Some(all));
+    assert!(!profile.join("plugins.striptease.txt").exists());
+    fs::remove_dir_all(&root).unwrap();
+}

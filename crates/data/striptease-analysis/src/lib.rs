@@ -93,8 +93,20 @@ fn data_root_files(data: &Path) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
-/// Plugins of the profile in load order with the file that wins for each.
+/// Plugins of the profile in load order with the file that wins for each. Plugins without
+/// a file (their mod is disabled or gone) are left out.
 pub fn plugin_inputs(p: &LoadedProfile, variant: GameVariant) -> Vec<PluginInput> {
+    read_plugins(p, variant).0
+}
+
+/// The plugins of [`plugin_inputs`] if the profile's files must be rewritten to match them:
+/// they list plugins without a file, or lack one that came back with its mod.
+pub fn changed_plugins(p: &LoadedProfile, variant: GameVariant) -> Option<Vec<PluginInput>> {
+    let (inputs, outdated) = read_plugins(p, variant);
+    outdated.then_some(inputs)
+}
+
+fn read_plugins(p: &LoadedProfile, variant: GameVariant) -> (Vec<PluginInput>, bool) {
     let game = &p.instance.game_path;
     let data = game.join("Data");
     let data_files = data_root_files(&data);
@@ -122,17 +134,21 @@ pub fn plugin_inputs(p: &LoadedProfile, variant: GameVariant) -> Vec<PluginInput
     {
         implicit.extend(pluginlist::parse_ccc(&ccc));
     }
-    // Only implicit plugins that exist load.
-    implicit.retain(|n| {
+    let exists = |n: &str| {
         let k = n.to_lowercase();
         data_files.contains_key(&k) || from_mods.contains_key(&k)
-    });
+    };
+    // Only implicit plugins that exist load.
+    implicit.retain(|n| exists(n));
     let (plugins_txt, loadorder_txt) = p.instance.plugin_files(&p.profile);
-    let mut order = pluginlist::build_load_order(
+    let in_files = pluginlist::build_load_order(
         plugins_txt.as_deref().unwrap_or(""),
         loadorder_txt.as_deref(),
         &implicit,
     );
+    let mut order = p.instance.known_plugins(&p.profile, &implicit);
+    order.retain(|e| exists(&e.name));
+    let outdated = order != in_files;
     // Like MO2: plugins that exist (newly installed or enabled mods, the game's Data
     // folder) but are in neither file are listed at the end, inactive. `.esm`/`.esl`
     // files come before `.esp` ones; edits then write them into both files.
@@ -151,7 +167,7 @@ pub fn plugin_inputs(p: &LoadedProfile, variant: GameVariant) -> Vec<PluginInput
         active: false,
         implicit: false,
     }));
-    order
+    let inputs = order
         .into_iter()
         .map(|e| {
             let key = e.name.to_lowercase();
@@ -170,7 +186,8 @@ pub fn plugin_inputs(p: &LoadedProfile, variant: GameVariant) -> Vec<PluginInput
                 origin,
             }
         })
-        .collect()
+        .collect();
+    (inputs, outdated)
 }
 
 /// Winning DLLs under `SKSE/Plugins` and the facts about the installed game.

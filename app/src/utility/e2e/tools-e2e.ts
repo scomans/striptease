@@ -416,6 +416,28 @@ async function main() {
   const released = native.pluginPins(ui.handle) as PluginPins;
   check('pins released', !released.last.length && !released.locked.length, released);
 
+  // Plugins leave the list with their mod and return to their place and state.
+  const pluginsTxt = () => readFileSync(join(dir, 'profiles', 'Default', 'plugins.txt'), 'utf8');
+  await analyze(ui.handle, true);
+  native.setPluginsActive(ui.handle, ['Child.esp'], false);
+  await analyze(ui.handle, true);
+  const withOrphan = { order: lo().join(), plugins: pluginsTxt() };
+  const orphan = (await native.jumpCandidates(ui.handle, 'Orphan', 10)).find((c) => c.name === 'Orphan')!.index;
+  await native.setModsEnabled(ui.handle, [orphan], false);
+  const gone = lo().filter((n) => ['Gone.esm', 'Orphan.esp', 'Child.esp'].includes(n));
+  check('plugins of a disabled mod leave both files', !gone.length && !/Orphan|Child|Gone/.test(pluginsTxt()), pluginsTxt());
+  // Without a new analysis: the edit must not bring them back.
+  native.setPluginsActive(ui.handle, ['Loose.esp'], false);
+  native.setPluginsActive(ui.handle, ['Loose.esp'], true);
+  check('a plugin edit right after does not bring them back', !/Orphan|Child|Gone/.test(pluginsTxt()), pluginsTxt());
+  await native.setModsEnabled(ui.handle, [orphan], true);
+  check('plugins return with their mod', lo().join() === withOrphan.order && pluginsTxt() === withOrphan.plugins, {
+    withOrphan,
+    order: lo(),
+    plugins: pluginsTxt(),
+  });
+  await analyze(ui.handle, true);
+
   // Game registry entries: the synthetic game has no Wine prefix, so the check reports
   // that instead of guessing (the Tools page then shows no banner).
   if (process.platform !== 'win32') {

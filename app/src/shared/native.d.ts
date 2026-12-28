@@ -1117,7 +1117,7 @@ export declare function pluginRows(handle: number, start: number, count: number)
 /**
  * Plugins of `before` (from [`active_plugins`]) that `plugins.txt` no longer enables,
  * with the mod providing each (PLAN Phase 9, Load Order Detective): something switched
- * them off while the program ran.
+ * them off while the program ran. Plugins whose mod was disabled meanwhile do not count.
  */
 export declare function pluginsSwitchedOff(handle: number, before: Array<string>): unknown
 

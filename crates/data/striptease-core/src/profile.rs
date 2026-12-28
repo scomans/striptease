@@ -10,7 +10,11 @@ use std::path::{Path, PathBuf};
 use crate::fsutil::write_atomic;
 use crate::instance::{Instance, InstanceError, io_err};
 use crate::modlist::{self, EntryState, MO2_HEADER};
+use crate::pluginlist::{self, PluginEntry};
 use crate::qtini::{IniEdit, QtIni};
+
+/// In the profile folder, so that it is copied and renamed with the profile.
+const REMEMBERED_PLUGINS: &str = "plugins.striptease.txt";
 
 /// Per-profile options from `settings.ini`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -210,6 +214,48 @@ impl Instance {
     ) -> Result<(), InstanceError> {
         let p = self.profile_dir(profile).join("modlist.txt");
         write_atomic(&p, modlist::serialize(entries).as_bytes()).map_err(io_err(&p))
+    }
+
+    /// Every plugin the profile knows in load order, including those remembered from mods
+    /// that are disabled now. `implicit`: see [`pluginlist::build_load_order`].
+    pub fn known_plugins(&self, profile: &str, implicit: &[String]) -> Vec<PluginEntry> {
+        let (plugins, loadorder) = self.plugin_files(profile);
+        let listed = pluginlist::build_load_order(
+            plugins.as_deref().unwrap_or(""),
+            loadorder.as_deref(),
+            implicit,
+        );
+        let remembered = fs::read(self.profile_dir(profile).join(REMEMBERED_PLUGINS))
+            .map(|b| pluginlist::parse_remembered(&String::from_utf8_lossy(&b)))
+            .unwrap_or_default();
+        pluginlist::with_remembered(listed, remembered)
+    }
+
+    /// Writes a profile's `plugins.txt` and `loadorder.txt`. Known plugins that `order`
+    /// leaves out are remembered with their place and state.
+    pub fn write_plugin_order(
+        &self,
+        profile: &str,
+        order: &[PluginEntry],
+    ) -> Result<(), InstanceError> {
+        let dir = self.profile_dir(profile);
+        let known = pluginlist::with_remembered(order.to_vec(), self.known_plugins(profile, &[]));
+        // First, so that nothing is lost if a later write fails.
+        let p = dir.join(REMEMBERED_PLUGINS);
+        if known.len() > order.len() {
+            let text = pluginlist::serialize_plugins_txt(&known);
+            write_atomic(&p, text.as_bytes()).map_err(io_err(&p))?;
+        } else if p.exists() {
+            fs::remove_file(&p).map_err(io_err(&p))?;
+        }
+        for (file, text) in [
+            ("plugins.txt", pluginlist::serialize_plugins_txt(order)),
+            ("loadorder.txt", pluginlist::serialize_loadorder_txt(order)),
+        ] {
+            let p = dir.join(file);
+            write_atomic(&p, text.as_bytes()).map_err(io_err(&p))?;
+        }
+        Ok(())
     }
 }
 

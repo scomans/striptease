@@ -15,8 +15,7 @@ use striptease_analysis::AnalysisOptions;
 use striptease_core::lock::{InstanceLock, mo2_running};
 use striptease_core::pluginlist::{
     LockedPlugin, MasterCheck, PinItem, PluginEntry, PluginPins, apply_pins,
-    plugins_with_missing_masters, restorable_plugins, serialize_loadorder_txt,
-    serialize_plugins_txt,
+    plugins_with_missing_masters, restorable_plugins,
 };
 use striptease_core::profile::ProfileSettings;
 use striptease_core::qtini::QtIni;
@@ -140,17 +139,10 @@ pub(crate) fn write_plugins(s: &Session, order: &[OrderItem]) -> napi::Result<()
     crate::edit::backup(s, "plugins.txt");
     crate::edit::backup(s, "loadorder.txt");
     let entries: Vec<PluginEntry> = order.iter().map(|o| o.entry.clone()).collect();
-    let dir = s.profile.instance.profile_dir(&s.profile.profile);
-    striptease_core::fsutil::write_atomic(
-        &dir.join("plugins.txt"),
-        serialize_plugins_txt(&entries).as_bytes(),
-    )
-    .map_err(err)?;
-    striptease_core::fsutil::write_atomic(
-        &dir.join("loadorder.txt"),
-        serialize_loadorder_txt(&entries).as_bytes(),
-    )
-    .map_err(err)?;
+    s.profile
+        .instance
+        .write_plugin_order(&s.profile.profile, &entries)
+        .map_err(err)?;
     if let Some(a) = s.analysis.read().map_err(err)?.clone() {
         s.shared.set_pending_plugins(
             a,
@@ -269,7 +261,10 @@ fn write_stored(s: &Session, names: &[String]) -> napi::Result<()> {
 /// those could be switched on again now.
 fn missing_master_state(s: &Session) -> napi::Result<(Vec<String>, Vec<String>, Vec<String>)> {
     let checks = master_checks(s, &plugin_order(s)?)?;
-    let stored = read_stored(s);
+    // Plugins of disabled mods stay remembered, but there is nothing to show or restore.
+    let known: HashSet<String> = checks.iter().map(|c| c.name.to_lowercase()).collect();
+    let mut stored = read_stored(s);
+    stored.retain(|n| known.contains(&n.to_lowercase()));
     let restorable = restorable_plugins(&checks, &stored);
     Ok((plugins_with_missing_masters(&checks), stored, restorable))
 }
@@ -320,11 +315,10 @@ pub fn restore_missing_master_plugins(handle: u32) -> napi::Result<u32> {
         }
         write_plugins(&s, &order)?;
     }
-    // Forget what was restored and what no longer exists in the load order.
-    let known: HashSet<String> = order.iter().map(|p| p.entry.name.to_lowercase()).collect();
+    // Plugins that are not in the load order now may return with their mod.
     let rest: Vec<String> = stored
         .into_iter()
-        .filter(|n| known.contains(&n.to_lowercase()) && !set.contains(&n.to_lowercase()))
+        .filter(|n| !set.contains(&n.to_lowercase()))
         .collect();
     write_stored(&s, &rest)?;
     Ok(back.len() as u32)
