@@ -40,6 +40,7 @@ import {
   type Whiteout,
 } from '../../shared/backend-api';
 import * as events from '../events';
+import { allowAlways, isAllowed } from './allowed-runs';
 import { bbcodeToText } from './bbcode';
 import * as fomodSuggest from './fomod-suggest';
 import * as goals from './goals';
@@ -59,6 +60,9 @@ const DESCRIPTION_MAX = 12_000;
 function namesOf(flags: number): ModFlagName[] {
   return flagNames.filter((n) => flags & ModFlag[n]);
 }
+
+/** Answers to the question before a tool run. */
+const RUN = { once: 'Run', always: 'Always run with exactly these parameters', no: "Don't run" };
 
 const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
 const fail = (message: string) => ({ content: [{ type: 'text' as const, text: message }], isError: true });
@@ -1311,7 +1315,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     {
       title: 'Run a modding tool',
       description:
-        'Runs a tool action with the deployment (virtual Data folder). The user is asked in the app first. Everything ' +
+        'Runs a tool action with the deployment (virtual Data folder). The user is asked in the app first, ' +
+        'unless they always allow exactly this run. Everything ' +
         "the tool writes lands in the run's own folder and is applied afterwards: changed files go back into the mod " +
         "they came from, new files to the executable's output mod or the overwrite folder, LOD output to its own mod. " +
         'Every run can be reverted by the user. xEdit quickAutoClean reports removed ITMs/undeleted references. ' +
@@ -1334,20 +1339,33 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       const act = def?.actions.find((a) => a.id === action);
       if (!def || !act) throw new Error(`unknown tool action ${id}/${action}; see list_tools`);
       const shown = Object.entries(params)
-        .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`)
+        .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
         .join('; ');
-      const q = await changes.ask(
-        s.instanceDir,
-        `The AI wants to run ${def.name}: ${act.title}${shown ? ` (${shown})` : ''}`,
-        ['Run', "Don't run"],
-        false,
-        Math.min(waitSeconds || 120, changes.MAX_WAIT_S),
-        `${reason}\n\n${act.description}`,
-      );
-      if (q.status !== 'answered' || q.answer !== 'Run')
-        return text({ status: 'declined', answer: q.answer ?? q.status, next: 'The user did not allow the run. Ask before trying again.' });
+      const title = `${def.name}: ${act.title}${shown ? ` (${shown})` : ''}`;
+      // The program that is asked about is the one that starts, also when it was not named.
+      const program = binary ?? info.installed.find((i) => i.id === id && i.exists)?.binary;
+      const request = { tool: id, action, params, binary: program };
+      if (!isAllowed(s.instanceDir, s.profile, request)) {
+        const q = await changes.ask(
+          s.instanceDir,
+          `The AI wants to run ${title}`,
+          [RUN.once, RUN.always, RUN.no],
+          false,
+          Math.min(waitSeconds || 120, changes.MAX_WAIT_S),
+          `${reason}\n\n${act.description}\n\n` +
+            `"Always" covers only this run in the profile ${s.profile}${program ? ` with ${program}` : ''}. ` +
+            'You can take it back on the Tools page.',
+        );
+        if (q.status !== 'answered' || (q.answer !== RUN.once && q.answer !== RUN.always))
+          return text({
+            status: 'declined',
+            answer: q.answer ?? q.status,
+            next: 'The user did not allow the run. Ask before trying again.',
+          });
+        if (q.answer === RUN.always) allowAlways(s.instanceDir, s.profile, request, title);
+      }
       const started = Date.now();
-      const run = await toolRuns.startRun(s.instanceDir, s.profile, { tool: id, action, params, binary }, 'ai');
+      const run = await toolRuns.startRun(s.instanceDir, s.profile, request, 'ai');
       const left = Math.max(0, waitSeconds * 1000 - (Date.now() - started));
       const r = run.status === 'running' ? await toolRuns.waitRun(s.instanceDir, run.id, left) : run;
       return text({

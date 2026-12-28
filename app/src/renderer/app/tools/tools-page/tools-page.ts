@@ -303,6 +303,13 @@ export class ToolsPage {
     await this.act((dir, profile) => b.toolRunRevert(dir, profile, r.id));
   }
 
+  /** Takes back the permission to start a run without asking. */
+  async askAgain(id: string) {
+    const s = this.ws.session();
+    if (!s) return;
+    await this.ws.aiAction(async () => (await this.backend.ready).allowedRunRemove(s.instanceDir, id));
+  }
+
   toggle(id: string) {
     const next = new Set(this.expanded());
     if (next.has(id)) next.delete(id);

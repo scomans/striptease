@@ -466,6 +466,22 @@
         <p class="muted">Nothing yet.</p>
       }
     </section>
+
+    @if (ws.ai()?.allowedRuns?.length) {
+      <section class="activity">
+        <h2>Always allowed for the AI</h2>
+        <p class="muted small">The AI starts these without asking. Anything that differs, even in one parameter, still asks you.</p>
+        @for (r of ws.ai()!.allowedRuns; track r.id) {
+          <div class="entry">
+            <div class="entry-text">
+              <div>{{ r.title }}</div>
+              <div class="muted small" [title]="r.scope.binary ?? ''">Profile {{ r.scope.profile }}</div>
+            </div>
+            <button class="st-button" title="The AI has to ask before this run again" (click)="askAgain(r.id)">Ask again</button>
+          </div>
+        }
+      </section>
+    }
   </div>
 </div>
 

@@ -1322,6 +1322,21 @@ export interface Autonomy {
   maxSize: number;
 }
 
+/** A tool run the AI may start without asking, exactly as it is here. */
+export interface AllowedRun {
+  id: string;
+  /** Tool, action and parameters in words. */
+  title: string;
+  scope: {
+    tool: string;
+    action: string;
+    params: Record<string, unknown>;
+    /** The program file (null: built into the app). */
+    binary: string | null;
+    profile: string;
+  };
+}
+
 export interface Question {
   id: number;
   instanceDir: string;
@@ -1347,6 +1362,7 @@ export interface AiState {
   /** Mods waiting for the AI CLI to sort them in (it has not started on them yet). */
   modsToPlace: string[];
   autonomy: Autonomy;
+  allowedRuns: AllowedRun[];
 }
 
 export interface LootGroup {
@@ -1721,6 +1737,8 @@ export type BackendApi = {
   /** A change by the user, as a change set applied at once (undoable). */
   userChange(dir: string, profile: string, title: string, ops: ChangeOp[]): Promise<ChangeSet>;
   setAutonomy(dir: string, value: Autonomy): Autonomy;
+  /** Takes back the permission for a tool run (`AiState.allowedRuns`): the AI has to ask again. */
+  allowedRunRemove(dir: string, id: string): void;
   answerQuestion(id: number, answer: string | null): void;
   lootRules(dir: string, profile: string): Promise<LootRules>;
 

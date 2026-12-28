@@ -30,6 +30,7 @@ import type {
   ModProgram,
   ToolsInfo,
 } from '../../shared/backend-api';
+import { askAgain } from '../ai/allowed-runs';
 import * as changes from '../ai/changes';
 import { startMcpServer } from '../ai/mcp';
 import { native } from '../native';
@@ -604,6 +605,25 @@ async function main() {
   check('run_tool approved and applied', ran.json['status'] === 'applied', ran.text.slice(0, 500));
   const lr = await call('list_tool_runs', { instanceDir: dir });
   check('list_tool_runs', !lr.isError && Array.isArray(lr.json) && (lr.json as unknown as unknown[]).length === 4, lr.text.slice(0, 300));
+
+  // "Always": the same run starts without a question; any difference asks again.
+  const ALWAYS = 'Always run with exactly these parameters';
+  await Promise.all([call('ask_user', { instanceDir: dir, question: 'e2e?', choices: [ALWAYS] }), answerNext(ALWAYS)]);
+  check('an answer to ask_user allows no run', (await changes.state(dir)).allowedRuns.length === 0);
+  const [always] = await Promise.all([call('run_tool', args), answerNext(ALWAYS)]);
+  check('run_tool always allowed: runs', always.json['status'] === 'applied', always.text.slice(0, 500));
+  const allowed = (await changes.state(dir)).allowedRuns;
+  check('permission listed', allowed.length === 1 && allowed[0]!.scope.binary === xedit?.binary, allowed);
+  // A question would time out and decline the run.
+  const silent = await call('run_tool', { ...args, reason: 'another reason', waitSeconds: 5 });
+  check('same run starts without asking', silent.json['status'] === 'applied', silent.text.slice(0, 500));
+  const [other] = await Promise.all([call('run_tool', { ...args, params: { plugin: 'Base.esp' } }), answerNext("Don't run")]);
+  check('another parameter asks', other.json['status'] === 'declined', other.text);
+  const [more] = await Promise.all([call('run_tool', { ...args, params: { ...args.params, x: true } }), answerNext("Don't run")]);
+  check('an additional parameter asks', more.json['status'] === 'declined', more.text);
+  askAgain(dir, allowed[0]!.id);
+  const [again] = await Promise.all([call('run_tool', args), answerNext("Don't run")]);
+  check('asks again after the permission was taken back', again.json['status'] === 'declined', again.text);
   await client.close();
 
   const failed = checks.filter((c) => !c.ok);

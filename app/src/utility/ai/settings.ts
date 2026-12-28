@@ -1,9 +1,9 @@
-// Global AI settings in `ai.json` of the config folder: the selected AI CLI and the
-// autonomy per instance.
+// Global AI settings in `ai.json` of the config folder: the selected AI CLI, and per
+// instance the autonomy and the tool runs that are always allowed.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { AgentId, Autonomy } from '../../shared/backend-api';
+import type { AgentId, AllowedRun, Autonomy } from '../../shared/backend-api';
 import { configDir, writeAtomic } from '../paths';
 
 export interface AiSettings {
@@ -11,6 +11,8 @@ export interface AiSettings {
   agent?: AgentId;
   /** By instance key. */
   instances: Record<string, Autonomy>;
+  /** By instance key (see allowed-runs.ts). */
+  allowedRuns?: Record<string, AllowedRun[]>;
 }
 
 const settingsFile = () => join(configDir(), 'ai.json');

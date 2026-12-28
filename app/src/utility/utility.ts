@@ -59,6 +59,7 @@ import type {
 import { serve, type Endpoint } from '../shared/rpc';
 import * as fomodSuggest from './ai/fomod-suggest';
 import * as goals from './ai/goals';
+import { askAgain } from './ai/allowed-runs';
 import * as changes from './ai/changes';
 import { queueModsToPlace, takeModsToPlace } from './ai/place-queue';
 import * as events from './events';
@@ -330,6 +331,7 @@ const api: BackendApi = {
   changeSetRefresh: (dir, id) => changes.refresh(dir, id),
   userChange: (dir, profile, title, ops) => changes.userChange(dir, profile, title, ops),
   setAutonomy: (dir, value) => changes.setAutonomy(dir, value),
+  allowedRunRemove: (dir, id) => askAgain(dir, id),
   answerQuestion: (id, answer) => changes.answer(id, answer),
   lootRules: (dir, profile) => changes.lootRules(dir, profile),
 

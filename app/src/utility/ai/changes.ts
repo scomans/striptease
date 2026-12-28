@@ -16,6 +16,7 @@ import { masterlistFiles } from '../masterlist';
 import { fetchUpdates } from '../nexus';
 import { native } from '../native';
 import { edited, instanceSession, isVr, mcpSession } from '../sessions';
+import { allowedRuns } from './allowed-runs';
 import { modsToPlace } from './place-queue';
 import { readAiSettings, updateAiSettings } from './settings';
 
@@ -456,5 +457,6 @@ export async function state(dir: string): Promise<AiState> {
     questions: [...questions.values()].filter((q) => key(q.instanceDir) === k).map((q) => ({ ...q, resolve: undefined })),
     modsToPlace: modsToPlace(dir),
     autonomy: autonomy(dir),
+    allowedRuns: allowedRuns(dir),
   };
 }
