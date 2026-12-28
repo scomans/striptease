@@ -582,15 +582,20 @@ mod tests {
         }
         let mut logs = list_logs(&sources, &dlls());
         logs.sort_by(|a, b| a.name.cmp(&b.name));
+        // The same files: on Windows the listed path may keep the spelling asked for.
+        let on_disk = |p: &Path| fs::canonicalize(p).unwrap();
         let got: Vec<_> = logs
             .iter()
-            .map(|l| (l.path.clone(), l.r#mod.as_deref()))
+            .map(|l| (on_disk(&l.path), l.r#mod.as_deref()))
             .collect();
         assert_eq!(
             got,
             [
-                (moved.join("Sub/EngineFixes.log"), Some("SSE Engine Fixes")),
-                (written.join("MCMHelper.log"), Some("MCM Helper")),
+                (
+                    on_disk(&moved.join("Sub/EngineFixes.log")),
+                    Some("SSE Engine Fixes")
+                ),
+                (on_disk(&written.join("MCMHelper.log")), Some("MCM Helper")),
             ]
         );
     }
