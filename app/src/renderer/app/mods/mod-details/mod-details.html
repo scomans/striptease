@@ -21,9 +21,6 @@
     Explain with {{ ws.agentName() }}
   </button>
   <span class="st-spacer"></span>
-  @if (!large()) {
-    <button class="st-button ghost" title="Show the mod information in a large window (Ctrl+I)" (click)="expand.emit()">Window</button>
-  }
   <button class="st-button ghost" (click)="closed.emit()">Close</button>
 </div>
 @if (error()) {

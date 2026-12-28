@@ -1,16 +1,9 @@
 :host {
   display: block;
+  height: 100%;
   overflow: auto;
-  border-top: 1px solid var(--st-color-border);
   background: var(--st-color-surface);
   padding: var(--st-space-2) var(--st-space-3);
-}
-:host(.large) {
-  border-top: none;
-  height: 100%;
-}
-:host(.large) .notes {
-  min-height: 160px;
 }
 .check {
   display: inline-flex;
@@ -175,6 +168,7 @@ h2 {
 }
 .notes {
   height: auto;
+  min-height: 160px;
   padding: var(--st-space-1) var(--st-space-2);
   resize: vertical;
 }

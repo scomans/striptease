@@ -1,7 +1,7 @@
 // Mod information (PLAN Phase 8 "Mod-Info-Dialog"): notes, tags, categories, findings,
 // conflict partners, all files (hide/unhide, preview), the conflicting files (paged from
 // the backend), INI files (edit), images, the Nexus data and the recorded FOMOD choices.
-// Shown as the details panel under the mod list, or large in its own dialog.
+// Shown in the mod information dialog.
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 
 import {
@@ -32,7 +32,6 @@ const THUMBS = 60;
   selector: 'st-mod-details',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [EndorseButton, FilePreviewView],
-  host: { '[class.large]': 'large()' },
   templateUrl: './mod-details.html',
   styleUrl: './mod-details.css',
 })
@@ -49,10 +48,7 @@ export class ModDetailsPanel {
   readonly annotated = output<number>();
   readonly reinstall = output<number>();
   readonly reconstruct = output<number>();
-  /** Shown in its own dialog (more room, no "Window" button). */
-  readonly large = input(false);
   readonly initialTab = input<DetailsTab>('info');
-  readonly expand = output<void>();
   readonly editCategories = output<number>();
 
   private readonly trpc = inject(Trpc).client;

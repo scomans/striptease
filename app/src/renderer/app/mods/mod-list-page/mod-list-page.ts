@@ -45,7 +45,7 @@ import type { DownloadsActions } from '../../downloads/downloads-panel/downloads
 import { FomodReviewDialog } from '../../downloads/fomod-review-dialog/fomod-review-dialog';
 import { Installer, type Placement } from '../../downloads/installer';
 import { ReconstructResultDialog } from '../../downloads/reconstruct-result-dialog/reconstruct-result-dialog';
-import { type DetailsTab, ModDetailsPanel } from '../mod-details/mod-details';
+import type { DetailsTab } from '../mod-details/mod-details';
 import { type DropTarget, INDENT, ModListDrag } from '../mod-list-drag';
 import type { ModInfoData, ModInfoResult } from '../mod-info-dialog/mod-info-dialog';
 import { ModUpdates } from '../mod-updates';
@@ -147,7 +147,7 @@ interface MenuState {
 @Component({
   selector: 'st-mod-list-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VirtualList, ModDetailsPanel, ModHoverCard, NgComponentOutlet, ContextMenu],
+  imports: [VirtualList, ModHoverCard, NgComponentOutlet, ContextMenu],
   host: { '[style]': 'columnVars()' },
   templateUrl: './mod-list-page.html',
   styleUrl: './mod-list-page.css',
@@ -246,8 +246,6 @@ export class ModListPage implements AfterViewInit, MeasuredList {
   readonly filterMenu = signal<{ x: number; bottom: number } | null>(null);
   readonly activeChips = computed(() => CHIPS.filter((c) => (this.flags() & c.flag) !== 0));
   readonly sort = signal<{ key: ModSortKey; desc: boolean }>({ key: 'priority', desc: false });
-  /** Row shown in the details panel. */
-  readonly selected = signal<ModRow | null>(null);
   /** Selected full-list indices. */
   readonly selection = signal<ReadonlySet<number>>(new Set());
   private anchor = 0;
@@ -266,11 +264,8 @@ export class ModListPage implements AfterViewInit, MeasuredList {
     canReorder: () => this.canDrag(),
     readOnly: () => this.readOnly(),
     rowByIndex: (i) => this.rowByIndex(i),
-    clicked: (row) => {
-      // A click: the clicked row alone, and its details for mods.
-      this.selection.set(new Set([row.index]));
-      if (!row.separator) this.selected.set(row);
-    },
+    // A click only selects the row; a double click opens the mod information.
+    clicked: (row) => this.selection.set(new Set([row.index])),
     reorder: (indices, names, drop) =>
       void this.edited((c, h) => c.moveMods(h, indices, drop.target, drop.into, drop.depth), true).then(() => this.reselect(names)),
     install: (files, drop) => void this.installFiles(files, drop),
@@ -470,10 +465,6 @@ export class ModListPage implements AfterViewInit, MeasuredList {
               rows.forEach((r, k) => (next[chunk * CHUNK + k] = r));
               return next;
             });
-            // Keep the details row current (its counts change with edits).
-            const sel = this.selected();
-            const fresh = sel && rows.find((r) => r.name === sel.name);
-            if (fresh) this.selected.set(fresh);
           } catch (e) {
             if ((e as Error).name !== 'AbortError') throw e;
           } finally {
@@ -719,7 +710,6 @@ export class ModListPage implements AfterViewInit, MeasuredList {
     )
       return;
     this.selection.set(new Set());
-    if (this.selected() && indices.includes(this.selected()!.index)) this.selected.set(null);
     await this.edited((c, h) => c.removeMods(h, indices), true);
   }
 
@@ -1238,8 +1228,7 @@ export class ModListPage implements AfterViewInit, MeasuredList {
       void (this.focusCount() ? this.endFocus() : sel.length ? this.focusOn(sel) : undefined);
     } else if (sc.matches('info', e)) {
       e.preventDefault();
-      const row = this.selected() ?? first;
-      if (row) void this.openInfo(row);
+      if (first) void this.openInfo(first);
     } else if (sc.matches('pin', e)) {
       e.preventDefault();
       if (first) void this.togglePin(first);

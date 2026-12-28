@@ -335,22 +335,6 @@
     </div>
   }
 }
-@if (selected(); as sel) {
-  @defer {
-    <st-mod-details
-      class="details"
-      [handle]="session().handle"
-      [row]="sel"
-      [version]="ws.editSeq()"
-      (closed)="selected.set(null)"
-      (annotated)="afterAnnotationChange()"
-      (reinstall)="reinstall({ index: $event, name: sel.name })"
-      (reconstruct)="reconstruct([$event])"
-      (expand)="openInfo(sel)"
-      (editCategories)="openCategories([$event])"
-    />
-  }
-}
 @if (hover(); as h) {
   <st-mod-hover-card [data]="h.data" [style.left.px]="h.x" [style.top.px]="h.y" />
 }

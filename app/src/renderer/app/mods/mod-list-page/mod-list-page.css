@@ -245,10 +245,6 @@
 .placeholder {
   height: 100%;
 }
-.details {
-  flex: none;
-  max-height: 42%;
-}
 .main {
   position: relative;
   flex: 1;

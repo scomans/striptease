@@ -1,6 +1,6 @@
-// The mod information in a large dialog (PLAN Phase 8 "Mod-Info-Dialog"): the same
-// panel as under the mod list, with more room. Actions that belong to the mod list
-// (reinstall, reconstruct) close the dialog and are handed back to it.
+// The mod information in a large dialog (PLAN Phase 8 "Mod-Info-Dialog"): opened
+// by a double click in the mod list. Actions that belong to the mod list (reinstall,
+// reconstruct) close the dialog and are handed back to it.
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 
