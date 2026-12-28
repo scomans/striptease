@@ -562,6 +562,9 @@ export declare function gameRegistry(handle: number): unknown
  */
 export declare function gameRegistryFile(handle: number): string
 
+/** Does the instance's game run, no matter who started it? */
+export declare function gameRunning(dir: string): boolean
+
 /**
  * Checks the mods whose web page (`url` in `meta.ini`) is a GitHub repository for a newer
  * release (PLAN Phase 9, own source URL). No login; the newest release tag goes to

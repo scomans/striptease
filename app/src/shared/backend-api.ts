@@ -490,6 +490,8 @@ export interface Executable {
   exists?: boolean;
   outputModPath?: string | null;
   insideGame?: boolean;
+  /** Starts the game (the game itself or its SKSE loader). */
+  isGame?: boolean;
 }
 
 /** A tool that a mod brings along, ready to be added to the executables. */
@@ -1322,10 +1324,10 @@ export interface Autonomy {
   maxSize: number;
 }
 
-/** A tool run the AI may start without asking, exactly as it is here. */
+/** A tool run or game start the AI may do without asking, exactly as it is here. */
 export interface AllowedRun {
   id: string;
-  /** Tool, action and parameters in words. */
+  /** What runs, in words. */
   title: string;
   scope: {
     tool: string;
@@ -1737,7 +1739,7 @@ export type BackendApi = {
   /** A change by the user, as a change set applied at once (undoable). */
   userChange(dir: string, profile: string, title: string, ops: ChangeOp[]): Promise<ChangeSet>;
   setAutonomy(dir: string, value: Autonomy): Autonomy;
-  /** Takes back the permission for a tool run (`AiState.allowedRuns`): the AI has to ask again. */
+  /** Takes back the permission for a run (`AiState.allowedRuns`): the AI has to ask again. */
   allowedRunRemove(dir: string, id: string): void;
   answerQuestion(id: number, answer: string | null): void;
   lootRules(dir: string, profile: string): Promise<LootRules>;

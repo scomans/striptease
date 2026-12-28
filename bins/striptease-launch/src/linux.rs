@@ -432,7 +432,7 @@ fn tool(args: &[String]) -> Result<ExitCode> {
 /// Binds this process (and everything it starts, the game included) to the CPUs in
 /// `list`. The affinity survives `exec` and is inherited by child processes.
 fn set_affinity(list: &str) -> Result<()> {
-    let cpus = striptease_core::cpu::parse_cpu_list(list).map_err(anyhow::Error::msg)?;
+    let cpus = striptease_core::process::cpu::parse_cpu_list(list).map_err(anyhow::Error::msg)?;
     if cpus.is_empty() {
         bail!("empty CPU list");
     }

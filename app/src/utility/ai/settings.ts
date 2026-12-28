@@ -1,5 +1,5 @@
 // Global AI settings in `ai.json` of the config folder: the selected AI CLI, and per
-// instance the autonomy and the tool runs that are always allowed.
+// instance the autonomy and the runs that are always allowed.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 

@@ -15,6 +15,9 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::instance::Instance;
+use crate::process::{ProcInfo, named, processes};
+
+const MO2_EXE: &str = "ModOrganizer.exe";
 
 /// Why an instance is read-only.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,23 +50,10 @@ fn norm(p: &Path) -> String {
     if cfg!(windows) { s.to_lowercase() } else { s }
 }
 
-/// A running process as far as the check needs it.
-#[derive(Debug, Clone)]
-pub struct ProcInfo {
-    pub pid: u32,
-    /// Executable path(s) and arguments that may name the instance.
-    pub paths: Vec<String>,
-    /// Working directory (Linux), which Wine sets to the program folder.
-    pub cwd: Option<PathBuf>,
-}
-
 /// Is `p` a running MO2 that belongs to `instance`? Matches `ModOrganizer.exe` in the
 /// instance folder (portable instance) or an argument naming the instance folder.
 pub fn mo2_matches(p: &ProcInfo, instance_dirs: &[String]) -> Option<String> {
-    let exe = p.paths.iter().find(|a| {
-        let l = a.replace('\\', "/").to_lowercase();
-        l.ends_with("/modorganizer.exe") || l == "modorganizer.exe"
-    })?;
+    let exe = p.paths.iter().find(|a| named(a, MO2_EXE))?;
     let native = crate::paths::from_mo2(exe);
     let mut candidates: Vec<String> = Vec::new();
     if let Some(dir) = native.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -81,91 +71,6 @@ pub fn mo2_matches(p: &ProcInfo, instance_dirs: &[String]) -> Option<String> {
         .iter()
         .any(|c| instance_dirs.contains(c))
         .then(|| exe.clone())
-}
-
-#[cfg(target_os = "linux")]
-fn processes() -> Vec<ProcInfo> {
-    let Ok(rd) = fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    rd.flatten()
-        .filter_map(|e| {
-            let pid: u32 = e.file_name().to_str()?.parse().ok()?;
-            let raw = fs::read(e.path().join("cmdline")).ok()?;
-            // Cheap filter before splitting: only Wine processes of MO2 matter.
-            let lower = String::from_utf8_lossy(&raw).to_lowercase();
-            if !lower.contains("modorganizer.exe") {
-                return None;
-            }
-            let paths = raw
-                .split(|&b| b == 0)
-                .filter(|s| !s.is_empty())
-                .map(|s| String::from_utf8_lossy(s).into_owned())
-                .collect();
-            Some(ProcInfo {
-                pid,
-                paths,
-                cwd: fs::read_link(e.path().join("cwd")).ok(),
-            })
-        })
-        .collect()
-}
-
-#[cfg(windows)]
-fn processes() -> Vec<ProcInfo> {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-        TH32CS_SNAPPROCESS,
-    };
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
-    };
-    let mut out = Vec::new();
-    // SAFETY: plain Win32 calls with owned buffers; handles are closed below.
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap == INVALID_HANDLE_VALUE {
-            return out;
-        }
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut ok = Process32FirstW(snap, &mut entry) != 0;
-        while ok {
-            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
-            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-            if name.eq_ignore_ascii_case("ModOrganizer.exe") {
-                let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
-                if !h.is_null() {
-                    let mut buf = [0u16; 1024];
-                    let mut size = buf.len() as u32;
-                    if QueryFullProcessImageNameW(
-                        h,
-                        PROCESS_NAME_WIN32,
-                        buf.as_mut_ptr(),
-                        &mut size,
-                    ) != 0
-                    {
-                        out.push(ProcInfo {
-                            pid: entry.th32ProcessID,
-                            paths: vec![String::from_utf16_lossy(&buf[..size as usize])],
-                            cwd: None,
-                        });
-                    }
-                    CloseHandle(h);
-                }
-            }
-            ok = Process32NextW(snap, &mut entry) != 0;
-        }
-        CloseHandle(snap);
-    }
-    out
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-fn processes() -> Vec<ProcInfo> {
-    Vec::new()
 }
 
 fn pid_alive(pid: u32) -> bool {
@@ -224,7 +129,7 @@ pub fn mo2_running(instance: &Instance) -> Option<ReadOnly> {
         return r.clone();
     }
     let dirs = instance_dirs(instance);
-    let r = processes()
+    let r = processes(MO2_EXE)
         .iter()
         .find_map(|p| mo2_matches(p, &dirs).map(|exe| ReadOnly::Mo2Running { pid: p.pid, exe }));
     if let Ok(mut cache) = MO2_CACHE.lock() {

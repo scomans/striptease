@@ -309,7 +309,8 @@ the DLL compatible with the game version?); for the plugins mentioned near the c
 mods that provide them and their record conflicts (\`record_conflicts\`). Look at the SKSE
 logs of the suspected mods (\`skse_logs\` with \`mod\`, \`read_log\` with grep "error").
 Rank the likely causes, say how sure you are, and suggest the next step (update, disable,
-reorder) as a change set only after asking.
+reorder) as a change set only after asking. When the game crashed while loading or in the
+main menu, offer to check an applied fix with \`launch_game\`.
 `,
   },
   {
@@ -422,7 +423,11 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   a \`labelMods\` operation in a change set. It only adds; a category not in the list
   does not exist and cannot be used; reuse an existing tag instead of a near duplicate.
   \`list_mods\` with the states \`NoCategory\` or \`NoTags\` finds unlabelled mods.
-- Do not start the game; the user does that. Modding tools (xEdit cleaning, Synthesis,
+- Start the game only with \`launch_game\`, never from the shell, and only to reproduce a
+  crash or to check a fix; \`game_status\` waits for the result. The user approves the start
+  in the app. It shows crashes while loading and in the main menu; for anything later ask
+  the user to play. Never close the game yourself: unsaved progress would be lost.
+- Modding tools (xEdit cleaning, Synthesis,
   BodySlide, DynDOLOD, …) only through \`run_tool\` (\`list_tools\` shows what is
   installed and how far each is automated); the user approves every run in the app and
   can revert it. Never start them from the shell. Reinstalling mods (FOMOD options)

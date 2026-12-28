@@ -147,8 +147,9 @@ fn run() -> Result<ExitCode> {
     }
     let mask = match &affinity {
         Some(list) => {
-            let cpus = striptease_core::cpu::parse_cpu_list(list).map_err(anyhow::Error::msg)?;
-            Some(striptease_core::cpu::cpu_mask(&cpus)).filter(|&m| m != 0)
+            let cpus =
+                striptease_core::process::cpu::parse_cpu_list(list).map_err(anyhow::Error::msg)?;
+            Some(striptease_core::process::cpu::cpu_mask(&cpus)).filter(|&m| m != 0)
         }
         None => None,
     };

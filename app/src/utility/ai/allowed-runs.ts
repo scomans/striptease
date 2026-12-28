@@ -1,8 +1,8 @@
-// Tool runs the user always allows: `run_tool` starts them without asking.
+// Runs the user always allows: `run_tool` and `launch_game` start them without asking.
 //
 // - A permission covers exactly one run: tool, action, all parameters, the program file
 //   and the profile. Anything else asks again.
-// - Only the user's answer to the question of `run_tool` creates one. They are stored in the
+// - Only the user's answer to the question before a run creates one. They are stored in the
 //   app's configuration folder, out of reach of the AI CLI, like the autonomy setting.
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';

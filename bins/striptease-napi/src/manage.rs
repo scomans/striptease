@@ -817,6 +817,22 @@ fn cpu_affinity(extras: &serde_json::Map<String, Value>, title: &str) -> String 
         .to_string()
 }
 
+/// The game itself or its SKSE loader. Not the game's launcher, which waits for a click.
+fn starts_game(v: GameVariant, binary: &Path) -> bool {
+    binary.file_name().is_some_and(|f| {
+        [v.exe(), v.skse_loader()]
+            .iter()
+            .any(|g| f.eq_ignore_ascii_case(g))
+    })
+}
+
+/// Does the instance's game run, no matter who started it?
+#[napi(catch_unwind)]
+pub fn game_running(dir: String) -> napi::Result<bool> {
+    let inst = Instance::open(&dir).map_err(err)?;
+    Ok(striptease_core::process::is_running(variant(&inst).exe()))
+}
+
 fn exe_json(inst: &Instance, e: &Executable, output: Option<&String>) -> Value {
     json!({
         "title": e.title,
@@ -830,6 +846,7 @@ fn exe_json(inst: &Instance, e: &Executable, output: Option<&String>) -> Value {
         "outputMod": output,
         "outputModPath": output.map(|m| inst.mods_dir.join(m).to_string_lossy().into_owned()),
         "insideGame": e.binary.starts_with(&inst.game_path),
+        "isGame": starts_game(variant(inst), &e.binary),
         "cpuAffinity": "",
     })
 }
@@ -967,7 +984,7 @@ pub fn save_executables(
         });
         let affinity = str_of(v, "cpuAffinity").trim().to_string();
         if !affinity.is_empty() {
-            let cpus = striptease_core::cpu::parse_cpu_list(&affinity)
+            let cpus = striptease_core::process::cpu::parse_cpu_list(&affinity)
                 .map_err(|e| err(format!("'{title}': {e}")))?;
             if cpus.is_empty() {
                 return Err(err(format!("'{title}': the CPU list is empty")));

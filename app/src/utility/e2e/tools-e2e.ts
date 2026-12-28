@@ -2,13 +2,13 @@
 // a QuickAutoClean run through a fake launcher (no real xEdit, no overlay), the result
 // applied to the providing mod and reverted, the built-in ESL flag and Auto BSA with
 // revert, real record conflicts, and the MCP tools (list_tools, record_conflicts,
-// run_tool with the user's approval, list_tool_runs).
+// run_tool and launch_game with the user's approval, list_tool_runs).
 //
 // Never touches a real instance. Needs STRIPTEASE_CONFIG_DIR and STRIPTEASE_TEST_ROOT (an
 // empty scratch folder); scripts/tools-e2e.mjs sets both.
 //
 //   pnpm test:tools
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -108,6 +108,7 @@ const game = join(root, 'game');
 const dir = join(root, 'instance');
 const mods = join(dir, 'mods');
 write(join(game, 'SkyrimSE.exe'), '');
+write(join(game, 'skse64_loader.exe'), '');
 write(join(game, 'Data', 'Skyrim.esm'), plugin([], 1, [[0x000800, 'Iron', 7]]));
 write(
   join(dir, 'ModOrganizer.ini'),
@@ -173,6 +174,21 @@ const upper = a[a.indexOf('--upper') + 1];
 const rest = a.slice(a.indexOf('--') + 1);
 const program = rest[0];
 const args = rest.slice(1);
+if (program.endsWith('skse64_loader.exe')) {
+  // The game: crashes, does not start, or runs until the test closes it.
+  const mode = process.env.E2E_GAME;
+  if (mode === 'fail') {
+    console.log('no runner found');
+    process.exit(4);
+  }
+  if (mode === 'crash') {
+    const crashes = join(dir, 'overwrite', 'NetScriptFramework', 'Crash');
+    mkdirSync(crashes, { recursive: true });
+    writeFileSync(join(crashes, 'Crash_e2e.txt'), 'Unhandled native exception');
+  }
+  while (mode === 'open' && !existsSync(join(dir, 'close-game'))) await new Promise((r) => setTimeout(r, 50));
+  process.exit(0);
+}
 if (!args.includes('-qac')) process.exit(3);
 const name = args[args.length - 1];
 const mod = readdirSync(join(dir, 'mods')).find((m) => { try { readFileSync(join(dir, 'mods', m, name)); return true; } catch { return false; } });
@@ -624,6 +640,47 @@ async function main() {
   askAgain(dir, allowed[0]!.id);
   const [again] = await Promise.all([call('run_tool', args), answerNext("Don't run")]);
   check('asks again after the permission was taken back', again.json['status'] === 'declined', again.text);
+
+  // launch_game: the same question and permission as for tools.
+  const others = native.listExecutables(dir, profile) as Executable[];
+  const skse = (native.defaultExecutables(dir) as Executable[])[0]!;
+  const viewer = { ...skse, title: 'xEdit', binary: join(mods, 'SSEEdit', 'SSEEdit.exe') };
+  native.saveExecutables(dir, profile, [viewer, skse, ...others]);
+  const start = { instanceDir: dir, reason: 'e2e', waitSeconds: 30 };
+  const notGame = await call('launch_game', { ...start, executable: 'xEdit' });
+  check('launch_game starts only the game', notGame.isError === true, notGame.text);
+  const early = await call('game_status', { instanceDir: dir, waitSeconds: 0 });
+  check('game_status without a start', early.isError === true, early.text);
+  const [noGame] = await Promise.all([call('launch_game', start), answerNext("Don't run")]);
+  check('launch_game declined by the user', noGame.json['status'] === 'declined', noGame.text);
+  process.env.E2E_GAME = 'crash';
+  const [crashed] = await Promise.all([call('launch_game', start), answerNext(ALWAYS)]);
+  check(
+    'crash of the started game reported, not an older one',
+    crashed.json['status'] === 'crashed' && crashed.json['crashLog'] === 'Crash_e2e.txt',
+    crashed.text,
+  );
+  const gameRun = (await changes.state(dir)).allowedRuns;
+  check('permission for the game listed', gameRun.length === 1 && gameRun[0]!.scope.binary === skse.binary, gameRun);
+  rmSync(join(dir, 'overwrite', 'NetScriptFramework', 'Crash', 'Crash_e2e.txt'));
+  process.env.E2E_GAME = 'open';
+  const opened = await call('launch_game', { ...start, waitSeconds: 1 });
+  check('allowed start does not ask, game goes on', opened.json['status'] === 'starting', opened.text);
+  const second = await call('launch_game', start);
+  check('no second start', second.isError === true && second.text.includes('already running'), second.text);
+  write(join(dir, 'close-game'), '');
+  const closed = await call('game_status', { instanceDir: dir, waitSeconds: 30 });
+  check('closed game reported', closed.json['status'] === 'ended', closed.text);
+  process.env.E2E_GAME = 'fail';
+  const unstarted = await call('launch_game', start);
+  check(
+    'failed start reported with its log',
+    unstarted.json['status'] === 'failed' && unstarted.text.includes('no runner found'),
+    unstarted.text,
+  );
+  askAgain(dir, gameRun[0]!.id);
+  const [asked] = await Promise.all([call('launch_game', start), answerNext("Don't run")]);
+  check('the game asks again after the permission was taken back', asked.json['status'] === 'declined', asked.text);
   await client.close();
 
   const failed = checks.filter((c) => !c.ok);

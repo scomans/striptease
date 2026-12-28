@@ -37,6 +37,7 @@ import {
   type ReviewEntry,
   type SearchResult,
   type SkseReport,
+  type ToolRunRequest,
   type Whiteout,
 } from '../../shared/backend-api';
 import * as events from '../events';
@@ -46,6 +47,7 @@ import * as fomodSuggest from './fomod-suggest';
 import * as goals from './goals';
 import * as changes from './changes';
 import { takeModsToPlace } from './place-queue';
+import * as game from '../game';
 import { native } from '../native';
 import { mcpStateFile, writeAtomic } from '../paths';
 import { analyze, mcpSession } from '../sessions';
@@ -61,7 +63,7 @@ function namesOf(flags: number): ModFlagName[] {
   return flagNames.filter((n) => flags & ModFlag[n]);
 }
 
-/** Answers to the question before a tool run. */
+/** Answers to the question before a tool run or a game start. */
 const RUN = { once: 'Run', always: 'Always run with exactly these parameters', no: "Don't run" };
 
 const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
@@ -1272,6 +1274,38 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     }),
   );
 
+  /**
+   * Asks the user before a run, unless they always allow exactly this one. Returns the
+   * tool's answer when they do not allow it.
+   */
+  async function askToRun(
+    s: { instanceDir: string; profile: string },
+    request: ToolRunRequest,
+    title: string,
+    context: string,
+    waitSeconds: number,
+  ): Promise<ReturnType<typeof text> | undefined> {
+    if (isAllowed(s.instanceDir, s.profile, request)) return undefined;
+    const q = await changes.ask(
+      s.instanceDir,
+      `The AI wants to run ${title}`,
+      [RUN.once, RUN.always, RUN.no],
+      false,
+      Math.min(waitSeconds || 120, changes.MAX_WAIT_S),
+      `${context}\n\n` +
+        `"Always" covers only this run in the profile ${s.profile}${request.binary ? ` with ${request.binary}` : ''}. ` +
+        'You can take it back on the Tools page.',
+    );
+    if (q.status !== 'answered' || (q.answer !== RUN.once && q.answer !== RUN.always))
+      return text({
+        status: 'declined',
+        answer: q.answer ?? q.status,
+        next: 'The user did not allow the run. Ask before trying again.',
+      });
+    if (q.answer === RUN.always) allowAlways(s.instanceDir, s.profile, request, title);
+    return undefined;
+  }
+
   // ----- tool adapters (PLAN Phase 7) ---------------------------------------------------
 
   server.registerTool(
@@ -1345,25 +1379,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       // The program that is asked about is the one that starts, also when it was not named.
       const program = binary ?? info.installed.find((i) => i.id === id && i.exists)?.binary;
       const request = { tool: id, action, params, binary: program };
-      if (!isAllowed(s.instanceDir, s.profile, request)) {
-        const q = await changes.ask(
-          s.instanceDir,
-          `The AI wants to run ${title}`,
-          [RUN.once, RUN.always, RUN.no],
-          false,
-          Math.min(waitSeconds || 120, changes.MAX_WAIT_S),
-          `${reason}\n\n${act.description}\n\n` +
-            `"Always" covers only this run in the profile ${s.profile}${program ? ` with ${program}` : ''}. ` +
-            'You can take it back on the Tools page.',
-        );
-        if (q.status !== 'answered' || (q.answer !== RUN.once && q.answer !== RUN.always))
-          return text({
-            status: 'declined',
-            answer: q.answer ?? q.status,
-            next: 'The user did not allow the run. Ask before trying again.',
-          });
-        if (q.answer === RUN.always) allowAlways(s.instanceDir, s.profile, request, title);
-      }
+      const declined = await askToRun(s, request, title, `${reason}\n\n${act.description}`, waitSeconds);
+      if (declined) return declined;
       const started = Date.now();
       const run = await toolRuns.startRun(s.instanceDir, s.profile, request, 'ai');
       const left = Math.max(0, waitSeconds * 1000 - (Date.now() - started));
@@ -1584,6 +1601,64 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       const s = await open(instanceDir, profile);
       return text(await native.assetScan(s.handle, scope, target ?? null, archives));
     }),
+  );
+
+  const gameResult = (r: game.GameReport) =>
+    text({
+      ...r,
+      next: {
+        starting: 'The game is still starting; call game_status to wait.',
+        running: 'No crash so far. Call game_status to wait on, or ask the user what they see. Only the user closes the game.',
+        crashed: 'Look at the crash with crash_log_summary.' + (r.gameRunning ? ' The game still hangs; ask the user to close it.' : ''),
+        ended: 'The game is closed and there is no crash log. Ask the user whether they closed it; if not, see freeze_report.',
+        failed: 'The game did not start; startLog has the end of the start log.',
+      }[r.status],
+    });
+
+  server.registerTool(
+    'launch_game',
+    {
+      title: 'Start the game',
+      description:
+        'Starts the game with the mods of the profile, to reproduce a crash or to check a fix. The user is asked in the ' +
+        'app first, unless they always allow exactly this start. Waits up to waitSeconds until the game crashes ' +
+        '(crashLog) or is closed; otherwise it goes on running, and game_status waits further. Shows crashes while ' +
+        'loading and in the main menu; for anything later the user has to play. Never closes the game. What the game ' +
+        'writes cannot be reverted like a tool run.',
+      inputSchema: {
+        instanceDir,
+        profile,
+        executable: z.string().optional().describe('Title of an executable that starts the game; default: the first one, usually SKSE'),
+        reason: z.string().min(1).describe('Why, shown to the user when asking'),
+        waitSeconds: z.number().int().min(0).max(changes.MAX_WAIT_S).default(180),
+      },
+    },
+    tool(async ({ instanceDir, profile, executable, reason, waitSeconds }) => {
+      const s = await open(instanceDir, profile);
+      const exe = game.gameExecutable(s.instanceDir, s.profile, executable);
+      game.assertCanStart(s.instanceDir);
+      const request = {
+        tool: 'game',
+        action: 'launch',
+        params: { executable: exe.title, arguments: exe.arguments },
+        binary: exe.binary,
+      };
+      const title = `the game: ${exe.title}${exe.arguments ? ` (${exe.arguments})` : ''}`;
+      const declined = await askToRun(s, request, title, reason, waitSeconds);
+      if (declined) return declined;
+      game.startGame(s.instanceDir, s.profile, exe);
+      return gameResult(await game.waitGame(s.instanceDir, waitSeconds * 1000));
+    }),
+  );
+
+  server.registerTool(
+    'game_status',
+    {
+      title: 'How the started game is doing',
+      description: 'Waits up to waitSeconds for the game started with launch_game to crash or to be closed, and says how it is.',
+      inputSchema: { instanceDir, waitSeconds: z.number().int().min(0).max(changes.MAX_WAIT_S).default(180) },
+    },
+    tool(async ({ instanceDir, waitSeconds }) => gameResult(await game.waitGame(dirOf(instanceDir), waitSeconds * 1000))),
   );
 
   server.registerTool(

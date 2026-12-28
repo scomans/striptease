@@ -1,7 +1,6 @@
 //! Core model of S.T.R.I.P.T.E.A.S.E.: MO2 instances, profiles, mod lists and metadata.
 
 pub mod categories;
-pub mod cpu;
 pub mod fsutil;
 pub mod instance;
 pub mod layout;
@@ -11,6 +10,7 @@ pub mod modlist;
 pub mod overwrite_rules;
 pub mod paths;
 pub mod pluginlist;
+pub mod process;
 pub mod profile;
 pub mod qtini;
 pub mod version;
