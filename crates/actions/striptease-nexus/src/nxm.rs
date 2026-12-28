@@ -118,6 +118,32 @@ pub fn mod_page_url(game: &str, mod_id: i64) -> String {
     format!("https://www.nexusmods.com/{game}/mods/{mod_id}")
 }
 
+/// Game domain and mod id of a mod page address, also in the form with `/games/` and
+/// with a tab, query or fragment behind the id.
+pub fn parse_mod_page_url(url: &str) -> Result<(String, i64)> {
+    let bad = || NexusError::Invalid(format!("not the address of a Nexus mod page: {url}"));
+    let rest = url.trim();
+    let rest = rest
+        .strip_prefix("https://")
+        .or_else(|| rest.strip_prefix("http://"))
+        .unwrap_or(rest);
+    let path = rest.split(['?', '#']).next().unwrap_or_default();
+    let mut parts = path.split('/').filter(|p| !p.is_empty()).peekable();
+    let host = parts.next().unwrap_or_default().to_ascii_lowercase();
+    if !matches!(
+        host.as_str(),
+        "nexusmods.com" | "www.nexusmods.com" | "next.nexusmods.com"
+    ) {
+        return Err(bad());
+    }
+    parts.next_if_eq(&"games");
+    let (Some(game), Some("mods"), Some(id)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(bad());
+    };
+    let id = id.parse().ok().filter(|id| *id > 0).ok_or_else(bad)?;
+    Ok((game.to_ascii_lowercase(), id))
+}
+
 // ----- handler status ---------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -579,6 +605,37 @@ mod tests {
         let e =
             NxmLink::parse("nxm://skyrimspecialedition/collections/abc/revisions/3").unwrap_err();
         assert!(e.to_string().contains("collections"));
+    }
+
+    #[test]
+    fn parses_mod_page_addresses() {
+        let sse = |id| ("skyrimspecialedition".to_string(), id);
+        for (url, id) in [
+            (mod_page_url("skyrimspecialedition", 266).as_str(), 266),
+            (file_page_url("skyrimspecialedition", 266, 5).as_str(), 266),
+            ("http://nexusmods.com/SkyrimSpecialEdition/mods/7/", 7),
+            (" www.nexusmods.com/skyrimspecialedition/mods/7#x ", 7),
+            (
+                "https://www.nexusmods.com/games/skyrimspecialedition/mods/7",
+                7,
+            ),
+        ] {
+            assert_eq!(parse_mod_page_url(url).unwrap(), sse(id), "{url}");
+        }
+        assert_eq!(
+            parse_mod_page_url("https://www.nexusmods.com/fallout4/mods/1").unwrap(),
+            ("fallout4".to_string(), 1)
+        );
+        for bad in [
+            "",
+            "https://example.com/skyrimspecialedition/mods/1",
+            "https://nexusmods.com.example.com/skyrimspecialedition/mods/1",
+            "https://www.nexusmods.com/skyrimspecialedition/articles/1",
+            "https://www.nexusmods.com/skyrimspecialedition/mods/",
+            "https://www.nexusmods.com/skyrimspecialedition/mods/0",
+        ] {
+            assert!(parse_mod_page_url(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

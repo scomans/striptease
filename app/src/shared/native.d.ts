@@ -923,6 +923,12 @@ export interface NexusInit {
  */
 export declare function nexusMod(handle: number, index: number, refresh: boolean): Promise<any>
 
+/**
+ * Nexus data of a mod page, installed or not: `page` is its address or the mod id.
+ * Fetched when it is not stored yet, or with `refresh`.
+ */
+export declare function nexusPage(handle: number, page: string, refresh: boolean): Promise<any>
+
 export declare function nexusRefreshAccount(): Promise<any>
 
 export declare function nexusSetDownloadOptions(cdn: string, parallel: number): void

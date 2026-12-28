@@ -1202,24 +1202,41 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     {
       title: 'Nexus page data of a mod',
       description:
-        'Cached Nexus data of an installed mod: summary, author, files with versions and categories, changelogs. ' +
+        'Nexus data of an installed mod (name) or of any mod page (page: its link or mod id, also when the mod is not ' +
+        'installed): summary, author, files with versions and categories, changelogs. Read nexusmods.com links with ' +
+        'this tool: the website refuses web fetches (403). ' +
         'description=true adds the mod page text (as plain text, links kept): where authors list requirements, ' +
-        'incompatible mods and what the mod replaces. cached=false means nothing is stored yet: refresh=true ' +
-        'fetches it (three API requests).',
+        'incompatible mods and what the mod replaces. Data comes from the cache (checkedAt); refresh=true fetches it ' +
+        'again (three API requests). With name, cached=false means nothing is stored yet; a page is then fetched ' +
+        'by itself. Comments, bug reports and articles are not available.',
       inputSchema: {
         instanceDir,
         profile,
-        name: z.string(),
+        name: z.string().optional().describe('Installed mod; give either name or page'),
+        page: z.string().optional().describe('Link to a Nexus mod page, or its mod id'),
         refresh: z.boolean().default(false),
         description: z.boolean().default(false).describe('Include the mod page text (long)'),
       },
     },
-    tool(async ({ instanceDir, profile, name, refresh, description }) => {
-      const { s, index } = await modIndex(instanceDir, profile, name);
-      const r = (await native.nexusMod(s.handle, index, refresh)) as {
+    tool(async ({ instanceDir, profile, name, page: pageRef, refresh, description }) => {
+      const load = async () => {
+        if (name !== undefined && pageRef === undefined) {
+          const { s, index } = await modIndex(instanceDir, profile, name);
+          return native.nexusMod(s.handle, index, refresh);
+        }
+        if (pageRef !== undefined && name === undefined)
+          return native.nexusPage((await open(instanceDir, profile)).handle, pageRef, refresh);
+        throw new Error('give either name or page');
+      };
+      const r = (await load()) as {
         modId: number;
         url: string;
-        cache: { info?: Record<string, unknown>; files?: { files?: NexusFile[] }; changelog?: Record<string, string[]> } | null;
+        cache: {
+          infoAt?: number | null;
+          info?: Record<string, unknown>;
+          files?: { files?: NexusFile[] };
+          changelog?: Record<string, string[]>;
+        } | null;
       };
       const info = r.cache?.info;
       const page = description && typeof info?.description === 'string' ? bbcodeToText(info.description, DESCRIPTION_MAX) : null;
@@ -1227,6 +1244,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         modId: r.modId,
         url: r.url,
         cached: !!r.cache,
+        checkedAt: r.cache?.infoAt ? new Date(r.cache.infoAt * 1000).toISOString().slice(0, 10) : undefined,
         info: info && {
           name: info.name,
           summary: info.summary,

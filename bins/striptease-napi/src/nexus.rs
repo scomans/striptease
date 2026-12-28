@@ -18,7 +18,7 @@ use napi_derive::napi;
 use serde_json::{Value, json};
 use striptease_installer::download::{DownloadMeta, KindCache, is_archive};
 use striptease_installer::tags::{Tag, TagStore};
-use striptease_knowledge::{Knowledge, NexusPart};
+use striptease_knowledge::{Knowledge, NexusCache, NexusPart};
 use striptease_nexus::api::{ClientConfig, download_agent};
 use striptease_nexus::keystore::{KeyringStore, MemoryStore, SecretStore};
 use striptease_nexus::meta::{
@@ -483,7 +483,7 @@ pub fn nexus_check_updates(handle: u32, force: bool) -> AsyncTask<Job<Json>> {
         let groups = nexus_mods(&s, game);
         let data_dir = s.profile.instance.data_dir();
         let kb = Knowledge::open(&data_dir).map_err(err)?;
-        let cache: HashMap<i64, striptease_knowledge::NexusCache> = kb
+        let cache: HashMap<i64, NexusCache> = kb
             .nexus_all(game)
             .map_err(err)?
             .into_iter()
@@ -651,14 +651,14 @@ pub fn nexus_check_updates(handle: u32, force: bool) -> AsyncTask<Job<Json>> {
     })
 }
 
-fn files_of(cache: &striptease_knowledge::NexusCache) -> Option<FileList> {
+fn files_of(cache: &NexusCache) -> Option<FileList> {
     cache
         .files
         .as_ref()
         .and_then(|f| serde_json::from_value(f.clone()).ok())
 }
 
-fn changelog_of(cache: &striptease_knowledge::NexusCache) -> BTreeMap<String, Vec<String>> {
+fn changelog_of(cache: &NexusCache) -> BTreeMap<String, Vec<String>> {
     cache
         .changelog
         .as_ref()
@@ -698,7 +698,7 @@ pub fn nexus_updates(handle: u32, all: bool) -> AsyncTask<Job<Json>> {
             .collect();
         // One pass over the downloads folder instead of one per candidate file.
         let downloads = crate::install::download_index(&s.profile.instance.downloads_dir);
-        let mut caches: HashMap<i64, striptease_knowledge::NexusCache> = kb
+        let mut caches: HashMap<i64, NexusCache> = kb
             .nexus_all(game)
             .map_err(err)?
             .into_iter()
@@ -799,6 +799,70 @@ pub fn nexus_updates(handle: u32, all: bool) -> AsyncTask<Job<Json>> {
     })
 }
 
+/// Fetches a mod page (info, files, changelogs) into the knowledge base. Installed copies
+/// get the data in `meta.ini` too: the update check skips pages stored recently.
+fn fetch_page(handle: u32, game: &str, id: i64) -> napi::Result<()> {
+    let c = client()?;
+    let info = c.mod_info(game, id, true).map_err(err)?;
+    let files = c.mod_files(game, id, true).map_err(err)?;
+    let log = c.changelogs(game, id).unwrap_or_default();
+    let t = now();
+    let rows = [
+        (
+            id,
+            NexusPart::Info,
+            serde_json::to_value(&info).map_err(err)?,
+        ),
+        (
+            id,
+            NexusPart::Files,
+            serde_json::to_value(&files).map_err(err)?,
+        ),
+        (
+            id,
+            NexusPart::Changelog,
+            serde_json::to_value(&log).map_err(err)?,
+        ),
+    ];
+    let first = session(handle)?;
+    let guard = first.shared.serialize_edits()?;
+    let s = session(handle)?;
+    Knowledge::open(&s.profile.instance.data_dir())
+        .map_err(err)?
+        .set_nexus_many(game, &rows, t)
+        .map_err(err)?;
+    let installed = nexus_mods(&s, game).remove(&id).unwrap_or_default();
+    if installed.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = installed
+        .iter()
+        .map(|&i| s.profile.mods[i].name.as_str())
+        .collect();
+    let fields = fields_from(&info, t);
+    for name in &names {
+        write_mod_fields(&s.profile.instance.mod_path(name), &fields).map_err(err)?;
+    }
+    reload_meta(handle, &s, &names)?;
+    drop(guard);
+    settle_versions(handle, game).map(|_| ())
+}
+
+fn stored_page(s: &Session, game: &str, id: i64) -> napi::Result<Option<NexusCache>> {
+    Knowledge::open(&s.profile.instance.data_dir())
+        .and_then(|kb| kb.nexus(game, id))
+        .map_err(err)
+}
+
+fn page_json(game: &str, id: i64, cache: Option<NexusCache>) -> Json {
+    Json(json!({
+        "game": game,
+        "modId": id,
+        "url": nxm::mod_page_url(game, id),
+        "cache": cache,
+    }))
+}
+
 /// Nexus data of one mod (by list index): cached, or fresh from Nexus with `refresh`
 /// (mod info, files, changelogs; written to `meta.ini` and the knowledge base).
 #[napi(ts_return_type = "Promise<any>")]
@@ -815,54 +879,42 @@ pub fn nexus_mod(handle: u32, index: u32, refresh: bool) -> AsyncTask<Job<Json>>
             .meta
             .mod_id
             .ok_or_else(|| err(format!("{} has no Nexus id", m.name)))?;
-        let name = m.name.clone();
-        let data_dir = s.profile.instance.data_dir();
         if refresh {
-            let c = client()?;
-            let info = c.mod_info(game, id, true).map_err(err)?;
-            let files = c.mod_files(game, id, true).map_err(err)?;
-            let log = c.changelogs(game, id).unwrap_or_default();
-            let t = now();
-            let mut kb = Knowledge::open(&data_dir).map_err(err)?;
-            kb.set_nexus_many(
-                game,
-                &[
-                    (
-                        id,
-                        NexusPart::Info,
-                        serde_json::to_value(&info).map_err(err)?,
-                    ),
-                    (
-                        id,
-                        NexusPart::Files,
-                        serde_json::to_value(&files).map_err(err)?,
-                    ),
-                    (
-                        id,
-                        NexusPart::Changelog,
-                        serde_json::to_value(&log).map_err(err)?,
-                    ),
-                ],
-                t,
-            )
-            .map_err(err)?;
-            drop(kb);
-            write_mod_fields(&s.profile.instance.mod_path(&name), &fields_from(&info, t))
-                .map_err(err)?;
-            let guard = s.shared.serialize_edits()?;
-            let cur = session(handle)?;
-            reload_meta(handle, &cur, &[name.as_str()])?;
-            drop(guard);
-            settle_versions(handle, game)?;
+            fetch_page(handle, game, id)?;
         }
-        let kb = Knowledge::open(&data_dir).map_err(err)?;
-        let cache = kb.nexus(game, id).map_err(err)?;
-        Ok(Json(json!({
-            "game": game,
-            "modId": id,
-            "url": nxm::mod_page_url(game, id),
-            "cache": cache,
-        })))
+        Ok(page_json(game, id, stored_page(&s, game, id)?))
+    })
+}
+
+/// Nexus data of a mod page, installed or not: `page` is its address or the mod id.
+/// Fetched when it is not stored yet, or with `refresh`.
+#[napi(ts_return_type = "Promise<any>")]
+pub fn nexus_page(handle: u32, page: String, refresh: bool) -> AsyncTask<Job<Json>> {
+    Job::new(move || {
+        let s = session(handle)?;
+        let game = game_of(&s)?;
+        let id = match page.trim().parse::<i64>() {
+            Ok(id) if id > 0 => id,
+            _ => {
+                let (domain, id) = nxm::parse_mod_page_url(&page).map_err(err)?;
+                if domain != game {
+                    return Err(err(format!(
+                        "this page is for another game ({domain}); only {game} pages can be read"
+                    )));
+                }
+                id
+            }
+        };
+        let mut stored = stored_page(&s, game, id)?;
+        // An update check stores only the info of mods that are up to date.
+        let complete = stored
+            .as_ref()
+            .is_some_and(|c| c.info.is_some() && c.files.is_some());
+        if refresh || !complete {
+            fetch_page(handle, game, id)?;
+            stored = stored_page(&s, game, id)?;
+        }
+        Ok(page_json(game, id, stored))
     })
 }
 

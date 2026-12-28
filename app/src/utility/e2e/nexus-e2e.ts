@@ -20,6 +20,9 @@ if (!process.env.STRIPTEASE_CONFIG_DIR) {
 process.env.STRIPTEASE_CUSTOM_CONFIG = '1';
 process.env.STRIPTEASE_NEXUS_MEMORY_KEY = '1';
 
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+
 import type { ChangeSet, DownloadRow, FomodRecordInfo, FomodView, ModUpdate, QueueItem, UpdateCheckResult } from '../../shared/backend-api';
 import type { PickInput } from '../ai/fomod-suggest';
 import { zip } from './test-zip';
@@ -187,7 +190,15 @@ const server = createServer((req, res) => {
   if (url.pathname === `${g}/52897.json`)
     return send(
       200,
-      { mod_id: 52897, name: 'DynDOLOD Resources SE', version: '3.1', category_id: 39, available: true, status: 'published' },
+      {
+        mod_id: 52897,
+        name: 'DynDOLOD Resources SE',
+        version: '3.1',
+        category_id: 39,
+        available: true,
+        status: 'published',
+        description: '[b]Needs SKSE[/b]',
+      },
       rl,
     );
   if (url.pathname === `${g}/1234/changelogs.json`)
@@ -255,6 +266,7 @@ async function main() {
   const changes = await import('../ai/changes');
   const { initNexus, nxmLink, nxmEvents } = await import('../nexus');
   const { openUiSession } = await import('../sessions');
+  const { startMcpServer } = await import('../ai/mcp');
 
   // Synthetic instance with one Nexus mod (version 1.0, file 1).
   const root = mkdtempSync(join(tmpdir(), 'striptease-nexus-e2e-'));
@@ -557,6 +569,57 @@ async function main() {
   const endorsed = await native.nexusEndorseId(s.handle, 52897, true);
   check('endorse by mod id', endorsed === 'Endorsed' && seen.some((r) => r.path.endsWith('/52897/endorse.json')), endorsed);
 
+  // Mod pages by link or id, for mods that are not installed.
+  type Page = { modId: number; cache: { info?: { name: string }; files?: { files: unknown[] } } | null };
+  const requests = () => seen.filter((r) => r.path.endsWith('/mods/52897.json')).length;
+  const readPage = async (page: string, refresh = false) => (await native.nexusPage(s.handle, page, refresh)) as Page;
+  const linked = await readPage('https://www.nexusmods.com/skyrimspecialedition/mods/52897?tab=description');
+  check(
+    'a page of a mod that is not installed is fetched',
+    linked.modId === 52897 && linked.cache?.info?.name === 'DynDOLOD Resources SE' && linked.cache.files?.files.length === 2,
+    linked,
+  );
+  const asked1 = requests();
+  await readPage('52897');
+  check('the stored page is used the next time', asked1 > 0 && requests() === asked1);
+  await readPage('52897', true);
+  check('refresh fetches it again', requests() === asked1 + 1);
+  const refused = (page: string) =>
+    readPage(page).then(
+      () => '',
+      (e: Error) => e.message,
+    );
+  const otherGame = await refused('https://www.nexusmods.com/fallout4/mods/1');
+  check('pages of other games are refused', /another game/.test(otherGame), otherGame);
+  const gone = await refused('999999');
+  check('an unknown page is an error', /not found on Nexus/.test(gone), gone);
+
+  // The same through the AI's tool.
+  const mcp = await startMcpServer(0);
+  const client = new Client({ name: 'striptease-nexus-e2e', version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(mcp.url), {
+      requestInit: { headers: { authorization: `Bearer ${mcp.token}`, 'x-striptease-instance': inst } },
+    }),
+  );
+  const modInfo = async (args: Record<string, unknown>) => {
+    const r = (await client.callTool({ name: 'nexus_mod_info', arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    return { isError: !!r.isError, text: r.content.map((c) => c.text).join('') };
+  };
+  const byLink = await modInfo({ page: 'https://www.nexusmods.com/skyrimspecialedition/mods/52897', description: true });
+  check(
+    'AI: reads a link, with the page text',
+    !byLink.isError && /Needs \[?SKSE/.test(byLink.text) && /checkedAt/.test(byLink.text),
+    byLink,
+  );
+  const byName = await modInfo({ name: 'TestMod' });
+  check('AI: an installed mod by name', !byName.isError && /"modId":1234/.test(byName.text), byName);
+  check(
+    'AI: name and page together are refused',
+    (await modInfo({ name: 'TestMod', page: '52897' })).isError && (await modInfo({})).isError,
+  );
+  await client.close();
+
   // Tags and delete protection (nothing reaches the trash here).
   const tag = native.downloadTagSave(s.handle, { name: 'Keep', color: '#ff0000', protected: true, match: ['extra'] });
   const rows = (await native.downloadsList(s.handle)) as DownloadRow[];
@@ -590,7 +653,9 @@ async function main() {
   const modlist = join(inst, 'profiles', 'Default', 'modlist.txt');
   writeFileSync(modlist, `${readFileSync(modlist, 'utf8').trimEnd()}\n+Light\n`);
   const s3 = await openUiSession(inst);
-  await native.nexusMod(s3.handle, native.modIndex(s3.handle, 'Light')!, true);
+  // Read by its link: the installed copy learns the newest version, as from an update check.
+  await native.nexusPage(s3.handle, 'https://www.nexusmods.com/skyrimspecialedition/mods/555?tab=files', false);
+  check('a page read by link updates the installed mod', /newestVersion=7\.1/.test(readFileSync(join(light, 'meta.ini'), 'utf8')));
   const lightUpdate = async () =>
     ((await native.nexusUpdates(s3.handle, false)) as { mods: ModUpdate[] }).mods.find((x) => x.name === 'Light');
   const missing = await lightUpdate();

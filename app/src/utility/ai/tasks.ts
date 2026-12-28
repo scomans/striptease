@@ -429,6 +429,10 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   suggest the options (\`{{task:pick-installer-options}}\`); the app preselects them.
   Options an installed mod was made with are not lost in the chat: record them with
   \`save_installer_choices\`, and the next update reuses them.
+- Links to nexusmods.com: read them with \`nexus_mod_info\` (\`page\` = the link,
+  \`description=true\` for the page text), also for mods that are not installed. Never
+  fetch them from the web: the website answers 403. Comments, bug reports and articles
+  are not available; ask the user to paste what matters from them.
 - Mod updates from Nexus: \`nexus_updates\` (after \`check_updates\` when the last check
   is old) gives candidates, changelog, warning signs and risk. Propose updates as
   \`updateMod\` operations in a change set; they always wait for the user's approval.
