@@ -132,6 +132,22 @@
               >Every AI button starts a fresh {{ ws.agentName() }}. Tasks that only look run side by side (up to three), tasks that change
               something run one after another.</span
             >
+            <label
+              >Close finished tabs
+              <select
+                class="st-input"
+                [disabled]="!prefs.taskTabs()"
+                (change)="prefs.update({ closeTaskTabsAfter: +$any($event.target).value })"
+              >
+                @for (n of [5, 10, 30, 60, 0]; track n) {
+                  <option [value]="n" [selected]="n === prefs.closeTaskTabsAfter()">{{ n ? 'after ' + n + ' minutes' : 'never' }}</option>
+                }
+              </select>
+            </label>
+            <span class="muted hint"
+              >Only tasks that change something, such as sorting in mods: their result is on the Changes page. Explanations stay open until
+              you close them.</span
+            >
             <label>
               <input type="radio" name="task-tabs" [checked]="!prefs.taskTabs()" (change)="prefs.update({ taskTabs: false })" />
               One chat for everything

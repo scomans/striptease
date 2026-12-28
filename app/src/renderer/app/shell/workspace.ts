@@ -21,6 +21,9 @@ import { Prefs } from './prefs';
 import { Backend } from './services';
 import { type TerminalInput, TerminalTabs } from './terminal/terminal-tabs';
 
+/** How often finished task tabs are looked for. */
+const TAB_CHECK_MS = 30_000;
+
 @Injectable({ providedIn: 'root' })
 export class Workspace {
   private readonly backend = inject(Backend);
@@ -56,6 +59,7 @@ export class Workspace {
   private aiLoop = 0;
   private analyzeTimer?: ReturnType<typeof setTimeout>;
   private statusTimer?: ReturnType<typeof setInterval>;
+  private tabTimer?: ReturnType<typeof setInterval>;
 
   /** Bookkeeping after an edit: counts, reload signal and a deferred fresh analysis. */
   afterEdit(r?: EditResult, delayMs = 1500): void {
@@ -140,6 +144,25 @@ export class Workspace {
         }
       }
     })();
+  }
+
+  /** Closes the tabs of finished tasks after the time from the settings, while a session is open. */
+  watchTaskTabs(): void {
+    clearInterval(this.tabTimer);
+    this.tabTimer = setInterval(() => {
+      const minutes = this.prefs.closeTaskTabsAfter();
+      if (minutes > 0 && !this.aiWaitsForUser()) this.terminals.closeOutdated(minutes * 60_000);
+    }, TAB_CHECK_MS);
+  }
+
+  /**
+   * Whether an AI CLI may be quiet because it waits: for an answer, for a decision on a
+   * change set or its downloads, or to be allowed to take the mods to sort in. The state
+   * does not tell which tab that is.
+   */
+  private aiWaitsForUser(): boolean {
+    const ai = this.ai();
+    return !ai || !!(ai.questions.length || ai.requested.length || ai.applying.length || ai.modsToPlace.length);
   }
 
   /** Brings the session's counts up to date after the backend changed the lists. */
@@ -259,6 +282,7 @@ export class Workspace {
   reset(): void {
     clearTimeout(this.analyzeTimer);
     clearInterval(this.statusTimer);
+    clearInterval(this.tabTimer);
     this.aiLoop++;
     this.ai.set(null);
     this.writeStatus.set(null);

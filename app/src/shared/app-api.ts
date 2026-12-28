@@ -49,6 +49,8 @@ export interface UiPrefs {
   overwriteWarning?: boolean;
   /** Every task for the AI CLI gets a terminal tab (default); off: all go into one chat. */
   taskTabs?: boolean;
+  /** Minutes until the idle tab of a task that changes the setup closes (default 10; 0: never). */
+  closeTaskTabsAfter?: number;
   /** Desktop notification when the AI CLI waits for the approval of a change set (default off). */
   notifyReviews?: boolean;
   /** Desktop notification when the AI CLI asks a question (default off). */

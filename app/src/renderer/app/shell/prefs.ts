@@ -17,6 +17,8 @@ export class Prefs {
   readonly hideIdleChanges = computed(() => this.ui().hideIdleChanges ?? false);
   readonly overwriteWarning = computed(() => this.ui().overwriteWarning ?? true);
   readonly taskTabs = computed(() => this.ui().taskTabs ?? true);
+  /** Minutes; 0: never. */
+  readonly closeTaskTabsAfter = computed(() => this.ui().closeTaskTabsAfter ?? 10);
   readonly notifyReviews = computed(() => this.ui().notifyReviews ?? false);
   readonly notifyQuestions = computed(() => this.ui().notifyQuestions ?? false);
   readonly notifyInFront = computed(() => this.ui().notifyInFront ?? false);

@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { type TaskState, startable } from '../../renderer/app/shell/terminal/task-queue';
+import { type TaskState, outdated, startable } from '../../renderer/app/shell/terminal/task-queue';
 import { agentLaunch, agentRunning, agents, setAgent } from '../ai/agents';
 import { claude } from '../ai/agents/claude';
 import { modsToPlace, queueModsToPlace, takeModsToPlace } from '../ai/place-queue';
@@ -208,6 +208,32 @@ function taskQueue() {
   );
 }
 
+/** Finished tasks whose tabs close by themselves. */
+function finishedTabs() {
+  const tab = (name: string, changes: boolean, state: TaskState, since: number | null) => ({
+    name,
+    changes,
+    state: () => state,
+    idleSince: () => since,
+  });
+  const gone = outdated(
+    [
+      tab('done', true, 'idle', 1000),
+      tab('just done', true, 'idle', 1001),
+      tab('explanation', false, 'idle', 0),
+      tab('working', true, 'working', null),
+      tab('queued', true, 'queued', null),
+      tab('never worked', true, 'idle', null),
+    ],
+    1600,
+    600,
+  );
+  deepStrictEqual(
+    gone.map((t) => t.name),
+    ['done'],
+  );
+}
+
 const tests: [string, () => void][] = [
   ['Claude Code project files', claudeFiles],
   ['Claude Code launch', claudeLaunch],
@@ -215,6 +241,7 @@ const tests: [string, () => void][] = [
   ['task-file agents', taskFileAgents],
   ['mods to sort in', placeQueue],
   ['tasks in tabs', taskQueue],
+  ['finished tabs', finishedTabs],
 ];
 let failed = 0;
 for (const [name, run] of tests) {

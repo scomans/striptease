@@ -4,7 +4,7 @@
 import { Injectable, type Signal, type WritableSignal, computed, signal } from '@angular/core';
 
 import type { AgentLaunch, AgentTaskInfo } from '../../../../shared/backend-api';
-import { type QueueItem, type TaskState, startable } from './task-queue';
+import { type FinishedItem, type TaskState, outdated, startable } from './task-queue';
 
 /**
  * An AI CLI redraws its progress at least every second while it works. Without output for
@@ -18,7 +18,7 @@ export type TerminalInput = Pick<AgentLaunch, 'command'> & {
   prompt: string | null;
 };
 
-export class TerminalTab implements QueueItem {
+export class TerminalTab implements FinishedItem {
   private readonly current: WritableSignal<TaskState>;
   readonly state: Signal<TaskState>;
   readonly queued = computed(() => this.state() === 'queued');
@@ -29,6 +29,7 @@ export class TerminalTab implements QueueItem {
   readonly changes: boolean;
   private readonly terminal = Promise.withResolvers<(input: TerminalInput) => Promise<void>>();
   private quiet?: ReturnType<typeof setTimeout>;
+  private stoppedAt: number | null = null;
   private closed = false;
 
   /**
@@ -46,6 +47,10 @@ export class TerminalTab implements QueueItem {
     this.changes = task?.changes ?? false;
   }
 
+  idleSince(): number | null {
+    return this.stoppedAt;
+  }
+
   /** Starts a queued task, whether or not it is its turn. */
   start(): void {
     if (!this.queued()) return;
@@ -57,8 +62,10 @@ export class TerminalTab implements QueueItem {
   printed(): void {
     if (this.closed) return;
     this.current.set('working');
+    this.stoppedAt = null;
     clearTimeout(this.quiet);
     this.quiet = setTimeout(() => {
+      this.stoppedAt = Date.now();
       this.current.set('idle');
       this.onIdle();
     }, QUIET_MS);
@@ -136,16 +143,29 @@ export class TerminalTabs {
 
   /** Ends the tab with everything that runs in it; while something works, `confirm` decides. */
   close(tab: TerminalTab, confirm: (question: string) => boolean): void {
+    const wasActive = this.selected() === tab;
+    if (!this.remove(tab, confirm)) return;
+    if (wasActive) this.focusSeq.update((n) => n + 1);
+    this.startNext();
+  }
+
+  /**
+   * Ends the tabs of tasks that changed the setup and have been idle for `afterMs`. The
+   * keyboard stays where it is: the user may be typing somewhere else.
+   */
+  closeOutdated(afterMs: number): void {
+    for (const t of outdated(this.list(), Date.now(), afterMs)) this.remove(t, () => false);
+  }
+
+  /** Takes the tab out of the list; its neighbour shows instead. */
+  private remove(tab: TerminalTab, confirm: (question: string) => boolean): boolean {
     const i = this.list().indexOf(tab);
-    if (i < 0 || !tab.close(confirm)) return;
+    if (i < 0 || !tab.close(confirm)) return false;
     const left = this.list().filter((t) => t !== tab);
     this.list.set(left);
     if (!left.length) this.open.set(false);
-    if (this.selected() === tab) {
-      this.selected.set(left[Math.min(i, left.length - 1)] ?? null);
-      this.focusSeq.update((n) => n + 1);
-    }
-    this.startNext();
+    if (this.selected() === tab) this.selected.set(left[Math.min(i, left.length - 1)] ?? null);
+    return true;
   }
 
   /** Ends all tabs (the instance was closed). */

@@ -225,6 +225,7 @@ export class App {
       this.session.set(s);
       this.ws.watchWriteStatus();
       this.ws.watchAi();
+      this.ws.watchTaskTabs();
       if (previous) backend.closeSession(previous.handle);
       if (this.mode() !== 'selftest') void this.ws.analyze();
       await this.trpc.instances.opened.mutate(dir);
