@@ -142,18 +142,6 @@ pub fn plan(overwrite_dir: &Path, rules: &[OverwriteRule]) -> Vec<RuleMatch> {
         .collect()
 }
 
-/// Removes empty folders below `dir` (not `dir` itself), deepest first.
-pub fn prune_empty_dirs(dir: &Path) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        if e.file_type().is_ok_and(|t| t.is_dir()) {
-            let p = e.path();
-            prune_empty_dirs(&p);
-            let _ = fs::remove_dir(&p); // fails while not empty
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,9 +219,6 @@ mod tests {
                 ("meshes/actors/b.nif".into(), 2),
             ]
         );
-        fs::remove_file(dir.join("meshes/actors/b.nif")).unwrap();
-        prune_empty_dirs(&dir);
-        assert!(!dir.join("meshes").exists() && dir.join("SKSE/Plugins").is_dir());
         let _ = fs::remove_dir_all(&dir);
     }
 }

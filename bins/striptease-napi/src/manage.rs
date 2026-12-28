@@ -1153,6 +1153,7 @@ pub fn overwrite_to_mod(
     })
 }
 
+/// Folders the move leaves empty go away as well.
 fn move_overwrite(s: &Session, paths: &[String], dst: &Path) -> napi::Result<()> {
     let base = &s.profile.instance.overwrite_dir;
     let items: Vec<String> = if paths.is_empty() {
@@ -1171,6 +1172,7 @@ fn move_overwrite(s: &Session, paths: &[String], dst: &Path) -> napi::Result<()>
         }
         move_merge(&src, &safe_join(dst, &rel)?).map_err(err)?;
     }
+    striptease_deploy::whiteout::prune_empty_dirs(base);
     Ok(())
 }
 
@@ -1387,7 +1389,7 @@ pub fn overwrite_rules_apply(handle: u32) -> AsyncTask<Job<Json>> {
                 RuleAction::Move => moved += 1,
             }
         }
-        owr::prune_empty_dirs(&inst.overwrite_dir);
+        striptease_deploy::whiteout::prune_empty_dirs(&inst.overwrite_dir);
         if moved + discarded == 0 {
             return Ok(Json(
                 json!({ "moved": 0, "discarded": 0, "skipped": skipped }),

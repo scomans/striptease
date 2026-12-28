@@ -189,6 +189,29 @@ pub fn remove_whiteouts(upper: &Path, paths: &[String]) -> io::Result<usize> {
     Ok(removed)
 }
 
+/// Removes empty folders below `upper` (not `upper` itself), deepest first. An empty
+/// opaque folder stays: it is a marker, and without it the hidden files would reappear.
+pub fn prune_empty_dirs(upper: &Path) {
+    let Ok(entries) = std::fs::read_dir(upper) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        prune_empty_dirs(&path);
+        #[cfg(unix)]
+        if imp::classify(&path, &meta).is_some() {
+            continue;
+        }
+        let _ = std::fs::remove_dir(&path); // fails while not empty
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +230,49 @@ mod tests {
         assert!(root.join("SKSE/log.txt").exists());
         assert!(remove_whiteouts(&root, &["../x".into()]).is_err());
         assert!(find_whiteouts(&root.join("missing")).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn prunes_only_empty_folders() {
+        let root = std::env::temp_dir().join(format!("striptease-prune-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("meshes/actors/character")).unwrap();
+        std::fs::create_dir_all(root.join("SKSE/Plugins/empty")).unwrap();
+        std::fs::write(root.join("SKSE/Plugins/a.ini"), "x").unwrap();
+        prune_empty_dirs(&root);
+        assert!(!root.join("meshes").exists());
+        assert!(!root.join("SKSE/Plugins/empty").exists());
+        assert!(root.join("SKSE/Plugins/a.ini").is_file());
+        std::fs::remove_file(root.join("SKSE/Plugins/a.ini")).unwrap();
+        prune_empty_dirs(&root);
+        assert!(root.is_dir() && !root.join("SKSE").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pruning_keeps_empty_opaque_folders() {
+        use std::ffi::CString;
+        let root = std::env::temp_dir().join(format!("striptease-opaque-{}", std::process::id()));
+        let opaque = root.join("textures/hidden");
+        std::fs::create_dir_all(&opaque).unwrap();
+        let path = CString::new(opaque.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: valid C strings and a one byte value.
+        let set = unsafe {
+            libc::lsetxattr(
+                path.as_ptr(),
+                c"user.overlay.opaque".as_ptr(),
+                c"y".as_ptr().cast(),
+                1,
+                0,
+            )
+        };
+        if set == 0 {
+            prune_empty_dirs(&root);
+            assert_eq!(find_whiteouts(&root).len(), 1);
+        } else {
+            eprintln!("skipped: no user attributes in the temporary folder");
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }

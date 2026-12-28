@@ -382,6 +382,22 @@ async function main() {
       existsSync(join(ow, 'SKSE', 'Plugins', 'keep.ini')),
   );
 
+  // Moving or discarding single files by hand takes the folders they leave empty along.
+  write(join(ow, 'e2e-notes', 'a', 'one.txt'), 'one');
+  write(join(ow, 'e2e-notes', 'a', 'two.txt'), 'two');
+  await native.overwriteToMod(ui.handle, ['e2e-notes/a/one.txt'], 'Loose');
+  check('folder with files left stays', existsSync(join(ow, 'e2e-notes', 'a', 'two.txt')));
+  await native.overwriteToMod(ui.handle, ['e2e-notes/a/two.txt'], 'Loose');
+  check(
+    'folders emptied by a move are gone',
+    read(join(mods, 'Loose', 'e2e-notes', 'a', 'two.txt'))?.toString() === 'two' &&
+      !existsSync(join(ow, 'e2e-notes')) &&
+      !native.overwriteEntries(ui.handle, '').some((e) => e.name === 'e2e-notes'),
+  );
+  write(join(ow, 'e2e-notes', 'b', 'junk.txt'), 'junk');
+  await native.overwriteDiscard(ui.handle, ['e2e-notes/b/junk.txt']);
+  check('folders emptied by a discard are gone', !existsSync(join(ow, 'e2e-notes')) && existsSync(ow));
+
   // Plugin logs: the rule's missing mod is created, the logs move there and stay listed.
   const pluginLog = join(ow, 'SKSE', 'Plugins', 'E2ELogger.log');
   const listed = () => (native.skseLogs(ui.handle) as LogFileInfo[]).filter((l) => l.name === 'E2ELogger.log').map((l) => l.path);
