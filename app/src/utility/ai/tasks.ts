@@ -33,9 +33,10 @@ next, still unknown update — use the target "next").
 
 1. Call \`instance_summary\` for the game version, the SKSE build and the Address Library.
 2. Call \`skse_report\` with the target. Separate:
-   - plugins that are broken **already now** (wrong SKSE build, missing Address Library),
+   - plugins that are broken **already now** (wrong SKSE build, missing Address Library, built for
+     the Address Library format before 1.7.99),
    - plugins that work now but **break on the target** (they list fixed game versions),
-   - version-independent plugins (Address Library / signature scanning) — usually fine
+   - version-independent plugins the report does not call incompatible — usually fine
      once the Address Library and SKSE for the new version are released.
 3. Group the affected plugins by mod and say what the user should watch for
    (wait for an update, disable before updating, keep the game on the old version).

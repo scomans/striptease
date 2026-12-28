@@ -15,7 +15,8 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use striptease_core::Instance;
-use striptease_skse::{Compatibility, PluginInfo, RuntimeVersion, compatibility};
+use striptease_skse::report::{SkseState, state_for};
+use striptease_skse::{PluginInfo, RuntimeVersion};
 use striptease_tree::{FileTree, OriginSource, OriginSummary, ROOT};
 
 fn main() -> Result<()> {
@@ -272,7 +273,10 @@ fn cmd_skse(instance: &Instance, profile: &str, target: Option<RuntimeVersion>) 
                         }
                         _ => rel.rsplit('/').next().unwrap_or(rel).to_string(),
                     };
-                    (format!("{:?}", compatibility(info, runtime, has_al)), name)
+                    (
+                        format!("{:?}", state_for(info, runtime, false, has_al)),
+                        name,
+                    )
                 }
                 Err(e) => ("Error".to_string(), format!("{rel}: {e}")),
             };
@@ -305,7 +309,7 @@ fn cmd_skse(instance: &Instance, profile: &str, target: Option<RuntimeVersion>) 
     for (state, list) in &current {
         println!("  {state:<22} {}", list.len());
     }
-    if let Some(list) = current.get(&format!("{:?}", Compatibility::Incompatible)) {
+    if let Some(list) = current.get(&format!("{:?}", SkseState::Incompatible)) {
         println!("\nincompatible with {runtime}:");
         for l in list {
             println!("  - {l}");
@@ -315,12 +319,12 @@ fn cmd_skse(instance: &Instance, profile: &str, target: Option<RuntimeVersion>) 
     if let Some(target) = target {
         let (_, future) = report(target);
         let breaking: Vec<_> = future
-            .get(&format!("{:?}", Compatibility::Incompatible))
+            .get(&format!("{:?}", SkseState::Incompatible))
             .into_iter()
             .flatten()
             .filter(|l| {
                 !current
-                    .get(&format!("{:?}", Compatibility::Incompatible))
+                    .get(&format!("{:?}", SkseState::Incompatible))
                     .is_some_and(|c| c.contains(l))
             })
             .collect();

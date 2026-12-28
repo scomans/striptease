@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::{PluginInfo, RuntimeVersion, analyze_many, independence};
+use crate::{PluginInfo, Refusal, RuntimeVersion, Support, analyze_many, independence};
 
 /// A winning DLL under `SKSE/Plugins`.
 #[derive(Debug, Clone)]
@@ -94,19 +94,24 @@ pub fn state_for(info: &PluginInfo, runtime: RuntimeVersion, vr: bool, has_al: b
                 SkseState::Incompatible
             }
         }
-        PluginInfo::Versioned { data, .. } => {
-            if data.is_version_independent() {
-                if data.uses_address_library() && !has_al {
-                    SkseState::MissingAddressLibrary
-                } else {
-                    SkseState::VersionIndependent
-                }
-            } else if data.compatible_versions.contains(&runtime) {
-                SkseState::Compatible
-            } else {
-                SkseState::Incompatible
-            }
-        }
+        PluginInfo::Versioned {
+            data, build_time, ..
+        } => match data.check(*build_time, runtime) {
+            Err(_) => SkseState::Incompatible,
+            Ok(_) if data.uses_address_library() && !has_al => SkseState::MissingAddressLibrary,
+            Ok(Support::Independent) => SkseState::VersionIndependent,
+            Ok(Support::Listed) => SkseState::Compatible,
+        },
+    }
+}
+
+/// Why SKSE refuses a plugin with version data on an AE runtime.
+fn refusal(info: &PluginInfo, runtime: RuntimeVersion, vr: bool) -> Option<Refusal> {
+    match info {
+        PluginInfo::Versioned {
+            data, build_time, ..
+        } if !vr && runtime >= RuntimeVersion::FIRST_AE => data.check(*build_time, runtime).err(),
+        _ => None,
     }
 }
 
@@ -350,7 +355,22 @@ impl AnalyzedDlls {
             .filter(|v| Some(*v) != runtime)
             .collect();
         let notes = runtime
-            .map(|r| setup_notes(r, facts, has_al, &other_address_libraries, &counts))
+            .map(|r| {
+                let old_format = self
+                    .infos
+                    .iter()
+                    .flatten()
+                    .filter(|i| refusal(i, r, facts.vr) == Some(Refusal::OldAddressLibraryFormat))
+                    .count() as u32;
+                setup_notes(
+                    r,
+                    facts,
+                    has_al,
+                    &other_address_libraries,
+                    &counts,
+                    old_format,
+                )
+            })
             .unwrap_or_else(|| {
                 vec!["The game version could not be read from the executable.".into()]
             });
@@ -438,8 +458,27 @@ fn explain(
     } else {
         (format!("game version {runtime}"), runtime.to_string())
     };
+    let refused = info.and_then(|i| refusal(i, runtime, facts.vr));
     match state {
         SkseState::Incompatible => Some(match info {
+            _ if refused == Some(Refusal::OldAddressLibraryFormat) => format!(
+                "Declares itself version independent, but was built before the Address Library \
+                 changed its format with game version {}. SKSE refuses it on {game} (\"must be \
+                 recompiled for new address library\"). Needs an update of the mod; a newer \
+                 Address Library does not help.",
+                RuntimeVersion::ADDRESS_LIBRARY_V5
+            ),
+            _ if refused == Some(Refusal::OldStructLayout) => format!(
+                "Declares itself version independent, but only for game versions before {}, \
+                 which changed the layout of game structures. SKSE refuses it on {game}. Needs \
+                 an update of the mod.",
+                RuntimeVersion::NEW_STRUCT_LAYOUT
+            ),
+            _ if refused == Some(Refusal::UnknownIndependence) => {
+                "Declares a kind of version independence that SKSE does not know, so SKSE \
+                 refuses it."
+                    .to_string()
+            }
             Some(PluginInfo::LegacyQueryOnly) => format!(
                 "Old SE-era plugin (only SKSEPlugin_Query, no version data). Since Skyrim 1.6 \
                  (AE) SKSE loads only plugins with version data, so it cannot load on {game}. \
@@ -497,6 +536,7 @@ fn setup_notes(
     has_al: bool,
     other_al: &[RuntimeVersion],
     counts: &BTreeMap<SkseState, u32>,
+    old_format: u32,
 ) -> Vec<String> {
     let mut notes = Vec::new();
     // Only an update leaves the previous version's Address Library without the current one.
@@ -535,7 +575,16 @@ fn setup_notes(
             facts.address_library_file(runtime)
         ));
     }
-    let pinned = counts.get(&SkseState::Incompatible).copied().unwrap_or(0);
+    if old_format > 0 {
+        notes.push(format!(
+            "{old_format} plugins call themselves version independent but cannot read the Address \
+             Library format used since game version {}. They need updates of their mods.",
+            RuntimeVersion::ADDRESS_LIBRARY_V5
+        ));
+    }
+    let pinned = counts
+        .get(&SkseState::Incompatible)
+        .map_or(0, |n| n - old_format);
     if pinned > 0 {
         notes.push(format!(
             "{pinned} plugins are built for other game versions and need updates of their mods \
@@ -550,9 +599,12 @@ mod tests {
     use super::*;
     use crate::VersionData;
 
+    const INDEPENDENT: u32 = independence::ADDRESS_LIBRARY_POST_AE | independence::STRUCTS_POST_629;
+
     fn versioned(independence: u32, versions: &[RuntimeVersion], has_query: bool) -> PluginInfo {
         PluginInfo::Versioned {
             has_query,
+            build_time: 1_700_000_000,
             data: VersionData {
                 data_version: 1,
                 plugin_version: RuntimeVersion::new(1, 2, 3, 0).0,
@@ -577,8 +629,12 @@ mod tests {
             skse_runtimes: vec![old],
             plugin_dir_files: ["versionlib-1-6-1170-0.bin".to_string()].into(),
         };
+        let mut current_format = versioned(INDEPENDENT, &[], false);
+        if let PluginInfo::Versioned { build_time, .. } = &mut current_format {
+            *build_time = 1_760_000_000;
+        }
         let dlls = AnalyzedDlls {
-            inputs: ["Pinned", "Independent"]
+            inputs: ["Pinned", "Independent", "OldFormat"]
                 .iter()
                 .map(|m| DllInput {
                     mod_name: m.to_string(),
@@ -588,7 +644,8 @@ mod tests {
                 .collect(),
             infos: vec![
                 Ok(versioned(0, &[old], false)),
-                Ok(versioned(independence::ADDRESS_LIBRARY_POST_AE, &[], false)),
+                Ok(current_format),
+                Ok(versioned(INDEPENDENT, &[], false)),
             ],
         };
         let r = dlls.report(&facts, None);
@@ -604,6 +661,11 @@ mod tests {
         };
         assert!(reason("Pinned").contains("Built only for game version 1.6.1170"));
         assert!(reason("Independent").contains("versionlib-1-7-104-0.bin"));
+        // An old build stays broken whether or not the Address Library is installed.
+        assert!(reason("OldFormat").contains("must be recompiled"));
+        assert_eq!(r.counts[&SkseState::Incompatible], 2);
+        assert_eq!(r.counts[&SkseState::MissingAddressLibrary], 1);
+        assert!(r.notes.iter().any(|n| n.starts_with("1 plugins call")));
     }
 
     #[test]
@@ -626,7 +688,7 @@ mod tests {
                 .collect(),
             infos: vec![
                 Ok(versioned(0, &[cur], false)),
-                Ok(versioned(independence::ADDRESS_LIBRARY_POST_AE, &[], false)),
+                Ok(versioned(INDEPENDENT, &[], false)),
                 Ok(PluginInfo::LegacyQueryOnly),
             ],
         };

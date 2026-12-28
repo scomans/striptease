@@ -41,6 +41,11 @@ impl RuntimeVersion {
     /// Runtimes from here on need the post-AE Address Library (`versionlib-*.bin`).
     pub const POST_AE_ADDRESS_LIBRARY: Self = Self::new(1, 6, 317, 0);
 
+    /// From here on game structures have another layout; plugins must declare they know it.
+    pub const NEW_STRUCT_LAYOUT: Self = Self::new(1, 6, 629, 0);
+    /// From here on the Address Library is encoded in a format (v5) older plugins cannot read.
+    pub const ADDRESS_LIBRARY_V5: Self = Self::new(1, 7, 99, 0);
+
     /// File name of the Address Library database for this runtime.
     pub fn address_library_file(self) -> String {
         let (maj, min, bld, sub) = (self.major(), self.minor(), self.build(), self.sub());
@@ -67,6 +72,40 @@ pub mod independence {
     pub const ADDRESS_LIBRARY_POST_AE: u32 = 1 << 0;
     pub const SIGNATURES: u32 = 1 << 1;
     pub const STRUCTS_POST_629: u32 = 1 << 2;
+    pub const KNOWN: u32 = ADDRESS_LIBRARY_POST_AE | SIGNATURES | STRUCTS_POST_629;
+}
+
+/// Flags of `SKSEPluginVersionData::versionIndependenceEx`.
+pub mod independence_ex {
+    pub const NO_STRUCT_USE: u32 = 1 << 0;
+    pub const ADDRESS_LIBRARY_V5: u32 = 1 << 1;
+}
+
+/// Link times (Unix seconds) SKSE takes as proof that a plugin without the v5 flag cannot
+/// read the v5 Address Library: up to 2025-05-26, when CommonLib learned the format. Times
+/// outside are newer builds that forgot the flag, or not a time (reproducible builds).
+const PRE_V5_BUILD_TIMES: std::ops::Range<u32> = 520_128_000..1_748_217_600;
+
+/// Why SKSE accepts a plugin on a runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Support {
+    /// The runtime is listed explicitly.
+    Listed,
+    /// The declared version independence covers the runtime.
+    Independent,
+}
+
+/// Why SKSE refuses a plugin on a runtime; only another build of the plugin helps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// Not version independent, and the runtime is not listed.
+    NotListed,
+    /// Version independent, but cannot read the Address Library format of 1.7.99+.
+    OldAddressLibraryFormat,
+    /// Version independent, but only for the structure layout before 1.6.629.
+    OldStructLayout,
+    /// Declares a kind of version independence SKSE does not know.
+    UnknownIndependence,
 }
 
 /// Decoded `SKSEPluginVersionData`.
@@ -125,13 +164,49 @@ impl VersionData {
     pub fn uses_address_library(&self) -> bool {
         self.version_independence & independence::ADDRESS_LIBRARY_POST_AE != 0
     }
+
+    /// SKSE's own check (`PluginManager::CheckPluginCompatibility`, SKSE 2.3.1) for AE
+    /// runtimes. `build_time` is the link time of the DLL. Whether the Address Library is
+    /// installed is not part of it.
+    pub fn check(&self, build_time: u32, runtime: RuntimeVersion) -> Result<Support, Refusal> {
+        if self.version_independence & !independence::KNOWN != 0 {
+            return Err(Refusal::UnknownIndependence);
+        }
+        let old_format = runtime >= RuntimeVersion::ADDRESS_LIBRARY_V5
+            && self.uses_address_library()
+            && self.version_independence_ex & independence_ex::ADDRESS_LIBRARY_V5 == 0
+            && PRE_V5_BUILD_TIMES.contains(&build_time);
+        if self.is_version_independent() && !old_format {
+            let knows_layout = runtime < RuntimeVersion::NEW_STRUCT_LAYOUT
+                || self.version_independence & independence::STRUCTS_POST_629 != 0
+                || self.version_independence_ex & independence_ex::NO_STRUCT_USE != 0;
+            return if knows_layout {
+                Ok(Support::Independent)
+            } else {
+                Err(Refusal::OldStructLayout)
+            };
+        }
+        // A plugin with the old format may still list the runtime explicitly.
+        if self.compatible_versions.contains(&runtime) {
+            Ok(Support::Listed)
+        } else if old_format {
+            Err(Refusal::OldAddressLibraryFormat)
+        } else {
+            Err(Refusal::NotListed)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum PluginInfo {
     /// Exports `SKSEPlugin_Version` (AE-style plugin).
-    Versioned { data: VersionData, has_query: bool },
+    Versioned {
+        data: VersionData,
+        has_query: bool,
+        /// Link time from the PE header (Unix seconds).
+        build_time: u32,
+    },
     /// Exports only `SKSEPlugin_Query` (SE-style plugin).
     LegacyQueryOnly,
     /// No SKSE entry points: a helper library loaded by another plugin.
@@ -154,8 +229,15 @@ pub fn analyze_dll(path: &Path) -> Result<PluginInfo, SkseError> {
 
 pub fn analyze_dll_bytes(data: &[u8]) -> Result<PluginInfo, SkseError> {
     // SKSE64 plugins are always 64-bit; fall back to 32-bit only to classify stray DLLs.
-    let (exports, sections) = match PeFile64::parse(data) {
-        Ok(pe) => (export_names(pe.export_table()?), pe.section_table()),
+    let (exports, sections, build_time) = match PeFile64::parse(data) {
+        Ok(pe) => (
+            export_names(pe.export_table()?),
+            pe.section_table(),
+            pe.nt_headers()
+                .file_header
+                .time_date_stamp
+                .get(object::LittleEndian),
+        ),
         Err(_) => {
             let pe = PeFile32::parse(data)?;
             let _ = export_names(pe.export_table()?);
@@ -169,6 +251,7 @@ pub fn analyze_dll_bytes(data: &[u8]) -> Result<PluginInfo, SkseError> {
             return Ok(PluginInfo::Versioned {
                 data: vd,
                 has_query,
+                build_time,
             });
         }
     }
@@ -246,54 +329,6 @@ pub fn installed_skse_runtimes(game_dir: &Path) -> Vec<RuntimeVersion> {
     out
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Compatibility {
-    /// The runtime is listed explicitly.
-    Compatible,
-    /// Version independent; works as long as the Address Library (if used) is present.
-    VersionIndependent,
-    /// Version independent but the Address Library file for this runtime is missing.
-    MissingAddressLibrary,
-    /// Will not be loaded by SKSE on this runtime.
-    Incompatible,
-    /// Not an SKSE plugin (helper DLL).
-    NotAPlugin,
-}
-
-/// Decides whether a plugin will load on `runtime`.
-pub fn compatibility(
-    info: &PluginInfo,
-    runtime: RuntimeVersion,
-    has_address_library: bool,
-) -> Compatibility {
-    match info {
-        PluginInfo::NotAPlugin => Compatibility::NotAPlugin,
-        PluginInfo::LegacyQueryOnly => {
-            if runtime >= RuntimeVersion::FIRST_AE {
-                Compatibility::Incompatible
-            } else {
-                // Pre-AE plugins hard-code their runtime inside the query function; we
-                // cannot tell statically. Treat as compatible on SE runtimes.
-                Compatibility::Compatible
-            }
-        }
-        PluginInfo::Versioned { data, .. } => {
-            if data.is_version_independent() {
-                if data.uses_address_library() && !has_address_library {
-                    Compatibility::MissingAddressLibrary
-                } else {
-                    Compatibility::VersionIndependent
-                }
-            } else if data.compatible_versions.contains(&runtime) {
-                Compatibility::Compatible
-            } else {
-                Compatibility::Incompatible
-            }
-        }
-    }
-}
-
 /// Analyzes many DLLs in parallel, preserving input order.
 pub fn analyze_many(paths: &[PathBuf]) -> Vec<Result<PluginInfo, SkseError>> {
     paths.par_iter().map(|p| analyze_dll(p)).collect()
@@ -315,58 +350,71 @@ mod tests {
         );
     }
 
-    fn version_data(independence: u32, versions: &[RuntimeVersion]) -> PluginInfo {
-        PluginInfo::Versioned {
-            has_query: false,
-            data: VersionData {
-                data_version: 1,
-                plugin_version: 1,
-                name: "Test".into(),
-                author: String::new(),
-                support_email: String::new(),
-                version_independence_ex: 0,
-                version_independence: independence,
-                compatible_versions: versions.to_vec(),
-                se_version_required: 0,
-            },
+    const BEFORE_V5: u32 = 1_700_000_000;
+    const AFTER_V5: u32 = 1_760_000_000;
+
+    fn version_data(independence: u32, ex: u32, versions: &[RuntimeVersion]) -> VersionData {
+        VersionData {
+            data_version: 1,
+            plugin_version: 1,
+            name: "Test".into(),
+            author: String::new(),
+            support_email: String::new(),
+            version_independence_ex: ex,
+            version_independence: independence,
+            compatible_versions: versions.to_vec(),
+            se_version_required: 0,
         }
     }
 
     #[test]
-    fn compatibility_rules() {
+    fn listed_versions() {
         let ae = RuntimeVersion::new(1, 6, 1170, 0);
         let old = RuntimeVersion::new(1, 6, 640, 0);
+        let data = version_data(0, 0, &[old]);
+        assert_eq!(data.check(BEFORE_V5, old), Ok(Support::Listed));
+        assert_eq!(data.check(BEFORE_V5, ae), Err(Refusal::NotListed));
+    }
+
+    #[test]
+    fn address_library_v5_needs_a_newer_build() {
+        use independence::{ADDRESS_LIBRARY_POST_AE, SIGNATURES, STRUCTS_POST_629};
+        let v6 = RuntimeVersion::new(1, 6, 1170, 0);
+        let v7 = RuntimeVersion::new(1, 7, 104, 0);
+        let flags = ADDRESS_LIBRARY_POST_AE | STRUCTS_POST_629;
+        let data = version_data(flags, 0, &[]);
+        assert_eq!(data.check(BEFORE_V5, v6), Ok(Support::Independent));
         assert_eq!(
-            compatibility(&version_data(0, &[ae]), ae, false),
-            Compatibility::Compatible
+            data.check(BEFORE_V5, v7),
+            Err(Refusal::OldAddressLibraryFormat)
         );
-        assert_eq!(
-            compatibility(&version_data(0, &[old]), ae, true),
-            Compatibility::Incompatible
+        // Newer builds without the flag, and link times that are no time, are let through.
+        assert_eq!(data.check(AFTER_V5, v7), Ok(Support::Independent));
+        assert_eq!(data.check(0, v7), Ok(Support::Independent));
+        let flagged = version_data(flags, independence_ex::ADDRESS_LIBRARY_V5, &[]);
+        assert_eq!(flagged.check(BEFORE_V5, v7), Ok(Support::Independent));
+        let listed = version_data(flags, 0, &[v7]);
+        assert_eq!(listed.check(BEFORE_V5, v7), Ok(Support::Listed));
+        let signatures = version_data(SIGNATURES | STRUCTS_POST_629, 0, &[]);
+        assert_eq!(signatures.check(BEFORE_V5, v7), Ok(Support::Independent));
+    }
+
+    #[test]
+    fn struct_layout_and_unknown_flags() {
+        let before = RuntimeVersion::new(1, 6, 353, 0);
+        let after = RuntimeVersion::new(1, 6, 629, 0);
+        let data = version_data(independence::SIGNATURES, 0, &[]);
+        assert_eq!(data.check(BEFORE_V5, before), Ok(Support::Independent));
+        assert_eq!(data.check(BEFORE_V5, after), Err(Refusal::OldStructLayout));
+        let no_structs = version_data(
+            independence::SIGNATURES,
+            independence_ex::NO_STRUCT_USE,
+            &[],
         );
+        assert_eq!(no_structs.check(BEFORE_V5, after), Ok(Support::Independent));
         assert_eq!(
-            compatibility(
-                &version_data(independence::ADDRESS_LIBRARY_POST_AE, &[]),
-                ae,
-                false
-            ),
-            Compatibility::MissingAddressLibrary
-        );
-        assert_eq!(
-            compatibility(&version_data(independence::SIGNATURES, &[]), ae, false),
-            Compatibility::VersionIndependent
-        );
-        assert_eq!(
-            compatibility(&PluginInfo::LegacyQueryOnly, ae, true),
-            Compatibility::Incompatible
-        );
-        assert_eq!(
-            compatibility(
-                &PluginInfo::LegacyQueryOnly,
-                RuntimeVersion::new(1, 5, 97, 0),
-                true
-            ),
-            Compatibility::Compatible
+            version_data(1 << 3, 0, &[after]).check(BEFORE_V5, after),
+            Err(Refusal::UnknownIndependence)
         );
     }
 }
