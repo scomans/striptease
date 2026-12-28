@@ -11,7 +11,7 @@ const STATE_LABEL: Record<SkseState, string> = {
   Incompatible: 'Incompatible',
   MissingAddressLibrary: 'Address Library missing',
   Error: 'Unreadable',
-  Unknown: 'Checks at runtime',
+  Unknown: 'Unknown until started',
   VersionIndependent: 'Version independent',
   Compatible: 'Compatible',
   NotAPlugin: 'Helper library',

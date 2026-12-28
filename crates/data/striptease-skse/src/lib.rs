@@ -83,7 +83,8 @@ pub mod independence_ex {
 
 /// Link times (Unix seconds) SKSE takes as proof that a plugin without the v5 flag cannot
 /// read the v5 Address Library: up to 2025-05-26, when CommonLib learned the format. Times
-/// outside are newer builds that forgot the flag, or not a time (reproducible builds).
+/// outside are newer builds without the flag, or not a time (reproducible builds); SKSE lets
+/// them through, although a newer build may still contain an older CommonLib.
 const PRE_V5_BUILD_TIMES: std::ops::Range<u32> = 520_128_000..1_748_217_600;
 
 /// Why SKSE accepts a plugin on a runtime.
@@ -93,6 +94,9 @@ pub enum Support {
     Listed,
     /// The declared version independence covers the runtime.
     Independent,
+    /// Like `Independent`, but nothing shows that the plugin can read the Address Library
+    /// format of the runtime. SKSE loads it; the plugin may still fail on its own.
+    UnprovenAddressLibraryFormat,
 }
 
 /// Why SKSE refuses a plugin on a runtime; only another build of the plugin helps.
@@ -172,22 +176,25 @@ impl VersionData {
         if self.version_independence & !independence::KNOWN != 0 {
             return Err(Refusal::UnknownIndependence);
         }
-        let old_format = runtime >= RuntimeVersion::ADDRESS_LIBRARY_V5
+        let v5_undeclared = runtime >= RuntimeVersion::ADDRESS_LIBRARY_V5
             && self.uses_address_library()
-            && self.version_independence_ex & independence_ex::ADDRESS_LIBRARY_V5 == 0
-            && PRE_V5_BUILD_TIMES.contains(&build_time);
+            && self.version_independence_ex & independence_ex::ADDRESS_LIBRARY_V5 == 0;
+        let old_format = v5_undeclared && PRE_V5_BUILD_TIMES.contains(&build_time);
+        let listed = self.compatible_versions.contains(&runtime);
         if self.is_version_independent() && !old_format {
             let knows_layout = runtime < RuntimeVersion::NEW_STRUCT_LAYOUT
                 || self.version_independence & independence::STRUCTS_POST_629 != 0
                 || self.version_independence_ex & independence_ex::NO_STRUCT_USE != 0;
-            return if knows_layout {
-                Ok(Support::Independent)
-            } else {
+            return if !knows_layout {
                 Err(Refusal::OldStructLayout)
+            } else if v5_undeclared && !listed {
+                Ok(Support::UnprovenAddressLibraryFormat)
+            } else {
+                Ok(Support::Independent)
             };
         }
         // A plugin with the old format may still list the runtime explicitly.
-        if self.compatible_versions.contains(&runtime) {
+        if listed {
             Ok(Support::Listed)
         } else if old_format {
             Err(Refusal::OldAddressLibraryFormat)
@@ -388,13 +395,17 @@ mod tests {
             data.check(BEFORE_V5, v7),
             Err(Refusal::OldAddressLibraryFormat)
         );
-        // Newer builds without the flag, and link times that are no time, are let through.
-        assert_eq!(data.check(AFTER_V5, v7), Ok(Support::Independent));
-        assert_eq!(data.check(0, v7), Ok(Support::Independent));
+        // SKSE lets newer builds without the flag, and link times that are no time, through;
+        // that does not prove that they can read the format.
+        let unproven = Ok(Support::UnprovenAddressLibraryFormat);
+        assert_eq!(data.check(AFTER_V5, v7), unproven);
+        assert_eq!(data.check(0, v7), unproven);
+        assert_eq!(data.check(AFTER_V5, v6), Ok(Support::Independent));
         let flagged = version_data(flags, independence_ex::ADDRESS_LIBRARY_V5, &[]);
         assert_eq!(flagged.check(BEFORE_V5, v7), Ok(Support::Independent));
         let listed = version_data(flags, 0, &[v7]);
         assert_eq!(listed.check(BEFORE_V5, v7), Ok(Support::Listed));
+        assert_eq!(listed.check(AFTER_V5, v7), Ok(Support::Independent));
         let signatures = version_data(SIGNATURES | STRUCTS_POST_629, 0, &[]);
         assert_eq!(signatures.check(BEFORE_V5, v7), Ok(Support::Independent));
     }

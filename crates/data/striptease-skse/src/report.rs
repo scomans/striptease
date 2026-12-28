@@ -58,7 +58,8 @@ pub enum SkseState {
     MissingAddressLibrary,
     /// Could not be read.
     Error,
-    /// Cannot be decided statically (old plugin that checks the version itself).
+    /// Cannot be decided statically (old plugin that checks the version itself, or one that
+    /// may not be able to read the Address Library format).
     Unknown,
     /// Version independent (Address Library present or signature scanning).
     VersionIndependent,
@@ -99,18 +100,23 @@ pub fn state_for(info: &PluginInfo, runtime: RuntimeVersion, vr: bool, has_al: b
         } => match data.check(*build_time, runtime) {
             Err(_) => SkseState::Incompatible,
             Ok(_) if data.uses_address_library() && !has_al => SkseState::MissingAddressLibrary,
+            Ok(Support::UnprovenAddressLibraryFormat) => SkseState::Unknown,
             Ok(Support::Independent) => SkseState::VersionIndependent,
             Ok(Support::Listed) => SkseState::Compatible,
         },
     }
 }
 
-/// Why SKSE refuses a plugin with version data on an AE runtime.
-fn refusal(info: &PluginInfo, runtime: RuntimeVersion, vr: bool) -> Option<Refusal> {
+/// SKSE's check of a plugin; `None` where SKSE does not look at version data.
+fn checked(
+    info: &PluginInfo,
+    runtime: RuntimeVersion,
+    vr: bool,
+) -> Option<Result<Support, Refusal>> {
     match info {
         PluginInfo::Versioned {
             data, build_time, ..
-        } if !vr && runtime >= RuntimeVersion::FIRST_AE => data.check(*build_time, runtime).err(),
+        } if !vr && runtime >= RuntimeVersion::FIRST_AE => Some(data.check(*build_time, runtime)),
         _ => None,
     }
 }
@@ -360,7 +366,9 @@ impl AnalyzedDlls {
                     .infos
                     .iter()
                     .flatten()
-                    .filter(|i| refusal(i, r, facts.vr) == Some(Refusal::OldAddressLibraryFormat))
+                    .filter(|i| {
+                        checked(i, r, facts.vr) == Some(Err(Refusal::OldAddressLibraryFormat))
+                    })
                     .count() as u32;
                 setup_notes(
                     r,
@@ -458,7 +466,9 @@ fn explain(
     } else {
         (format!("game version {runtime}"), runtime.to_string())
     };
-    let refused = info.and_then(|i| refusal(i, runtime, facts.vr));
+    let check = info.and_then(|i| checked(i, runtime, facts.vr));
+    let refused = check.and_then(Result::err);
+    let unproven = check == Some(Ok(Support::UnprovenAddressLibraryFormat));
     match state {
         SkseState::Incompatible => Some(match info {
             _ if refused == Some(Refusal::OldAddressLibraryFormat) => format!(
@@ -510,15 +520,26 @@ fn explain(
                 .to_string()
         } else {
             let file = facts.address_library_file(runtime);
+            let update = if unproven {
+                "whether the plugin itself can read it cannot be told from the DLL"
+            } else {
+                "the plugin itself needs no update"
+            };
             format!(
                 "Version independent through the Address Library, but {file} (Address Library \
                      for {runtime}) is not installed. Install \"Address Library for SKSE Plugins\" \
-                     for {runtime}; the plugin itself needs no update."
+                     for {runtime}; {update}."
             )
         }),
         SkseState::Error => Some(format!(
             "The DLL could not be read: {}",
             dll.error.as_deref().unwrap_or("unknown error")
+        )),
+        SkseState::Unknown if unproven => Some(format!(
+            "SKSE loads it, but the DLL does not declare that it can read the Address Library \
+             format used since game version {}. Builds with an older CommonLib cannot and fail \
+             when the game starts. If that happens, the mod needs an update.",
+            RuntimeVersion::ADDRESS_LIBRARY_V5
         )),
         SkseState::Unknown => Some(
             "Older plugin that checks the game version itself when the game starts; \
@@ -571,7 +592,7 @@ fn setup_notes(
     if !has_al && waiting > 0 {
         notes.push(format!(
             "{waiting} plugins only wait for the Address Library for {runtime} ({}). It is usually \
-             released a few days after SKSE for a new game version; these plugins need no update themselves.",
+             released a few days after SKSE for a new game version; these plugins usually need no update themselves.",
             facts.address_library_file(runtime)
         ));
     }
@@ -666,6 +687,34 @@ mod tests {
         assert_eq!(r.counts[&SkseState::Incompatible], 2);
         assert_eq!(r.counts[&SkseState::MissingAddressLibrary], 1);
         assert!(r.notes.iter().any(|n| n.starts_with("1 plugins call")));
+    }
+
+    #[test]
+    fn newer_build_without_the_v5_flag_is_unknown() {
+        let cur = RuntimeVersion::new(1, 7, 104, 0);
+        let facts = GameFacts {
+            vr: false,
+            runtime: Some(cur),
+            skse_runtimes: vec![cur],
+            plugin_dir_files: ["versionlib-1-7-104-0.bin".to_string()].into(),
+        };
+        let mut info = versioned(INDEPENDENT, &[], true);
+        if let PluginInfo::Versioned { build_time, .. } = &mut info {
+            *build_time = 1_766_282_192;
+        }
+        let dlls = AnalyzedDlls {
+            inputs: vec![DllInput {
+                mod_name: "Asset Doctor".into(),
+                rel_path: "SKSE/Plugins/AssetDoctor.dll".into(),
+                path: PathBuf::new(),
+            }],
+            infos: vec![Ok(info)],
+        };
+        let r = dlls.report(&facts, None);
+        assert_eq!(r.dlls[0].state, SkseState::Unknown);
+        let reason = r.dlls[0].reason.as_deref().unwrap();
+        assert!(reason.contains("does not declare that it can read"));
+        assert!(r.broken_mods.is_empty());
     }
 
     #[test]

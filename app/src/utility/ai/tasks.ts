@@ -38,6 +38,8 @@ next, still unknown update — use the target "next").
    - plugins that work now but **break on the target** (they list fixed game versions),
    - version-independent plugins the report does not call incompatible — usually fine
      once the Address Library and SKSE for the new version are released.
+   - plugins with state \`Unknown\`: SKSE loads them, but the reason says why they may still
+     fail when the game starts. Do not call them compatible or broken.
 3. Group the affected plugins by mod and say what the user should watch for
    (wait for an update, disable before updating, keep the game on the old version).
 4. If SKSE itself does not match the game, say so first: nothing SKSE-based runs then.
