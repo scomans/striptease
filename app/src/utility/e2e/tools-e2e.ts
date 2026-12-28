@@ -19,6 +19,7 @@ import type {
   Executable,
   ModDetails,
   NexusIdCandidates,
+  LogFileInfo,
   OverwriteRules,
   OverwriteRulesResult,
   PluginDetails,
@@ -380,6 +381,26 @@ async function main() {
       existsSync(join(ow, 'notes', 'todo.txt')) &&
       existsSync(join(ow, 'SKSE', 'Plugins', 'keep.ini')),
   );
+
+  // Plugin logs: the rule's missing mod is created, the logs move there and stay listed.
+  const pluginLog = join(ow, 'SKSE', 'Plugins', 'E2ELogger.log');
+  const listed = () => (native.skseLogs(ui.handle) as LogFileInfo[]).filter((l) => l.name === 'E2ELogger.log').map((l) => l.path);
+  write(pluginLog, 'first run');
+  check('plugin log listed from overwrite', listed().join() === pluginLog, listed());
+  native.setOverwriteRules(ui.handle, [{ pattern: 'SKSE/Plugins/**/*.log', action: 'move', target: 'SKSE Logs', enabled: true }]);
+  await native.overwriteRulesCreateTargets(ui.handle);
+  check('missing target mod created', (native.overwriteRules(ui.handle) as OverwriteRules).missingTargets.length === 0);
+  const logsMoved = (await native.overwriteRulesApply(ui.handle)) as OverwriteRulesResult;
+  const movedLog = join(mods, 'SKSE Logs', 'SKSE', 'Plugins', 'E2ELogger.log');
+  check('plugin log moved into its mod', logsMoved.moved === 1 && existsSync(movedLog) && !existsSync(pluginLog), logsMoved);
+  check('plugin log listed from the mod', listed().join() === movedLog, listed());
+  write(pluginLog, 'second run');
+  const newerLog = native.readSkseLog(ui.handle, 'E2ELogger.log', null, 1024) as { text: string };
+  check('newer log in overwrite hides the moved one', listed().join() === pluginLog && newerLog.text === 'second run', listed());
+  await native.overwriteRulesApply(ui.handle);
+  check('next run replaces the moved log', read(movedLog)?.toString() === 'second run' && !existsSync(pluginLog));
+  rmSync(movedLog); // the freeze report below expects no plugin logs
+
   await native.dataOpen(ui.handle);
   const providers = native.dataProviders(ui.handle, 'meshes/actors/body.nif');
   check('moved file comes from its mod in the data tree', providers.map((p) => p.name).join() === 'Loose', providers);

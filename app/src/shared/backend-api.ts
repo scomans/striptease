@@ -1602,6 +1602,7 @@ export type BackendApi = {
   skseLogs(handle: number): LogFileInfo[];
   readSkseLog(
     handle: number,
+    /** Name, or path as listed (several logs can have the same name). */
     name: string,
     grep: string | null,
     maxBytes: number,
@@ -1615,6 +1616,8 @@ export type BackendApi = {
   modNames(handle: number): string[];
   overwriteRules(handle: number): OverwriteRules;
   setOverwriteRules(handle: number, rules: OverwriteRule[]): void;
+  /** Creates the missing target mods of the saved rules (empty, enabled). */
+  overwriteRulesCreateTargets(handle: number): Promise<N.EditResult>;
   overwriteRulesApply(handle: number): Promise<OverwriteRulesResult>;
 
   // Installing (PLAN Phase 5).

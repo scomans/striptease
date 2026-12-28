@@ -1253,11 +1253,7 @@ pub fn overwrite_rules(handle: u32) -> napi::Result<Json> {
         .into_iter()
         .map(|m| json!({ "path": m.path, "rule": m.rule }))
         .collect();
-    let missing: Vec<&str> = rules
-        .iter()
-        .filter(|r| r.enabled && r.action == RuleAction::Move && rule_target(&s, r).is_none())
-        .map(|r| r.target.as_str())
-        .collect();
+    let missing = missing_targets(&s, &rules);
     Ok(Json(
         json!({ "rules": rules, "matches": matches, "missingTargets": missing }),
     ))
@@ -1304,6 +1300,41 @@ fn rule_target<'a>(s: &'a Session, r: &OverwriteRule) -> Option<&'a str> {
                 && m.state != EntryState::Unmanaged
         })
         .map(|m| m.name.as_str())
+}
+
+/// Targets of enabled move rules that are not in the profile, each once.
+fn missing_targets<'a>(s: &Session, rules: &'a [OverwriteRule]) -> Vec<&'a str> {
+    let mut out: Vec<&str> = Vec::new();
+    for r in rules {
+        if r.enabled
+            && r.action == RuleAction::Move
+            && rule_target(s, r).is_none()
+            && !out.iter().any(|t| t.eq_ignore_ascii_case(&r.target))
+        {
+            out.push(&r.target);
+        }
+    }
+    out
+}
+
+/// Creates the missing target mods of the saved rules: empty, enabled at the highest
+/// priority. Other profiles get them disabled.
+#[napi(ts_return_type = "Promise<EditResult>")]
+pub fn overwrite_rules_create_targets(handle: u32) -> AsyncTask<Job<EditResult>> {
+    edit_job(handle, move |s| {
+        check_writable(s)?;
+        let rules = read_rules(&s.profile.instance);
+        let missing = missing_targets(s, &rules);
+        for name in &missing {
+            check_new_mod(s, name)?;
+        }
+        let mut entries = s.profile.entries();
+        for name in &missing {
+            new_mod_folder(s, name)?;
+            entries.push(list_new_mod(s, name)?);
+        }
+        commit(handle, s, entries, &missing)
+    })
 }
 
 /// Applies the rules to the overwrite folder: matching files move into their mod or to

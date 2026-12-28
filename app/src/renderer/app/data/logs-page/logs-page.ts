@@ -152,7 +152,7 @@ export class LogsPage {
     const seq = ++this.seq;
     this.content.set(null);
     try {
-      const r = await (await this.backend.ready).readSkseLog(s.handle, l.name, this.grep().trim() || null, MAX_BYTES);
+      const r = await (await this.backend.ready).readSkseLog(s.handle, l.path, this.grep().trim() || null, MAX_BYTES);
       if (seq === this.seq) this.content.set({ text: r.text, truncated: r.truncated });
     } catch (e) {
       if (seq === this.seq) this.content.set({ text: '', truncated: false });

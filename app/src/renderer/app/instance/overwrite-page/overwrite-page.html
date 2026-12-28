@@ -73,6 +73,14 @@
       <span class="st-spacer"></span>
       @if (saved()?.missingTargets?.length) {
         <span class="bad small">Missing target mod: {{ saved()!.missingTargets.join(', ') }}</span>
+        <button
+          class="st-button"
+          title="Creates an empty mod, enabled at the highest priority"
+          [disabled]="readOnly() || dirty()"
+          (click)="createTargets()"
+        >
+          Create
+        </button>
       }
       <button class="st-button" [disabled]="!dirty()" (click)="saveRules()">Save rules</button>
       <button class="st-button" [disabled]="readOnly() || dirty() || !saved()?.matches?.length" (click)="applyRules()">

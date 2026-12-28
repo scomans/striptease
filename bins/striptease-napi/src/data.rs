@@ -1549,7 +1549,7 @@ pub fn asset_scan(
                 let p = &s.profile;
                 let log = match target.as_deref() {
                     Some(name) => crate::tools::find_log(p, name)?,
-                    None => striptease_tools::logs::list_logs(&crate::tools::log_dirs(p), &[])
+                    None => striptease_tools::logs::list_logs(&crate::tools::log_sources(p), &[])
                         .into_iter()
                         .find(|l| l.kind == striptease_tools::logs::LogKind::Crash)
                         .ok_or_else(|| err("no crash logs found"))?,

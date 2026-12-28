@@ -1482,10 +1482,32 @@ fn dll_owners(p: &LoadedProfile, s: &Session) -> Vec<logs::DllOwner> {
         .collect()
 }
 
-pub(crate) fn log_dirs(p: &LoadedProfile) -> Vec<(PathBuf, Option<logs::LogKind>)> {
+pub(crate) fn log_sources(p: &LoadedProfile) -> logs::LogSources {
     let env = striptease_game::Env::from_system();
     let my_games = crate::manage::game_install(&p.instance).and_then(|i| i.my_games_dir(&env));
-    logs::log_dirs(my_games.as_deref(), &p.instance.overwrite_dir)
+    let mut out = logs::LogSources::new(my_games.as_deref(), &p.instance.overwrite_dir);
+    // Plugin logs that are already in a mod.
+    let root = p.tree.node(striptease_tree::ROOT);
+    let mut todo: Vec<_> = root.lookup(logs::PLUGIN_DIR).into_iter().collect();
+    while let Some(n) = todo.pop() {
+        let node = p.tree.node(n);
+        todo.extend(node.children());
+        if node.is_dir() || !logs::is_plugin_dir_log(node.name()) {
+            continue;
+        }
+        let path = node.path();
+        // The tree may be older than the last move out of the overwrite folder.
+        let file = node
+            .providers()
+            .iter()
+            .rev()
+            .map(|&o| p.origin_file(o, &path))
+            .find(|f| f.is_file());
+        if let (Some(file), Some(rel)) = (file, path.get(logs::PLUGIN_DIR.len() + 1..)) {
+            out.add_plugin_dir_log(rel, file);
+        }
+    }
+    out
 }
 
 /// SKSE plugin logs and crash logs with the mod each belongs to, newest first.
@@ -1494,19 +1516,23 @@ pub fn skse_logs(handle: u32) -> napi::Result<Json> {
     let s = session(handle)?;
     let p = &s.profile;
     Ok(Json(json!(logs::list_logs(
-        &log_dirs(p),
+        &log_sources(p),
         &dll_owners(p, &s)
     ))))
 }
 
+/// A log by its full path (as listed) or by its name (the newest with that name).
 pub(crate) fn find_log(p: &LoadedProfile, name: &str) -> napi::Result<logs::LogFile> {
-    logs::list_logs(&log_dirs(p), &[])
-        .into_iter()
-        .find(|l| l.name.eq_ignore_ascii_case(name))
+    let list = logs::list_logs(&log_sources(p), &[]);
+    list.iter()
+        .find(|l| l.path == Path::new(name))
+        .or_else(|| list.iter().find(|l| l.name.eq_ignore_ascii_case(name)))
+        .cloned()
         .ok_or_else(|| err(format!("no log named '{name}'")))
 }
 
-/// Text of a log: the end (`max_bytes`) or the lines matching `grep`.
+/// Text of a log (by name, or by path when several have the same name): the end
+/// (`max_bytes`) or the lines matching `grep`.
 #[napi(catch_unwind, ts_return_type = "unknown")]
 pub fn read_skse_log(
     handle: u32,
@@ -1541,7 +1567,7 @@ pub fn freeze_report(handle: u32) -> napi::Result<Json> {
         .and_then(|i| i.my_games_dir(&env))
         .map(|m| striptease_core::fsutil::join_case_insensitive(&m, "Logs/Script/Papyrus.0.log"));
     let report = striptease_tools::freeze::freeze_report(
-        &log_dirs(p),
+        &log_sources(p),
         papyrus.as_deref(),
         &dll_owners(p, &s),
     );
@@ -1635,7 +1661,7 @@ pub fn crash_summary(handle: u32, name: Option<String>) -> napi::Result<Json> {
     let owners = dll_owners(p, &s);
     let log = match name {
         Some(n) => find_log(p, &n)?,
-        None => logs::list_logs(&log_dirs(p), &[])
+        None => logs::list_logs(&log_sources(p), &[])
             .into_iter()
             .find(|l| l.kind == logs::LogKind::Crash)
             .ok_or_else(|| err("no crash logs found"))?,

@@ -12,7 +12,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
-use crate::logs::{self, DllOwner, LogFile, LogKind};
+use crate::logs::{self, DllOwner, LogFile, LogKind, LogSources};
 
 /// Without a loader log: logs written up to this long before the newest one count.
 const WINDOW_MS: u64 = 2 * 60 * 60 * 1000;
@@ -169,14 +169,14 @@ fn papyrus_report(path: &Path, session_start: Option<u64>) -> Option<PapyrusRepo
     })
 }
 
-/// The freeze report. `dirs` as for [`logs::list_logs`]; `papyrus_log` is
+/// The freeze report. `papyrus_log` is
 /// `My Games/<game>/Logs/Script/Papyrus.0.log`.
 pub fn freeze_report(
-    dirs: &[(PathBuf, Option<LogKind>)],
+    sources: &LogSources,
     papyrus_log: Option<&Path>,
     dlls: &[DllOwner],
 ) -> FreezeReport {
-    let all = logs::list_logs(dirs, dlls);
+    let all = logs::list_logs(sources, dlls);
     let skse: Vec<&LogFile> = all.iter().filter(|l| l.kind == LogKind::Skse).collect();
     let newest = skse.iter().map(|l| l.modified).max();
     let loader = skse
@@ -286,10 +286,7 @@ stack:
             "Suspended stack count is over our warning threshold, dumping stacks:\n\tframe - \"Spam.psc\" Line 1\n",
             20,
         );
-        let dirs = vec![
-            (crash_dir.clone(), Some(LogKind::Crash)),
-            (skse.clone(), None),
-        ];
+        let sources = LogSources::new(Some(&root), &root.join("overwrite"));
         let dlls = vec![
             DllOwner {
                 stem: "po3_PapyrusExtender".into(),
@@ -302,7 +299,7 @@ stack:
                 author: None,
             },
         ];
-        let r = freeze_report(&dirs, Some(&papyrus), &dlls);
+        let r = freeze_report(&sources, Some(&papyrus), &dlls);
         assert_eq!(r.session_basis, Some("loader"));
         assert_eq!(r.crash_log, None);
         let names: Vec<&str> = r.last_logs.iter().map(|l| l.name.as_str()).collect();
@@ -316,7 +313,7 @@ stack:
 
         // A crash log from this session: it was a crash.
         write_at(&crash_dir.join("crash-new.log"), "crash\n", 10);
-        let r = freeze_report(&dirs, None, &dlls);
+        let r = freeze_report(&sources, None, &dlls);
         assert_eq!(r.crash_log.as_deref(), Some("crash-new.log"));
         let _ = fs::remove_dir_all(&root);
     }

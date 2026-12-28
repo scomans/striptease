@@ -241,6 +241,7 @@ const api: BackendApi = {
   modNames: (h) => native.modNames(h),
   overwriteRules: (h) => native.overwriteRules(h) as OverwriteRules,
   setOverwriteRules: (h, rules) => native.setOverwriteRules(h, rules),
+  overwriteRulesCreateTargets: edit(native.overwriteRulesCreateTargets),
   overwriteRulesApply: async (h) => {
     const r = (await native.overwriteRulesApply(h)) as OverwriteRulesResult;
     return r.edit ? edited(h, r) : r;

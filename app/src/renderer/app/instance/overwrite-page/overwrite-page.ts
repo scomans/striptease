@@ -34,6 +34,7 @@ export class OverwritePage {
   readonly dirty = signal(false);
   readonly presets: { label: string; rule: OverwriteRule }[] = [
     { label: 'xEdit reference caches → discard', rule: rule('*.refcache', 'discard') },
+    { label: 'SKSE plugin logs → mod (stay on the Logs page)', rule: rule('SKSE/Plugins/**/*.log', 'move', 'SKSE Logs') },
     { label: 'SKSE plugin logs → discard', rule: rule('SKSE/Plugins/**/*.log', 'discard') },
     { label: 'BodySlide output (meshes) → mod', rule: rule('meshes', 'move', 'BodySlide Output') },
   ];
@@ -163,6 +164,11 @@ export class OverwritePage {
     } catch (e) {
       this.error.set((e as Error).message);
     }
+  }
+
+  async createTargets() {
+    const names = this.saved()?.missingTargets.join(', ');
+    await this.run(async (h) => (await this.backend.ready).overwriteRulesCreateTargets(h), `Created ${names}.`);
   }
 
   async applyRules() {

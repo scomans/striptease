@@ -8,6 +8,8 @@
 //! - Crash Logger SSE: `crash-*.log` in the same folder; Trainwreck: `SKSE/Crashlogs/`.
 //! - .NET Script Framework: `Data/NetScriptFramework/Crash/Crash_*.txt` (written through
 //!   the overlay, so it lands in the overwrite folder).
+//! - Some plugins write next to their DLL (`Data/SKSE/Plugins/**/*.log`): in the overwrite
+//!   folder, or in the mod an overwrite rule moved them to.
 //!
 //! Log → mod: by the DLL name (log name without `.log`/`_log`; exact, else a common prefix
 //! of at least 5 characters), else by the plugin author (`SKSEPluginVersionData`) when the
@@ -19,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
+use striptease_core::fsutil::join_case_insensitive;
 
 /// An SKSE DLL of the profile and the mod that provides it.
 #[derive(Debug, Clone)]
@@ -50,26 +53,59 @@ pub struct LogFile {
     pub matched_by: Option<&'static str>,
 }
 
-/// Folders to look in: the SKSE folder of `My Games` (and of the misnamed
-/// `My Games/SKYRIM.INI` folder some SKSE builds write to), its `Crashlogs`, and the .NET
-/// Script Framework crash folder in the overwrite folder.
-pub fn log_dirs(my_games: Option<&Path>, overwrite: &Path) -> Vec<(PathBuf, Option<LogKind>)> {
-    let mut v = Vec::new();
-    if let Some(m) = my_games {
-        let misnamed = m
-            .parent()
-            .map(|p| striptease_core::fsutil::join_case_insensitive(p, "SKYRIM.INI"));
-        for base in std::iter::once(m.to_path_buf()).chain(misnamed) {
-            let skse = striptease_core::fsutil::join_case_insensitive(&base, "SKSE");
-            v.push((skse.join("Crashlogs"), Some(LogKind::Crash)));
-            v.push((skse, None));
+/// Folder below `Data` where SKSE plugins live, and some write their logs.
+pub const PLUGIN_DIR: &str = "SKSE/Plugins";
+
+/// Whether a file below [`PLUGIN_DIR`] is a log. Only `.log`: text files there are
+/// usually readmes or configuration.
+pub fn is_plugin_dir_log(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".log")
+}
+
+/// Where the logs of a profile are.
+#[derive(Debug, Default)]
+pub struct LogSources {
+    /// Folders to list; the kind, if all logs of the folder have the same.
+    folders: Vec<(PathBuf, Option<LogKind>)>,
+    /// Logs below [`PLUGIN_DIR`]: lowercase path relative to it, and the file.
+    plugin_dir: Vec<(String, PathBuf)>,
+}
+
+impl LogSources {
+    /// The SKSE folder of `My Games` (and of the misnamed `My Games/SKYRIM.INI` folder some
+    /// SKSE builds write to), its `Crashlogs`, the .NET Script Framework crash folder in the
+    /// overwrite folder, and the logs in the overwrite folder's [`PLUGIN_DIR`].
+    pub fn new(my_games: Option<&Path>, overwrite: &Path) -> Self {
+        let mut out = Self::default();
+        if let Some(m) = my_games {
+            let misnamed = m.parent().map(|p| join_case_insensitive(p, "SKYRIM.INI"));
+            for base in std::iter::once(m.to_path_buf()).chain(misnamed) {
+                let skse = join_case_insensitive(&base, "SKSE");
+                out.folders
+                    .push((skse.join("Crashlogs"), Some(LogKind::Crash)));
+                out.folders.push((skse, None));
+            }
+        }
+        out.folders.push((
+            join_case_insensitive(overwrite, "NetScriptFramework/Crash"),
+            Some(LogKind::Crash),
+        ));
+        let plugins = join_case_insensitive(overwrite, PLUGIN_DIR);
+        for rel in striptease_core::overwrite_rules::list_files(&plugins) {
+            out.add_plugin_dir_log(&rel, plugins.join(&rel));
+        }
+        out
+    }
+
+    /// Adds a log a mod has at `rel` below [`PLUGIN_DIR`] (other files are ignored). A copy
+    /// in the overwrite folder is newer and hides it: the game wrote it since the log was
+    /// moved into the mod.
+    pub fn add_plugin_dir_log(&mut self, rel: &str, file: PathBuf) {
+        let key = rel.to_lowercase();
+        if is_plugin_dir_log(rel) && !self.plugin_dir.iter().any(|(k, _)| *k == key) {
+            self.plugin_dir.push((key, file));
         }
     }
-    v.push((
-        striptease_core::fsutil::join_case_insensitive(overwrite, "NetScriptFramework/Crash"),
-        Some(LogKind::Crash),
-    ));
-    v
 }
 
 fn is_crash_name(lower: &str) -> bool {
@@ -131,48 +167,48 @@ pub fn owner_of(log_name: &str, dlls: &[DllOwner]) -> Option<(String, &'static s
     }
 }
 
-/// All logs in `dirs`, newest first.
-pub fn list_logs(dirs: &[(PathBuf, Option<LogKind>)], dlls: &[DllOwner]) -> Vec<LogFile> {
+fn log_file(path: PathBuf, kind: Option<LogKind>, dlls: &[DllOwner]) -> Option<LogFile> {
+    let meta = fs::metadata(&path).ok().filter(|m| m.is_file())?;
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let kind = kind.unwrap_or(if is_crash_name(&name.to_ascii_lowercase()) {
+        LogKind::Crash
+    } else {
+        LogKind::Skse
+    });
+    let (owner, matched_by) = match kind {
+        LogKind::Skse => owner_of(&name, dlls).unzip(),
+        LogKind::Crash => (None, None),
+    };
+    Some(LogFile {
+        name,
+        path,
+        kind,
+        size: meta.len(),
+        modified: meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+        r#mod: owner,
+        matched_by,
+    })
+}
+
+/// All logs of `sources`, newest first.
+pub fn list_logs(sources: &LogSources, dlls: &[DllOwner]) -> Vec<LogFile> {
     let mut out: Vec<LogFile> = Vec::new();
-    for (dir, kind) in dirs {
+    for (dir, kind) in &sources.folders {
         let Ok(rd) = fs::read_dir(dir) else { continue };
         for e in rd.flatten() {
-            let Ok(meta) = e.metadata() else { continue };
-            if !meta.is_file() {
-                continue;
+            let lower = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if lower.ends_with(".log") || lower.ends_with(".txt") {
+                out.extend(log_file(e.path(), *kind, dlls));
             }
-            let name = e.file_name().to_string_lossy().into_owned();
-            let lower = name.to_ascii_lowercase();
-            if !(lower.ends_with(".log") || lower.ends_with(".txt")) {
-                continue;
-            }
-            let kind = kind.unwrap_or(if is_crash_name(&lower) {
-                LogKind::Crash
-            } else {
-                LogKind::Skse
-            });
-            let (owner, matched_by) = match kind {
-                LogKind::Skse => match owner_of(&name, dlls) {
-                    Some((m, how)) => (Some(m), Some(how)),
-                    None => (None, None),
-                },
-                LogKind::Crash => (None, None),
-            };
-            out.push(LogFile {
-                name,
-                path: e.path(),
-                kind,
-                size: meta.len(),
-                modified: meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0),
-                r#mod: owner,
-                matched_by,
-            });
         }
+    }
+    for (_, file) in &sources.plugin_dir {
+        out.extend(log_file(file.clone(), None, dlls));
     }
     out.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
     out
@@ -510,7 +546,7 @@ mod tests {
         fs::create_dir_all(&misnamed).unwrap();
         fs::write(misnamed.join("MCMHelper.log"), "x").unwrap();
         let ow = tmp.path().join("overwrite");
-        let logs = list_logs(&log_dirs(Some(&my_games), &ow), &dlls());
+        let logs = list_logs(&LogSources::new(Some(&my_games), &ow), &dlls());
         assert_eq!(logs.len(), 4);
         assert!(
             logs.iter()
@@ -524,6 +560,39 @@ mod tests {
         assert_eq!((text.as_str(), cut), ("Error: x", false));
         let (text, cut) = read_log(&pe.path, None, 4, 10).unwrap();
         assert_eq!((text.as_str(), cut), ("c\n", true));
+    }
+
+    #[test]
+    fn lists_logs_written_next_to_the_dlls() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ow = tmp.path().join("overwrite");
+        // Folder names on disk may be spelled differently.
+        let written = ow.join("skse/plugins");
+        let moved = tmp.path().join("mods/SKSE Logs/SKSE/Plugins");
+        for dir in [&written, &moved] {
+            fs::create_dir_all(dir.join("Sub")).unwrap();
+        }
+        fs::write(written.join("MCMHelper.log"), "new").unwrap();
+        fs::write(written.join("readme.txt"), "not a log").unwrap();
+        fs::write(moved.join("mcmhelper.log"), "old").unwrap();
+        fs::write(moved.join("Sub/EngineFixes.log"), "x").unwrap();
+        let mut sources = LogSources::new(None, &ow);
+        for rel in ["mcmhelper.log", "Sub/EngineFixes.log", "gone.log", "a.ini"] {
+            sources.add_plugin_dir_log(rel, moved.join(rel));
+        }
+        let mut logs = list_logs(&sources, &dlls());
+        logs.sort_by(|a, b| a.name.cmp(&b.name));
+        let got: Vec<_> = logs
+            .iter()
+            .map(|l| (l.path.clone(), l.r#mod.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (moved.join("Sub/EngineFixes.log"), Some("SSE Engine Fixes")),
+                (written.join("MCMHelper.log"), Some("MCM Helper")),
+            ]
+        );
     }
 
     #[test]

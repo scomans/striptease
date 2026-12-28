@@ -1046,6 +1046,12 @@ export declare function overwriteRules(handle: number): Json
 export declare function overwriteRulesApply(handle: number): Promise<unknown>
 
 /**
+ * Creates the missing target mods of the saved rules: empty, enabled at the highest
+ * priority. Other profiles get them disabled.
+ */
+export declare function overwriteRulesCreateTargets(handle: number): Promise<EditResult>
+
+/**
  * Moves files or folders (relative paths; empty list = everything) from the overwrite
  * folder into an existing mod.
  */
@@ -1187,7 +1193,10 @@ export declare function queryPlugins(handle: number, text: string, mode: string,
 /** Text of a configuration file (see [`config_files`]), as the edits of `editFile` match it. */
 export declare function readConfigFile(handle: number, modName: string | undefined | null, path: string): Promise<string>
 
-/** Text of a log: the end (`max_bytes`) or the lines matching `grep`. */
+/**
+ * Text of a log (by name, or by path when several have the same name): the end
+ * (`max_bytes`) or the lines matching `grep`.
+ */
 export declare function readSkseLog(handle: number, name: string, grep: string | undefined | null, maxBytes: number): unknown
 
 /**
