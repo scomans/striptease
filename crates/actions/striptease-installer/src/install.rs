@@ -5,6 +5,9 @@
 //! goes to `.striptease/trash/`, never deleted) or merged into it (merge: files from the
 //! archive replace files of the same path, everything else stays).
 //!
+//! What the user has hidden in the existing folder (`.mohidden`) stays hidden: the files of
+//! the archive at these paths are installed hidden.
+//!
 //! Folder names are unified case-insensitively (`Textures/` and `textures/` from
 //! different options end up in one folder), which matters on Linux.
 
@@ -20,6 +23,7 @@ use striptease_core::qtini::IniEdit;
 use crate::InstallError;
 use crate::archive::Archive;
 use crate::download::DownloadMeta;
+use crate::hidden::HiddenPaths;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Mode {
@@ -142,6 +146,7 @@ pub fn install(req: Request<'_>) -> Result<Outcome, InstallError> {
     if req.mode == Mode::New && exists {
         return Err(InstallError::Exists(req.name.to_string()));
     }
+    let hidden = HiddenPaths::of_mod(&target);
     let mut case = DirCase::default();
     if req.mode == Mode::Merge && exists {
         case.learn_dir(&target);
@@ -153,7 +158,7 @@ pub fn install(req: Request<'_>) -> Result<Outcome, InstallError> {
     let mut targets: HashMap<usize, Vec<PathBuf>> = HashMap::new();
     let mut seen: HashMap<String, ()> = HashMap::new();
     for (dest, entry) in &req.files {
-        let dest = case.apply(dest);
+        let dest = case.apply(&hidden.apply(dest));
         if seen.insert(dest.to_lowercase(), ()).is_some() {
             continue;
         }

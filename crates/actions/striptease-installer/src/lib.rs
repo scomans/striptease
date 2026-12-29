@@ -4,6 +4,7 @@
 
 pub mod archive;
 pub mod download;
+mod hidden;
 pub mod install;
 pub mod layout;
 pub mod plan;

@@ -28,7 +28,7 @@ use striptease_changes::ops::{Operation, Part, Place};
 use striptease_changes::rules::{LootRule, RuleSet};
 use striptease_changes::snapshot::{SepRecord, Snapshot, SnapshotKind, Store};
 use striptease_core::layout::{Outline, SepLayout};
-use striptease_core::meta::ModMeta;
+use striptease_core::mod_folder::meta::ModMeta;
 use striptease_core::pluginlist::PluginEntry;
 use striptease_core::{EntryState, ModEntry};
 use striptease_knowledge::{ChangeStatus, Knowledge};

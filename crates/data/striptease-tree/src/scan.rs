@@ -5,6 +5,8 @@ use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use striptease_core::mod_folder::hidden::visible_name;
+
 /// Result of scanning one origin folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScanResult {
@@ -26,11 +28,6 @@ fn mtime_ns(meta: &fs::Metadata) -> i64 {
 /// Modification time of a directory in nanoseconds, or `None` if it does not exist.
 pub fn dir_mtime(path: &Path) -> Option<i64> {
     fs::metadata(path).ok().map(|m| mtime_ns(&m))
-}
-
-fn is_hidden(name: &str) -> bool {
-    let b = name.as_bytes();
-    b.len() > 9 && b[b.len() - 9..].eq_ignore_ascii_case(b".mohidden")
 }
 
 impl ScanResult {
@@ -71,7 +68,7 @@ pub fn scan_dir(root: &Path) -> ScanResult {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if is_hidden(&name) {
+            if visible_name(&name).is_some() {
                 continue;
             }
             let rel = if prefix.is_empty() {

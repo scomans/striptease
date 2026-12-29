@@ -730,7 +730,7 @@ export declare function modDetails(handle: number, index: number): unknown
 export interface ModFile {
   path: string
   size: number
-  /** Hidden from the game (`.mohidden`). */
+  /** Hidden from the game: the file or a folder it is in is `.mohidden`. */
   hidden: boolean
   /** `win`, `lose` (conflicts), `none`, or `inactive` (mod disabled or file hidden). */
   state: string
@@ -1415,8 +1415,8 @@ export declare function setCollapsed(handle: number, indices: Array<number>, col
 export declare function setConfigMods(handle: number, indices: Array<number>, on: boolean): number
 
 /**
- * Hides files from the game (renames them to `<name>.mohidden`, like MO2) or unhides
- * them. The mod is scanned again.
+ * Hides files and folders from the game (renames them to `<name>.mohidden`, like MO2) or
+ * unhides them. The mod is scanned again.
  */
 export declare function setFilesHidden(handle: number, index: number, paths: Array<string>, hidden: boolean): Promise<EditResult>
 

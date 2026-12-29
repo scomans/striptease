@@ -208,6 +208,60 @@ fn installs_new_replace_and_merge() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[test]
+fn hidden_files_stay_hidden() {
+    let d = tmp("hidden");
+    let (mods, data) = (d.join("mods"), d.join("data"));
+    let zip = d.join("a.zip");
+    write_zip(
+        &zip,
+        &[
+            ("Textures/Sub/a.dds", b"new"),
+            ("Textures/Sub/b.dds", b"new"),
+            ("meshes/x.nif", b"new"),
+            ("meshes/y.nif", b"new"),
+            ("meshes/z.nif", b"new"),
+        ],
+    );
+    let a = Archive::open(&zip).unwrap();
+    for mode in [Mode::Merge, Mode::Replace] {
+        let m = mods.join("M");
+        let _ = fs::remove_dir_all(&m);
+        for old in [
+            "textures.mohidden/sub/a.dds.mohidden",
+            "meshes/X.nif.mohidden",
+            // Hidden and visible: the game loads it.
+            "meshes/y.nif.mohidden",
+            "meshes/y.nif",
+            // Not in the archive.
+            "gone.esp.mohidden",
+        ] {
+            fs::create_dir_all(m.join(old).parent().unwrap()).unwrap();
+            fs::write(m.join(old), b"old").unwrap();
+        }
+        install::install(install::Request {
+            archive: &a,
+            files: plan::simple(&a, ""),
+            mods_dir: &mods,
+            name: "M",
+            mode,
+            data_dir: &data,
+        })
+        .unwrap();
+        let scan = striptease_tree::scan_dir(&m);
+        let mut visible: Vec<&str> = scan.files.iter().map(|f| &**f).collect();
+        visible.sort();
+        assert_eq!(visible, ["meshes/y.nif", "meshes/z.nif"], "{mode:?}");
+        assert_eq!(read(&m.join("meshes/y.nif")), "new");
+        // One hidden folder, with the new files in it.
+        let tex = striptease_core::fsutil::join_case_insensitive(&m, "textures.mohidden/sub");
+        assert_eq!(read(&tex.join("a.dds.mohidden")), "new", "{mode:?}");
+        assert_eq!(read(&tex.join("b.dds")), "new", "{mode:?}");
+        assert_eq!(m.join("gone.esp.mohidden").exists(), mode == Mode::Merge);
+    }
+    let _ = fs::remove_dir_all(&d);
+}
+
 const CONFIG: &str = r#"<config>
   <moduleName>Zip Fomod</moduleName>
   <requiredInstallFiles><file source="core\main.esp" destination="Main.esp"/></requiredInstallFiles>

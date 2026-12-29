@@ -20,4 +20,5 @@ sevenz-turbo = { version = "0.31", default-features = false, features = ["bzip2-
 rars = { version = "0.13", default-features = false, features = ["parallel"] }
 
 [dev-dependencies]
+striptease-tree.workspace = true
 sevenz-turbo = { version = "0.31", default-features = false, features = ["compress", "util"] }

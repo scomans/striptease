@@ -5,7 +5,7 @@ pub mod fsutil;
 pub mod instance;
 pub mod layout;
 pub mod lock;
-pub mod meta;
+pub mod mod_folder;
 pub mod modlist;
 pub mod overwrite_rules;
 pub mod paths;
@@ -17,6 +17,6 @@ pub mod version;
 
 pub use categories::Category;
 pub use instance::{DEFAULT_PROFILE, Executable, Instance, InstanceError, NewInstance};
-pub use meta::ModMeta;
+pub use mod_folder::meta::ModMeta;
 pub use modlist::{EntryState, ModEntry};
 pub use pluginlist::PluginEntry;

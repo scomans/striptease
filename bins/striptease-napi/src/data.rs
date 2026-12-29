@@ -27,6 +27,7 @@ use std::time::{Instant, SystemTime};
 use napi::bindgen_prelude::AsyncTask;
 use napi_derive::napi;
 use rayon::prelude::*;
+use striptease_core::mod_folder::hidden::{HIDDEN_SUFFIX, is_hidden_path, visible_name};
 use striptease_formats::bsa::Archive;
 use striptease_tree::{FileTree, NodeId, OriginFiles, ROOT, scan_dir};
 
@@ -1229,7 +1230,7 @@ fn mod_file_list(s: &Session, index: u32) -> napi::Result<Arc<Vec<(String, u64)>
 pub struct ModFile {
     pub path: String,
     pub size: f64,
-    /// Hidden from the game (`.mohidden`).
+    /// Hidden from the game: the file or a folder it is in is `.mohidden`.
     pub hidden: bool,
     /// `win`, `lose` (conflicts), `none`, or `inactive` (mod disabled or file hidden).
     pub state: String,
@@ -1266,15 +1267,12 @@ pub fn mod_files(
             .map(|e| e.trim().trim_start_matches('.').to_lowercase())
             .filter(|e| !e.is_empty())
             .collect();
-        let hidden_total = list
-            .iter()
-            .filter(|(p, _)| p.to_lowercase().ends_with(".mohidden"))
-            .count() as u32;
+        let hidden_total = list.iter().filter(|(p, _)| is_hidden_path(p)).count() as u32;
         let matching: Vec<&(String, u64)> = list
             .iter()
             .filter(|(p, _)| {
                 let l = p.to_lowercase();
-                let hidden = l.ends_with(".mohidden");
+                let hidden = is_hidden_path(p);
                 let base = l.trim_end_matches(".mohidden");
                 (show_hidden || !hidden)
                     && (needle.is_empty() || l.contains(&needle))
@@ -1287,7 +1285,7 @@ pub fn mod_files(
             .skip(offset as usize)
             .take(limit as usize)
             .map(|(p, size)| {
-                let hidden = p.to_lowercase().ends_with(".mohidden");
+                let hidden = is_hidden_path(p);
                 let (state, winner) = match origin {
                     Some(o) if !hidden => match tree.node(ROOT).lookup(p) {
                         Some(n) if tree.node(n).providers().len() > 1 => {
@@ -1387,8 +1385,36 @@ pub fn write_mod_file(handle: u32, index: u32, path: String, text: String) -> As
     })
 }
 
-/// Hides files from the game (renames them to `<name>.mohidden`, like MO2) or unhides
-/// them. The mod is scanned again.
+/// The renames (from, to) that hide or unhide files and folders of a mod. Entries already
+/// in the wanted state are left out.
+fn hide_renames(paths: &[String], hidden: bool) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = if hidden {
+        // A hidden folder hides its contents: they keep their names, so that unhiding the
+        // folder brings all of them back.
+        let in_picked = |p: &str| {
+            paths.iter().any(|d| {
+                p.strip_prefix(d.as_str())
+                    .is_some_and(|r| r.starts_with('/'))
+            })
+        };
+        paths
+            .iter()
+            .filter(|p| !is_hidden_path(p) && !in_picked(p))
+            .map(|p| (p.clone(), format!("{p}{HIDDEN_SUFFIX}")))
+            .collect()
+    } else {
+        paths
+            .iter()
+            .filter_map(|p| Some((p.clone(), visible_name(p)?.to_string())))
+            .collect()
+    };
+    // Contents before their folder: renaming the folder changes the paths inside it.
+    out.sort_by_key(|(p, _)| std::cmp::Reverse(p.matches('/').count()));
+    out
+}
+
+/// Hides files and folders from the game (renames them to `<name>.mohidden`, like MO2) or
+/// unhides them. The mod is scanned again.
 #[napi(ts_return_type = "Promise<EditResult>")]
 pub fn set_files_hidden(
     handle: u32,
@@ -1400,22 +1426,13 @@ pub fn set_files_hidden(
         check_writable(s)?;
         let (dir, m) = mod_dir(s, index)?;
         let name = m.name.clone();
-        for rel in &paths {
-            let is_hidden = rel.to_lowercase().ends_with(".mohidden");
-            if is_hidden == hidden {
-                continue;
-            }
-            let from = safe_join(&dir, rel).map_err(err)?;
-            let to_rel = if hidden {
-                format!("{rel}.mohidden")
-            } else {
-                rel[..rel.len() - ".mohidden".len()].to_string()
-            };
+        for (from_rel, to_rel) in hide_renames(&paths, hidden) {
+            let from = safe_join(&dir, &from_rel).map_err(err)?;
             let to = safe_join(&dir, &to_rel).map_err(err)?;
             if to.exists() {
                 return Err(err(format!("{to_rel} already exists")));
             }
-            fs::rename(&from, &to).map_err(|e| err(format!("{rel}: {e}")))?;
+            fs::rename(&from, &to).map_err(|e| err(format!("{from_rel}: {e}")))?;
         }
         let p = striptease_index::rebuild(&s.profile, s.profile.entries(), &[name.as_str()]);
         install(handle, derive(s, Arc::new(p))?)
@@ -1657,6 +1674,36 @@ mod tests {
         let p = preview_bytes("broken.dds", b"nope", "x".into(), 256);
         assert_eq!(p.kind, "texture");
         assert!(p.note.is_some());
+    }
+
+    #[test]
+    fn hides_and_unhides_folders() {
+        let renames = |paths: &[&str], hidden| {
+            hide_renames(
+                &paths.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
+                hidden,
+            )
+        };
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // Picked contents of a picked folder keep their names.
+        assert_eq!(
+            renames(&["a", "a/x.dds", "ab.dds", "c.mohidden/y.dds"], true),
+            [pair("a", "a.mohidden"), pair("ab.dds", "ab.dds.mohidden")]
+        );
+        assert_eq!(
+            renames(
+                &[
+                    "a.mohidden",
+                    "a.mohidden/x.dds.mohidden",
+                    "a.mohidden/y.dds"
+                ],
+                false
+            ),
+            [
+                pair("a.mohidden/x.dds.mohidden", "a.mohidden/x.dds"),
+                pair("a.mohidden", "a")
+            ]
+        );
     }
 
     #[test]

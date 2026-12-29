@@ -2914,6 +2914,7 @@ dependencies = [
  "sevenz-turbo",
  "striptease-core",
  "striptease-fomod",
+ "striptease-tree",
  "thiserror 2.0.24",
  "zip",
 ]
@@ -3075,6 +3076,7 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "smallvec",
+ "striptease-core",
 ]
 
 [[package]]

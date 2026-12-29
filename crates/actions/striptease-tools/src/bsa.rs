@@ -29,11 +29,14 @@ const KEEP_DIRS: &[&str] = &[
     "netscriptframework",
 ];
 const KEEP_EXT: &[&str] = &[
-    "esp", "esm", "esl", "bsa", "ba2", "dll", "exe", "pdb", "mohidden", "bat", "ps1",
+    "esp", "esm", "esl", "bsa", "ba2", "dll", "exe", "pdb", "bat", "ps1",
 ];
 
 /// Is a mod file (relative, `/`-separated) packed into an archive?
 pub fn packable(rel: &str) -> bool {
+    if striptease_core::mod_folder::hidden::is_hidden_path(rel) {
+        return false;
+    }
     let l = rel.to_ascii_lowercase();
     let Some((dir, name)) = l.rsplit_once('/') else {
         return false; // top level stays loose
@@ -317,6 +320,8 @@ mod tests {
     fn packable_files() {
         assert!(packable("textures/a/b.dds"));
         assert!(packable("scripts/foo.pex"));
+        assert!(!packable("textures/a.dds.mohidden"));
+        assert!(!packable("textures.mohidden/a/b.dds"));
         assert!(!packable("Plugin.esp"));
         assert!(!packable("readme.txt"));
         assert!(!packable("SKSE/Plugins/x.dll"));
