@@ -13,7 +13,7 @@ use serde::Serialize;
 use striptease_core::pluginlist;
 use striptease_deploy::whiteout::{Whiteout, find_whiteouts};
 use striptease_game::GameVariant;
-use striptease_index::LoadedProfile;
+use striptease_index::{GameFolder, LoadedProfile};
 use striptease_loot::{LootInput, LootReport, Severity};
 use striptease_plugins::{PluginAnalysis, PluginInput};
 use striptease_skse::RuntimeVersion;
@@ -190,6 +190,11 @@ fn read_plugins(p: &LoadedProfile, variant: GameVariant) -> (Vec<PluginInput>, b
     (inputs, outdated)
 }
 
+/// The files next to the game's program, also those that mods put there.
+fn game_files(p: &LoadedProfile) -> Vec<PathBuf> {
+    GameFolder::of_profile(&p.instance, &p.profile).top_files()
+}
+
 /// Winning DLLs under `SKSE/Plugins` and the facts about the installed game.
 pub fn skse_inputs(p: &LoadedProfile, variant: GameVariant) -> (Vec<DllInput>, GameFacts) {
     let tree = &p.tree;
@@ -222,12 +227,13 @@ pub fn skse_inputs(p: &LoadedProfile, variant: GameVariant) -> (Vec<DllInput>, G
                 .map(|e| e.file_name().to_string_lossy().to_lowercase()),
         );
     }
+    let folder = GameFolder::of_profile(&p.instance, &p.profile);
     let facts = GameFacts {
         vr: variant == GameVariant::SkyrimVR,
-        runtime: striptease_skse::file_version(&game.join(variant.exe()))
-            .ok()
-            .flatten(),
-        skse_runtimes: striptease_skse::installed_skse_runtimes(game),
+        runtime: folder
+            .file(&game.join(variant.exe()))
+            .and_then(|exe| striptease_skse::file_version(&exe).ok().flatten()),
+        skse_runtimes: striptease_skse::installed_skse_runtimes(&folder.top_files()),
         plugin_dir_files: files,
     };
     (dlls, facts)
@@ -276,7 +282,7 @@ fn loot_cache_key(
     format!("{:016x}", h.finish())
 }
 
-const LOOT_CACHE_FORMAT: u32 = 1;
+const LOOT_CACHE_FORMAT: u32 = 2;
 
 #[derive(serde::Deserialize, Serialize)]
 struct LootCacheFile {
@@ -331,6 +337,7 @@ pub fn loot_groups(
             .collect(),
         vr: variant == GameVariant::SkyrimVR,
         game_path: &p.instance.game_path,
+        game_files: Vec::new(),
         data_paths: Vec::new(),
         plugins: Vec::new(),
         masterlist,
@@ -392,6 +399,7 @@ pub fn loot_sort_with(
             .collect(),
         vr: a.variant == GameVariant::SkyrimVR,
         game_path: &p.instance.game_path,
+        game_files: game_files(p),
         data_paths,
         plugins: active,
         masterlist,
@@ -448,6 +456,7 @@ fn loot_report(
             .collect(),
         vr: variant == GameVariant::SkyrimVR,
         game_path: &p.instance.game_path,
+        game_files: game_files(p),
         data_paths,
         plugins: active,
         masterlist,

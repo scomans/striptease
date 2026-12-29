@@ -53,6 +53,8 @@ fn loot_err(e: impl std::fmt::Display) -> LootError {
 pub struct LootInput<'a> {
     pub vr: bool,
     pub game_path: &'a Path,
+    /// Files next to the game's program (executables, SKSE), also those of mods.
+    pub game_files: Vec<PathBuf>,
     /// Active mod folders, highest priority first.
     pub data_paths: Vec<PathBuf>,
     /// Scratch folder for the shadow game folder (see [`prepare_shadow`]).
@@ -161,7 +163,7 @@ fn link(src: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 /// Builds a shadow game folder for libloot in `dir`:
-/// - `game/`: links to the real game folder's top-level files (executables, SKSE),
+/// - `game/`: links to the files next to the game's program (executables, SKSE),
 /// - `game/Data/`: links to the active plugins,
 /// - `local/plugins.txt`: the active plugins in load order.
 ///
@@ -171,7 +173,7 @@ fn link(src: &Path, dst: &Path) -> std::io::Result<()> {
 /// place and no `Skyrim.ccc`; Creation Club plugins are listed as active instead.
 pub fn prepare_shadow(
     dir: &Path,
-    game_path: &Path,
+    game_files: &[PathBuf],
     plugins: &[(String, PathBuf)],
     early: &[String],
 ) -> std::io::Result<(PathBuf, PathBuf)> {
@@ -183,11 +185,11 @@ pub fn prepare_shadow(
     let local = dir.join("local");
     std::fs::create_dir_all(&data)?;
     std::fs::create_dir_all(&local)?;
-    for entry in std::fs::read_dir(game_path)?.flatten() {
-        let name = entry.file_name();
-        if entry.file_type().is_ok_and(|t| t.is_file()) && !name.eq_ignore_ascii_case("Skyrim.ccc")
+    for file in game_files {
+        if let Some(name) = file.file_name()
+            && !name.eq_ignore_ascii_case("Skyrim.ccc")
         {
-            let _ = link(&entry.path(), &game.join(&name));
+            let _ = link(file, &game.join(name));
         }
     }
     let mut list = String::new();
@@ -216,7 +218,7 @@ fn setup(input: &LootInput<'_>, whole: bool) -> Result<Game, LootError> {
     };
     let (shadow_game, shadow_local) = prepare_shadow(
         input.shadow_dir,
-        input.game_path,
+        &input.game_files,
         &input.plugins,
         &input.early_plugins,
     )
@@ -268,6 +270,7 @@ pub fn groups(input: &LootInput<'_>) -> Result<Vec<LootGroup>, LootError> {
     let empty = LootInput {
         vr: input.vr,
         game_path: input.game_path,
+        game_files: Vec::new(),
         data_paths: Vec::new(),
         shadow_dir: input.shadow_dir,
         plugins: Vec::new(),

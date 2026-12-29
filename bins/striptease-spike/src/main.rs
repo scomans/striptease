@@ -288,7 +288,9 @@ fn cmd_skse(instance: &Instance, profile: &str, target: Option<RuntimeVersion>) 
         (has_al, by_state)
     };
 
-    let skse = striptease_skse::installed_skse_runtimes(&instance.game_path);
+    let skse = striptease_skse::installed_skse_runtimes(
+        &striptease_index::GameFolder::of_profile(instance, profile).top_files(),
+    );
     println!("\ngame runtime       {runtime}");
     let skse_ok = skse.contains(&runtime);
     println!(

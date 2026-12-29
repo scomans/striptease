@@ -206,7 +206,7 @@ const api: BackendApi = {
   setProfileSettings: byDir((dir, name, ls, lsaves) => native.setProfileSettings(dir, name, ls, lsaves)),
 
   listExecutables: (dir, profile) => native.listExecutables(dir, profile) as Executable[],
-  defaultExecutables: (dir) => native.defaultExecutables(dir) as Executable[],
+  defaultExecutables: (dir, profile) => native.defaultExecutables(dir, profile) as Executable[],
   modPrograms: (h) => native.modPrograms(h) as ModProgram[],
   saveExecutables: (dir, profile, list) => native.saveExecutables(dir, profile, list),
   launch: (dir, profile, title) => launch(dir, profile, title),

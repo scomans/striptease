@@ -4,8 +4,8 @@
 //! - otherwise a simple archive. Its data root is found by descending through wrapper
 //!   folders (a single folder, possibly next to readme files) and `Data/` folders until
 //!   a level looks like `Data`,
-//! - or until a level holds files the game loads from its own folder (a DLL preloader,
-//!   ENB): that level is the game folder.
+//! - or until a level holds files that belong into the game's own folder (a DLL preloader,
+//!   ENB, the script extender): that level is the game folder.
 
 use std::collections::BTreeMap;
 
@@ -56,7 +56,8 @@ const DATA_DIRS: &[&str] = &[
 const DATA_EXTS: &[&str] = &["esp", "esm", "esl", "bsa", "ba2", "modgroups"];
 
 /// Files that only work next to the game's executable (lowercase): DLLs the game loads by
-/// name, which preloaders and ENB replace, and ENB's settings. Other DLLs and programs say
+/// name, which preloaders and ENB replace, ENB's settings and the script extender's
+/// programs. Other DLLs and programs say
 /// nothing, as tools bring them too.
 const GAME_FILES: &[&str] = &[
     "bink2w64.dll",
@@ -67,6 +68,8 @@ const GAME_FILES: &[&str] = &[
     "dxgi.dll",
     "enblocal.ini",
     "enbseries.ini",
+    "skse64_loader.exe",
+    "sksevr_loader.exe",
     "version.dll",
     "winhttp.dll",
     "winmm.dll",
@@ -74,10 +77,6 @@ const GAME_FILES: &[&str] = &[
     "xaudio2_7.dll",
     "xinput1_3.dll",
 ];
-
-/// The script extender's own programs. They have to lie in the real game folder: the game
-/// is started through them, before any mod is in place.
-const SCRIPT_EXTENDER_LOADERS: &[&str] = &["skse64_loader.exe", "sksevr_loader.exe"];
 
 /// Loose files that may sit next to a wrapper folder without making it "data".
 const DOC_EXTS: &[&str] = &[
@@ -220,16 +219,6 @@ impl Archive {
     /// Subfolders directly below `root`.
     pub fn folders_below(&self, root: &str) -> Vec<String> {
         folders_below(self.entries(), root)
-    }
-
-    /// Is this the script extender itself (SKSE, SKSEVR), not a plugin for it?
-    pub fn is_script_extender(&self) -> bool {
-        self.files().any(|(_, e)| {
-            let name = e.path.rsplit('/').next().unwrap_or_default();
-            SCRIPT_EXTENDER_LOADERS
-                .iter()
-                .any(|l| l.eq_ignore_ascii_case(name))
-        })
     }
 }
 
@@ -393,6 +382,16 @@ mod tests {
                 "Preset/Data/Foo.esp"
             ])),
             game("Preset")
+        );
+        // The script extender itself, with the scripts that belong into Data.
+        assert_eq!(
+            detect(&list(&[
+                "skse64_2_02_06/skse64_loader.exe",
+                "skse64_2_02_06/skse64_1_6_1170.dll",
+                "skse64_2_02_06/src/skse64.sln",
+                "skse64_2_02_06/Data/Scripts/a.pex"
+            ])),
+            game("skse64_2_02_06")
         );
         // Already in the Root Builder layout.
         assert_eq!(

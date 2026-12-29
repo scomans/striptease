@@ -132,17 +132,6 @@ fn plans_game_folder_archives() {
         dests,
         ["Foo.esp", "Root/d3dx9_42.dll", "Root/enbseries/a.fx"]
     );
-    assert!(!a.is_script_extender());
-
-    let skse = d.join("skse.zip");
-    write_zip(
-        &skse,
-        &[
-            ("skse64_2_02_06/skse64_loader.exe", b"x"),
-            ("skse64_2_02_06/Data/Scripts/a.pex", b"x"),
-        ],
-    );
-    assert!(Archive::open(&skse).unwrap().is_script_extender());
     let _ = fs::remove_dir_all(&d);
 }
 

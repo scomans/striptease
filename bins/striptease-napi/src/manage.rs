@@ -21,6 +21,7 @@ use striptease_core::profile::ProfileSettings;
 use striptease_core::qtini::QtIni;
 use striptease_core::{EntryState, Executable, Instance};
 use striptease_game::{GameInstall, GameVariant};
+use striptease_index::GameFolder;
 
 use crate::edit::{
     EditResult, check_new_mod, check_writable, commit, edit_job, list_new_mod, new_mod_folder,
@@ -827,7 +828,7 @@ pub fn game_running(dir: String) -> napi::Result<bool> {
     Ok(striptease_core::process::is_running(variant(&inst).exe()))
 }
 
-fn exe_json(inst: &Instance, e: &Executable, output: Option<&String>) -> Value {
+fn exe_json(inst: &Instance, game: &GameFolder, e: &Executable, output: Option<&String>) -> Value {
     json!({
         "title": e.title,
         "binary": e.binary.to_string_lossy(),
@@ -836,7 +837,7 @@ fn exe_json(inst: &Instance, e: &Executable, output: Option<&String>) -> Value {
         "steamAppId": e.steam_app_id,
         "hide": e.hide,
         "toolbar": e.toolbar,
-        "exists": e.binary.is_file(),
+        "exists": game.file(&e.binary).is_some(),
         "outputMod": output,
         "outputModPath": output.map(|m| inst.mods_dir.join(m).to_string_lossy().into_owned()),
         "insideGame": e.binary.starts_with(&inst.game_path),
@@ -886,12 +887,13 @@ pub fn list_executables(dir: String, profile: String) -> napi::Result<Json> {
     let inst = Instance::open(&dir).map_err(err)?;
     let outputs = custom_overwrites(&inst, &profile);
     let extras = exe_extras(&inst);
+    let game = GameFolder::of_profile(&inst, &profile);
     let list: Vec<Value> = inst
         .executables
         .iter()
         .map(|e| {
             let out = outputs.iter().find(|(t, _)| t == &e.title).map(|(_, m)| m);
-            let mut v = exe_json(&inst, e, out);
+            let mut v = exe_json(&inst, &game, e, out);
             v["cpuAffinity"] = json!(cpu_affinity(&extras, &e.title));
             v
         })
@@ -900,16 +902,18 @@ pub fn list_executables(dir: String, profile: String) -> napi::Result<Json> {
 }
 
 /// Suggested executables for the game: SKSE/SKSEVR loader first (the default), then the
-/// game and its launcher, if they exist.
+/// game and its launcher, if they exist in the game folder or in an active mod's `Root/`.
 #[napi(catch_unwind, ts_return_type = "unknown")]
-pub fn default_executables(dir: String) -> napi::Result<Json> {
+pub fn default_executables(dir: String, profile: String) -> napi::Result<Json> {
     let inst = Instance::open(&dir).map_err(err)?;
     let v = variant(&inst);
+    let game = GameFolder::of_profile(&inst, &profile);
     let mk = |title: &str, file: &str| -> Option<Value> {
         let binary = inst.game_path.join(file);
-        binary.is_file().then(|| {
+        game.file(&binary).is_some().then(|| {
             exe_json(
                 &inst,
+                &game,
                 &Executable {
                     title: title.into(),
                     binary,

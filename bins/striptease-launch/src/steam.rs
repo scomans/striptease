@@ -18,7 +18,9 @@ use std::process::{Command, ExitCode};
 
 use anyhow::{Context, Result, bail};
 
-use super::{Opts, exec_mounted, home, log, overlay_spec, prepare};
+use striptease_index::GameFolder;
+
+use super::{Opts, Prepared, exec_mounted, home, log, overlay_spec, prepare};
 
 const TOOL_PREFIX: &str = "striptease_";
 const LAUNCHER_NAMES: &[&str] = &["SkyrimSELauncher.exe"];
@@ -253,7 +255,7 @@ pub fn compat_tool_entry(args: &[String]) -> Result<ExitCode> {
         };
         let prepared = prepare(&opts)?;
         let exe = request.as_ref().and_then(|r| r.executable.clone());
-        redirect_launcher(&mut command, &prepared.instance.game_path, exe.as_deref());
+        redirect_launcher(&mut command, &prepared, exe.as_deref());
         Some(prepared)
     } else {
         None
@@ -323,8 +325,9 @@ pub fn launch_request(instance: &Path) -> Option<LaunchRequest> {
 }
 
 /// Replaces the Skyrim launcher with the requested executable, else with
-/// `skse64_loader.exe` when SKSE is installed.
-fn redirect_launcher(command: &mut [String], game_dir: &Path, requested: Option<&Path>) {
+/// `skse64_loader.exe` when SKSE is installed. Mods can provide both: the overlay with
+/// their files is mounted later, so the paths need not exist yet.
+fn redirect_launcher(command: &mut [String], prepared: &Prepared, requested: Option<&Path>) {
     let Some(first) = command.first_mut() else {
         return;
     };
@@ -335,13 +338,14 @@ fn redirect_launcher(command: &mut [String], game_dir: &Path, requested: Option<
     if !LAUNCHER_NAMES.iter().any(|n| n.eq_ignore_ascii_case(&file)) {
         return;
     }
-    if let Some(exe) = requested.filter(|e| e.is_file()) {
+    let game = GameFolder::of_profile(&prepared.instance, &prepared.profile);
+    if let Some(exe) = requested.filter(|e| game.file(e).is_some()) {
         log(&format!("redirect {first} → {} (requested)", exe.display()));
         *first = exe.to_string_lossy().into_owned();
         return;
     }
-    let loader = game_dir.join("skse64_loader.exe");
-    if loader.is_file() {
+    let loader = prepared.instance.game_path.join("skse64_loader.exe");
+    if game.file(&loader).is_some() {
         log(&format!("redirect {first} → {}", loader.display()));
         *first = loader.to_string_lossy().into_owned();
     } else {

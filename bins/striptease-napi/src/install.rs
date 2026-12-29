@@ -577,7 +577,6 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
             "format": format!("{:?}", a.format),
             "kind": layout.kind(),
             "root": root,
-            "scriptExtender": a.is_script_extender(),
             "folders": folders,
             "topFolders": a.folders_below(""),
             "packages": packages,

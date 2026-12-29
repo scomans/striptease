@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use striptease_index::{OpenOptions, open_profile, virtual_path};
+use striptease_index::{GameFolder, OpenOptions, open_profile, virtual_path};
 use striptease_usvfs::{Usvfs, flags};
 
 pub fn main() -> ExitCode {
@@ -140,6 +140,15 @@ fn run() -> Result<ExitCode> {
         .map(|c| virtual_path(&p.instance, &p.tree, &c))
         .or_else(|| exe.parent().map(PathBuf::from))
         .unwrap_or_else(|| p.instance.game_path.clone());
+    // The start itself is not hooked and needs the file on disk. A program that a mod's
+    // `Root/` folder provides still sees itself in the game folder: usvfs maps its path back.
+    let exe = if exe.is_file() {
+        exe
+    } else {
+        GameFolder::of_profile(&p.instance, &p.profile)
+            .file(&exe)
+            .unwrap_or(exe)
+    };
     let mut line = quote(&exe.to_string_lossy());
     for a in exe_args {
         line.push(' ');

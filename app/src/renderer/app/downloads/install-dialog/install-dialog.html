@@ -116,19 +116,13 @@
       >
       <label
         ><input type="radio" name="belongs" [checked]="gameFolder()" (change)="gameFolder.set(true)" /> Game folder, next to the game's
-        program (preloaders, ENB)</label
+        program (SKSE itself, preloaders, ENB)</label
       >
     </fieldset>
     @if (gameFolder()) {
       <div class="muted small">
         The files go into the mod's Root folder and appear in the game folder at launch; the game folder itself stays unchanged. A Data
         folder inside still goes into Data.
-      </div>
-    }
-    @if (info.scriptExtender) {
-      <div class="st-banner">
-        This is the script extender itself. Copy its loader (.exe) and .dll files into the real game folder by hand: the game is started
-        through them, so they cannot come from a mod. Install only its Data folder here.
       </div>
     }
   }

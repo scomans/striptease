@@ -571,7 +571,7 @@ fn setup_notes(
         ));
     }
     if facts.skse_runtimes.is_empty() {
-        notes.push("SKSE is not installed in the game folder: no SKSE plugin loads.".into());
+        notes.push("SKSE is not installed, neither in the game folder nor as an active mod: no SKSE plugin loads.".into());
     } else if !facts.skse_runtimes.contains(&runtime) {
         let skse: Vec<String> = facts
             .skse_runtimes

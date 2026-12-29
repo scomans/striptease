@@ -12,6 +12,7 @@
 //! MO2's files stay the only source of truth; the cache can be deleted at any time.
 
 pub mod cache;
+mod game_folder;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ use striptease_tree::{
 };
 
 pub use cache::IndexCache;
+pub use game_folder::GameFolder;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {

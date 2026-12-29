@@ -823,8 +823,6 @@ export interface ArchiveInspection {
   kind: ArchiveKind;
   /** Detected mod root inside the archive (`""` = archive root); kind `game`: the folder laid out like the game folder. */
   root: string | null;
-  /** The archive is SKSE/SKSEVR itself, whose loader has to lie in the real game folder. */
-  scriptExtender: boolean;
   /** All folders of the archive (for choosing another root). */
   folders: string[];
   topFolders: string[];
@@ -1550,7 +1548,7 @@ export type BackendApi = {
 
   // Executables and launching.
   listExecutables(dir: string, profile: string): Executable[];
-  defaultExecutables(dir: string): Executable[];
+  defaultExecutables(dir: string, profile: string): Executable[];
   /** Tools inside enabled mods (BodySlide, Pandora, Nemesis, …) that are not in the list yet. */
   modPrograms(handle: number): ModProgram[];
   saveExecutables(dir: string, profile: string, list: Executable[]): void;

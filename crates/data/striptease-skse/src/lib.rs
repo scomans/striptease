@@ -312,15 +312,13 @@ pub fn file_version_bytes(data: &[u8]) -> Option<RuntimeVersion> {
     ))
 }
 
-/// Finds installed SKSE runtimes by their DLL names (`skse64_1_6_1170.dll` → 1.6.1170).
-pub fn installed_skse_runtimes(game_dir: &Path) -> Vec<RuntimeVersion> {
-    let Ok(entries) = fs::read_dir(game_dir) else {
-        return Vec::new();
-    };
-    let mut out: Vec<RuntimeVersion> = entries
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_lowercase();
+/// Finds installed SKSE runtimes among the files next to the game's program by their DLL
+/// names (`skse64_1_6_1170.dll` → 1.6.1170).
+pub fn installed_skse_runtimes(game_files: &[PathBuf]) -> Vec<RuntimeVersion> {
+    let mut out: Vec<RuntimeVersion> = game_files
+        .iter()
+        .filter_map(|f| {
+            let name = f.file_name()?.to_string_lossy().to_lowercase();
             let ver = name
                 .strip_prefix("skse64_")
                 .or_else(|| name.strip_prefix("sksevr_"))?
@@ -355,6 +353,31 @@ mod tests {
             RuntimeVersion::new(1, 5, 97, 0).address_library_file(),
             "version-1-5-97-0.bin"
         );
+    }
+
+    #[test]
+    fn finds_every_skse_generation_by_its_dll() {
+        let found = |names: &[&str]| -> Vec<String> {
+            let files: Vec<PathBuf> = names.iter().map(|n| Path::new("game").join(n)).collect();
+            let runtimes = installed_skse_runtimes(&files);
+            runtimes.iter().map(ToString::to_string).collect()
+        };
+        // SKSE 2.0.20 with the additional DLL that builds before 2.2 had.
+        let old = [
+            "skse64_1_5_97.dll",
+            "skse64_loader.exe",
+            "skse64_steam_loader.dll",
+        ];
+        assert_eq!(found(&old), ["1.5.97"]);
+        assert_eq!(
+            found(&[
+                "skse64_1_7_104.dll",
+                "SKSE64_1_6_640.dll",
+                "skse64_1_6_353.dll"
+            ]),
+            ["1.6.353", "1.6.640", "1.7.104"]
+        );
+        assert_eq!(found(&["sksevr_1_4_15.dll"]), ["1.4.15"]);
     }
 
     const BEFORE_V5: u32 = 1_700_000_000;

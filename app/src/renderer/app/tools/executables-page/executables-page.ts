@@ -104,7 +104,7 @@ export class ExecutablesPage {
   async addDefaults() {
     const s = this.ws.session();
     if (!s) return;
-    const defaults = await (await this.backend.ready).defaultExecutables(s.instanceDir);
+    const defaults = await (await this.backend.ready).defaultExecutables(s.instanceDir, s.profile);
     const missing = defaults.filter((d) => !this.list().some((e) => samePath(e.binary, d.binary)));
     if (!missing.length) {
       this.info.set('All defaults are already in the list.');

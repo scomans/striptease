@@ -208,3 +208,41 @@ fn plugins_leave_and_return_with_their_mod() {
     assert!(!profile.join("plugins.striptease.txt").exists());
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn finds_skse_in_the_game_folder_and_in_mods() {
+    let root = std::env::temp_dir().join(format!("striptease-skse-mod-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let game = root.join("game");
+    write(&game.join("SkyrimSE.exe"), b"");
+    let inst = root.join("instance");
+    write(
+        &inst.join("ModOrganizer.ini"),
+        format!(
+            "[General]\ngameName=Skyrim Special Edition\ngamePath=@ByteArray({})\nselected_profile=@ByteArray(Default)\n",
+            game.display()
+        )
+        .as_bytes(),
+    );
+    write(&inst.join("mods/SKSE/Root/skse64_1_7_104.dll"), b"");
+
+    let runtimes = |modlist: &str| -> Vec<String> {
+        write(
+            &inst.join("profiles/Default/modlist.txt"),
+            modlist.as_bytes(),
+        );
+        let p = open_profile(&inst, None, OpenOptions::default()).unwrap();
+        let (_, facts) = skse_inputs(&p, GameVariant::SkyrimSE);
+        facts
+            .skse_runtimes
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    assert!(runtimes("-SKSE\n").is_empty());
+    assert_eq!(runtimes("+SKSE\n"), ["1.7.104"]);
+    write(&game.join("skse64_1_6_1170.dll"), b"");
+    assert_eq!(runtimes("-SKSE\n"), ["1.6.1170"]);
+    assert_eq!(runtimes("+SKSE\n"), ["1.6.1170", "1.7.104"]);
+    fs::remove_dir_all(&root).unwrap();
+}

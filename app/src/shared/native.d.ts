@@ -314,9 +314,9 @@ export declare function dataToggle(handle: number, path: string, expanded: boole
 
 /**
  * Suggested executables for the game: SKSE/SKSEVR loader first (the default), then the
- * game and its launcher, if they exist.
+ * game and its launcher, if they exist in the game folder or in an active mod's `Root/`.
  */
-export declare function defaultExecutables(dir: string): unknown
+export declare function defaultExecutables(dir: string, profile: string): unknown
 
 /**
  * Lists archives (without extracting) to tell simple, BAIN and FOMOD archives apart;

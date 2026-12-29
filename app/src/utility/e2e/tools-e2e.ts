@@ -109,16 +109,17 @@ const game = join(root, 'game');
 const dir = join(root, 'instance');
 const mods = join(dir, 'mods');
 write(join(game, 'SkyrimSE.exe'), '');
-write(join(game, 'skse64_loader.exe'), '');
 write(join(game, 'Data', 'Skyrim.esm'), plugin([], 1, [[0x000800, 'Iron', 7]]));
 write(
   join(dir, 'ModOrganizer.ini'),
   `[General]\ngameName=Skyrim Special Edition\ngamePath=@ByteArray(${game})\nselected_profile=@ByteArray(Default)\n`,
 );
-write(join(dir, 'profiles', 'Default', 'modlist.txt'), '+Orphan\n+SSEEdit\n+Loose\n+Patch\n+Base\n');
+write(join(dir, 'profiles', 'Default', 'modlist.txt'), '+SKSE\n+Orphan\n+SSEEdit\n+Loose\n+Patch\n+Base\n');
 write(join(dir, 'profiles', 'Default', 'plugins.txt'), '# test\n*Base.esp\n*Patch.esp\n*Loose.esp\n*Orphan.esp\n*Child.esp\n');
 write(join(dir, 'profiles', 'Default', 'loadorder.txt'), 'Skyrim.esm\nBase.esp\nPatch.esp\nLoose.esp\nOrphan.esp\nChild.esp\n');
 mkdirSync(join(dir, 'overwrite'), { recursive: true });
+// SKSE installed as a mod: the launcher puts its loader into the game folder.
+write(join(mods, 'SKSE', 'Root', 'skse64_loader.exe'), '');
 const base = plugin(['Skyrim.esm'], 0, [
   [0x000800, 'Iron', 8],
   [0x01000900, 'Steel', 10],
@@ -702,7 +703,12 @@ async function main() {
 
   // launch_game: the same question and permission as for tools.
   const others = native.listExecutables(dir, profile) as Executable[];
-  const skse = (native.defaultExecutables(dir) as Executable[])[0]!;
+  const skse = (native.defaultExecutables(dir, profile) as Executable[])[0]!;
+  check(
+    'SKSE from a mod is found in the game folder',
+    skse.title === 'SKSE' && skse.binary === join(game, 'skse64_loader.exe') && skse.exists === true,
+    skse,
+  );
   const viewer = { ...skse, title: 'xEdit', binary: join(mods, 'SSEEdit', 'SSEEdit.exe') };
   native.saveExecutables(dir, profile, [viewer, skse, ...others]);
   const start = { instanceDir: dir, reason: 'e2e', waitSeconds: 30 };
