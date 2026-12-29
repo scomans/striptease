@@ -1531,7 +1531,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
     {
       title: 'SKSE plugin logs and crash logs',
       description:
-        'Logs in My Games/<game>/SKSE (plugin logs, Crash Logger, Trainwreck), plugin logs in Data/SKSE/Plugins and .NET ' +
+        'Logs in My Games/<game>/SKSE (plugin logs, Crash Logger, Trainwreck), plugin logs in Data/SKSE/Plugins, files the user marked as logs and .NET ' +
         'Script Framework crash logs, ' +
         'newest first, with the mod each SKSE log belongs to (by DLL name or author). Read one with read_log; ' +
         'crash_log_summary explains crash logs.',

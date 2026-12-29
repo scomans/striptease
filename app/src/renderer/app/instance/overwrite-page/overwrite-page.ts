@@ -6,6 +6,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 import type { OverwriteEntry, OverwriteRule, OverwriteRules } from '../../../../shared/backend-api';
 import { Dialogs, validateModName } from '../../shell/dialogs';
 import { formatSize } from '../../shell/format';
+import { Pages } from '../../shell/pages';
 import { Backend } from '../../shell/services';
 import { Workspace } from '../../shell/workspace';
 
@@ -17,6 +18,7 @@ import { Workspace } from '../../shell/workspace';
 })
 export class OverwritePage {
   readonly ws = inject(Workspace);
+  readonly pages = inject(Pages);
   private readonly backend = inject(Backend);
   private readonly dialogs = inject(Dialogs);
   readonly path = signal('');
@@ -32,9 +34,16 @@ export class OverwritePage {
   readonly rules = signal<OverwriteRule[]>([]);
   readonly saved = signal<OverwriteRules | null>(null);
   readonly dirty = signal(false);
+  /** Files marked as logs: not listed here, and no action touches them. */
+  readonly hiddenLogs = computed(() => {
+    const s = this.saved();
+    return s?.matches.filter((m) => s.rules[m.rule]?.action === 'log').length ?? 0;
+  });
+  /** Files that applying the rules moves or discards. */
+  readonly applicable = computed(() => (this.saved()?.matches.length ?? 0) - this.hiddenLogs());
   readonly presets: { label: string; rule: OverwriteRule }[] = [
     { label: 'xEdit reference caches → discard', rule: rule('*.refcache', 'discard') },
-    { label: 'SKSE plugin logs → mod (stay on the Logs page)', rule: rule('SKSE/Plugins/**/*.log', 'move', 'SKSE Logs') },
+    { label: 'SKSE plugin logs → mark as log', rule: rule('SKSE/Plugins/**/*.log', 'log') },
     { label: 'SKSE plugin logs → discard', rule: rule('SKSE/Plugins/**/*.log', 'discard') },
     { label: 'BodySlide output (meshes) → mod', rule: rule('meshes', 'move', 'BodySlide Output') },
   ];
@@ -158,9 +167,8 @@ export class OverwritePage {
       const b = await this.backend.ready;
       await b.setOverwriteRules(s.handle, this.rules());
       this.dirty.set(false);
-      const rules = await b.overwriteRules(s.handle);
-      this.saved.set(rules);
-      this.rules.set(rules.rules);
+      // The rules decide which files are listed here.
+      await this.reload();
     } catch (e) {
       this.error.set((e as Error).message);
     }

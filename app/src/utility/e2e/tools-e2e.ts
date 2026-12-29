@@ -399,24 +399,45 @@ async function main() {
   await native.overwriteDiscard(ui.handle, ['e2e-notes/b/junk.txt']);
   check('folders emptied by a discard are gone', !existsSync(join(ow, 'e2e-notes')) && existsSync(ow));
 
-  // Plugin logs: the rule's missing mod is created, the logs move there and stay listed.
+  // Files marked as logs stay in the overwrite folder, but only the Logs page shows them.
   const pluginLog = join(ow, 'SKSE', 'Plugins', 'E2ELogger.log');
-  const listed = () => (native.skseLogs(ui.handle) as LogFileInfo[]).filter((l) => l.name === 'E2ELogger.log').map((l) => l.path);
-  write(pluginLog, 'first run');
-  check('plugin log listed from overwrite', listed().join() === pluginLog, listed());
-  native.setOverwriteRules(ui.handle, [{ pattern: 'SKSE/Plugins/**/*.log', action: 'move', target: 'SKSE Logs', enabled: true }]);
+  const marked = join(ow, 'e2e-logs', 'marked.txt');
+  const listed = (name: string) => (native.skseLogs(ui.handle) as LogFileInfo[]).filter((l) => l.name === name).map((l) => l.path);
+  const shown = (path: string) => native.overwriteEntries(ui.handle, path).map((e) => `${e.name}:${e.files}:${e.size}`);
+  write(pluginLog, 'log');
+  write(marked, 'log');
+  check('plugin log listed without a rule', listed('E2ELogger.log').join() === pluginLog && listed('marked.txt').length === 0);
+  const logRules: OverwriteRules['rules'] = [
+    { pattern: 'SKSE/Plugins/**/*.log', action: 'log', target: '', enabled: true },
+    { pattern: 'e2e-logs', action: 'log', target: '', enabled: true },
+  ];
+  native.setOverwriteRules(ui.handle, [...logRules, { pattern: 'e2e-none', action: 'move', target: 'E2E Target', enabled: true }]);
   await native.overwriteRulesCreateTargets(ui.handle);
-  check('missing target mod created', (native.overwriteRules(ui.handle) as OverwriteRules).missingTargets.length === 0);
-  const logsMoved = (await native.overwriteRulesApply(ui.handle)) as OverwriteRulesResult;
-  const movedLog = join(mods, 'SKSE Logs', 'SKSE', 'Plugins', 'E2ELogger.log');
-  check('plugin log moved into its mod', logsMoved.moved === 1 && existsSync(movedLog) && !existsSync(pluginLog), logsMoved);
-  check('plugin log listed from the mod', listed().join() === movedLog, listed());
-  write(pluginLog, 'second run');
-  const newerLog = native.readSkseLog(ui.handle, 'E2ELogger.log', null, 1024) as { text: string };
-  check('newer log in overwrite hides the moved one', listed().join() === pluginLog && newerLog.text === 'second run', listed());
-  await native.overwriteRulesApply(ui.handle);
-  check('next run replaces the moved log', read(movedLog)?.toString() === 'second run' && !existsSync(pluginLog));
-  rmSync(movedLog); // the freeze report below expects no plugin logs
+  const created = native.overwriteRules(ui.handle) as OverwriteRules;
+  check('missing target mod created', created.missingTargets.length === 0 && existsSync(join(mods, 'E2E Target')), created);
+  native.setOverwriteRules(ui.handle, logRules);
+  check('marked logs listed once', listed('E2ELogger.log').join() === pluginLog && listed('marked.txt').join() === marked);
+  const keepIni = `keep.ini:1:${readFileSync(join(ow, 'SKSE', 'Plugins', 'keep.ini')).length}`;
+  check(
+    'marked logs hidden in the overwrite folder',
+    !shown('').some((e) => e.startsWith('e2e-logs')) &&
+      shown('SKSE/Plugins').join() === keepIni &&
+      shown('SKSE').join() === keepIni.replace('keep.ini', 'Plugins'),
+    [shown(''), shown('SKSE'), shown('SKSE/Plugins')],
+  );
+  const kept = (await native.overwriteRulesApply(ui.handle)) as OverwriteRulesResult;
+  check('applying the rules leaves marked logs', kept.moved + kept.discarded === 0 && existsSync(pluginLog) && existsSync(marked), kept);
+  write(join(ow, 'e2e-mixed', 'sub', 'a.txt'), 'a');
+  write(join(ow, 'e2e-mixed', 'sub', 'b.log'), 'b');
+  native.setOverwriteRules(ui.handle, [...logRules, { pattern: 'e2e-mixed/**/*.log', action: 'log', target: '', enabled: true }]);
+  await native.overwriteDiscard(ui.handle, ['e2e-mixed']);
+  check(
+    'discarding a folder keeps the hidden logs in it',
+    !existsSync(join(ow, 'e2e-mixed', 'sub', 'a.txt')) && existsSync(join(ow, 'e2e-mixed', 'sub', 'b.log')),
+  );
+  native.setOverwriteRules(ui.handle, []);
+  check('without the rule they are listed again', shown('').includes('e2e-logs:1:3'), shown(''));
+  for (const p of [pluginLog, join(ow, 'e2e-logs'), join(ow, 'e2e-mixed')]) rmSync(p, { recursive: true }); // the freeze report below expects no plugin logs
 
   await native.dataOpen(ui.handle);
   const providers = native.dataProviders(ui.handle, 'meshes/actors/body.nif');

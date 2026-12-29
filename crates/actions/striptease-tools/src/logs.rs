@@ -10,6 +10,7 @@
 //!   the overlay, so it lands in the overwrite folder).
 //! - Some plugins write next to their DLL (`Data/SKSE/Plugins/**/*.log`): in the overwrite
 //!   folder, or in the mod an overwrite rule moved them to.
+//! - Files of the overwrite folder that a rule marks as logs.
 //!
 //! Log → mod: by the DLL name (log name without `.log`/`_log`; exact, else a common prefix
 //! of at least 5 characters), else by the plugin author (`SKSEPluginVersionData`) when the
@@ -67,8 +68,8 @@ pub fn is_plugin_dir_log(path: &str) -> bool {
 pub struct LogSources {
     /// Folders to list; the kind, if all logs of the folder have the same.
     folders: Vec<(PathBuf, Option<LogKind>)>,
-    /// Logs below [`PLUGIN_DIR`]: lowercase path relative to it, and the file.
-    plugin_dir: Vec<(String, PathBuf)>,
+    /// Single logs below `Data`: lowercase path relative to it, and the file.
+    files: Vec<(String, PathBuf)>,
 }
 
 impl LogSources {
@@ -101,9 +102,17 @@ impl LogSources {
     /// in the overwrite folder is newer and hides it: the game wrote it since the log was
     /// moved into the mod.
     pub fn add_plugin_dir_log(&mut self, rel: &str, file: PathBuf) {
+        if is_plugin_dir_log(rel) {
+            self.add_log(&format!("{PLUGIN_DIR}/{rel}"), file);
+        }
+    }
+
+    /// Adds a file that is known to be a log, with its path below `Data`. The first file
+    /// added for a path hides later ones, so add those of the overwrite folder first.
+    pub fn add_log(&mut self, rel: &str, file: PathBuf) {
         let key = rel.to_lowercase();
-        if is_plugin_dir_log(rel) && !self.plugin_dir.iter().any(|(k, _)| *k == key) {
-            self.plugin_dir.push((key, file));
+        if !self.files.iter().any(|(k, _)| *k == key) {
+            self.files.push((key, file));
         }
     }
 }
@@ -207,8 +216,11 @@ pub fn list_logs(sources: &LogSources, dlls: &[DllOwner]) -> Vec<LogFile> {
             }
         }
     }
-    for (_, file) in &sources.plugin_dir {
-        out.extend(log_file(file.clone(), None, dlls));
+    for (_, file) in &sources.files {
+        // A marked file can be in one of the folders, too.
+        if !out.iter().any(|l| l.path == *file) {
+            out.extend(log_file(file.clone(), None, dlls));
+        }
     }
     out.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.name.cmp(&b.name)));
     out
@@ -560,6 +572,34 @@ mod tests {
         assert_eq!((text.as_str(), cut), ("Error: x", false));
         let (text, cut) = read_log(&pe.path, None, 4, 10).unwrap();
         assert_eq!((text.as_str(), cut), ("c\n", true));
+    }
+
+    #[test]
+    fn lists_marked_files_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ow = tmp.path().join("overwrite");
+        let moved = tmp.path().join("mods/SKSE Logs");
+        for dir in [
+            ow.join("NetScriptFramework/Crash"),
+            ow.join("Foo"),
+            moved.join("Foo"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let crash = "NetScriptFramework/Crash/Crash_1.txt";
+        fs::write(ow.join(crash), "x").unwrap();
+        fs::write(ow.join("Foo/debug.txt"), "new").unwrap();
+        fs::write(moved.join("Foo/debug.txt"), "old").unwrap();
+        let mut sources = LogSources::new(None, &ow);
+        sources.add_log(crash, ow.join(crash));
+        sources.add_log("Foo/debug.txt", ow.join("Foo/debug.txt"));
+        sources.add_log("foo/Debug.txt", moved.join("Foo/debug.txt"));
+        let mut got: Vec<_> = list_logs(&sources, &[])
+            .into_iter()
+            .map(|l| l.path)
+            .collect();
+        got.sort();
+        assert_eq!(got, [ow.join("Foo/debug.txt"), ow.join(crash)]);
     }
 
     #[test]

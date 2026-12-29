@@ -293,7 +293,10 @@ pub fn open_session(
             profiles: profile.profiles.clone(),
             mod_count: profile.mods.len() as u32,
             active_count: profile.mods.iter().filter(|m| m.origin.is_some()).count() as u32,
-            overwrite_files: profile.overwrite.files,
+            overwrite_files: profile
+                .overwrite
+                .files
+                .saturating_sub(manage::overwrite_logs(&profile.instance).len() as u32),
             stats: OpenStats {
                 parse_ms: s.parse_ms,
                 meta_and_validate_ms: s.meta_and_validate_ms,

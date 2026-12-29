@@ -1,4 +1,4 @@
-//! Rules for the overwrite folder: file pattern → move into a mod or discard.
+//! Rules for the overwrite folder: file pattern → move into a mod, treat as log or discard.
 //!
 //! Programs started through the app write new files into the overwrite folder. Some of
 //! them always belong somewhere fixed (BodySlide output into its own mod) or are junk
@@ -23,6 +23,9 @@ use serde::{Deserialize, Serialize};
 pub enum RuleAction {
     /// Move into the rule's target mod (same relative path).
     Move,
+    /// The files are logs: they stay in the overwrite folder, where the program writes them
+    /// again, but the app lists them with the logs instead of the overwrite files.
+    Log,
     /// Move to the app's trash (`.striptease/trash/`).
     Discard,
 }
@@ -142,6 +145,19 @@ pub fn plan(overwrite_dir: &Path, rules: &[OverwriteRule]) -> Vec<RuleMatch> {
         .collect()
 }
 
+/// Files of the overwrite folder that the rules mark as logs.
+pub fn marked_logs(overwrite_dir: &Path, rules: &[OverwriteRule]) -> Vec<String> {
+    let is_log = |r: &OverwriteRule| r.action == RuleAction::Log;
+    if !rules.iter().any(|r| r.enabled && is_log(r)) {
+        return Vec::new();
+    }
+    plan(overwrite_dir, rules)
+        .into_iter()
+        .filter(|m| is_log(&rules[m.rule]))
+        .map(|m| m.path)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +235,14 @@ mod tests {
                 ("meshes/actors/b.nif".into(), 2),
             ]
         );
+        assert!(marked_logs(&dir, &rules).is_empty());
+        // An earlier rule takes a.log; the disabled one does not count.
+        let rules = vec![
+            rule("*.ini", RuleAction::Log, "", false),
+            rule("a.log", RuleAction::Discard, "", true),
+            rule("SKSE", RuleAction::Log, "", true),
+        ];
+        assert_eq!(marked_logs(&dir, &rules), ["SKSE/Plugins/a.ini"]);
         let _ = fs::remove_dir_all(&dir);
     }
 }

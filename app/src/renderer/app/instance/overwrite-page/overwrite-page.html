@@ -28,9 +28,9 @@
 @if (rulesOpen()) {
   <section class="rules" aria-label="Overwrite rules">
     <p class="muted small">
-      After a program started from here exits, files matching a rule move into its mod or to the trash. The first matching rule wins.
-      Patterns ignore case; <code>*</code> and <code>?</code> match within a name, <code>**</code> any folders; a pattern without
-      <code>/</code> matches a file or folder name anywhere.
+      After a program started from here exits, files matching a rule move into its mod or to the trash. Files marked as log stay and are
+      shown on the Logs page instead of here. The first matching rule wins. Patterns ignore case; <code>*</code> and <code>?</code> match
+      within a name, <code>**</code> any folders; a pattern without <code>/</code> matches a file or folder name anywhere.
     </p>
     @for (r of rules(); track $index; let i = $index) {
       <div class="rule">
@@ -43,6 +43,7 @@
         />
         <select class="st-input" [value]="r.action" (change)="patchRule(i, { action: $any($event.target).value })">
           <option value="move">move into</option>
+          <option value="log">mark as log</option>
           <option value="discard">discard</option>
         </select>
         @if (r.action === 'move') {
@@ -54,6 +55,8 @@
             [value]="r.target"
             (input)="patchRule(i, { target: $any($event.target).value })"
           />
+        } @else if (r.action === 'log') {
+          <span class="target muted small" title="The files stay where they are, but are not listed here">shown on the Logs page</span>
         } @else {
           <span class="target"></span>
         }
@@ -83,8 +86,8 @@
         </button>
       }
       <button class="st-button" [disabled]="!dirty()" (click)="saveRules()">Save rules</button>
-      <button class="st-button" [disabled]="readOnly() || dirty() || !saved()?.matches?.length" (click)="applyRules()">
-        Apply now ({{ saved()?.matches?.length ?? 0 }})
+      <button class="st-button" [disabled]="readOnly() || dirty() || !applicable()" (click)="applyRules()">
+        Apply now ({{ applicable() }})
       </button>
     </div>
   </section>
@@ -96,6 +99,12 @@
 }
 @if (info()) {
   <div class="st-banner msg ok">{{ info() }}</div>
+}
+@if (hiddenLogs(); as n) {
+  <p class="hidden-logs muted small">
+    {{ n }} {{ n === 1 ? 'file is' : 'files are' }} marked as log and not listed here.
+    <button class="st-button ghost" (click)="pages.go('logs')">Show logs</button>
+  </p>
 }
 <div class="table-wrap">
   <table>

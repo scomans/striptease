@@ -1066,12 +1066,24 @@ fn safe_join(base: &Path, rel: &str) -> napi::Result<PathBuf> {
     Ok(base.join(rel.trim_matches('/')))
 }
 
-/// Contents of a folder in the overwrite folder (`""` = top level).
+/// Files of the overwrite folder that the rules mark as logs. They belong to the Logs page:
+/// the overwrite folder is listed, moved and discarded without them.
+pub(crate) fn overwrite_logs(inst: &Instance) -> Vec<String> {
+    owr::marked_logs(&inst.overwrite_dir, &read_rules(inst))
+}
+
+fn is_below(file: &str, folder: &str) -> bool {
+    file.strip_prefix(folder)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Contents of a folder in the overwrite folder (`""` = top level) without marked logs.
 #[napi(catch_unwind)]
 pub fn overwrite_entries(handle: u32, path: String) -> napi::Result<Vec<OverwriteEntry>> {
     let s = session(handle)?;
     let base = &s.profile.instance.overwrite_dir;
     let dir = safe_join(base, &path)?;
+    let logs = overwrite_logs(&s.profile.instance);
     let mut out: Vec<OverwriteEntry> = fs::read_dir(&dir)
         .map(|rd| {
             rd.flatten()
@@ -1084,7 +1096,18 @@ pub fn overwrite_entries(handle: u32, path: String) -> napi::Result<Vec<Overwrit
                         format!("{}/{name}", path.trim_matches('/'))
                     };
                     let (size, files) = if t.is_dir() {
-                        dir_totals(&e.path())
+                        let (mut size, mut files) = dir_totals(&e.path());
+                        let hidden: Vec<_> = logs.iter().filter(|l| is_below(l, &rel)).collect();
+                        if !hidden.is_empty() && hidden.len() as u32 >= files {
+                            return None;
+                        }
+                        for l in hidden {
+                            size -= fs::metadata(base.join(l)).map_or(0, |m| m.len()).min(size);
+                            files -= 1;
+                        }
+                        (size, files)
+                    } else if logs.contains(&rel) {
+                        return None;
                     } else {
                         (e.metadata().map(|m| m.len()).unwrap_or(0), 1)
                     };
@@ -1157,7 +1180,8 @@ pub fn overwrite_to_mod(
     })
 }
 
-/// Folders the move leaves empty go away as well.
+/// Folders the move leaves empty go away as well. Marked logs stay, also those in a moved
+/// folder: the user does not see them there.
 fn move_overwrite(s: &Session, paths: &[String], dst: &Path) -> napi::Result<()> {
     let base = &s.profile.instance.overwrite_dir;
     let items: Vec<String> = if paths.is_empty() {
@@ -1169,7 +1193,19 @@ fn move_overwrite(s: &Session, paths: &[String], dst: &Path) -> napi::Result<()>
     } else {
         paths.to_vec()
     };
+    let logs = overwrite_logs(&s.profile.instance);
+    let mut todo = Vec::new();
     for rel in items {
+        let rel = rel.replace('\\', "/").trim_matches('/').to_string();
+        if logs.iter().any(|l| is_below(l, &rel)) {
+            let files = owr::list_files(&safe_join(base, &rel)?);
+            todo.extend(files.into_iter().map(|f| format!("{rel}/{f}")));
+        } else {
+            todo.push(rel);
+        }
+    }
+    todo.retain(|f| !logs.contains(f));
+    for rel in todo {
         let src = safe_join(base, &rel)?;
         if !src.exists() {
             continue;
@@ -1344,7 +1380,8 @@ pub fn overwrite_rules_create_targets(handle: u32) -> AsyncTask<Job<EditResult>>
 }
 
 /// Applies the rules to the overwrite folder: matching files move into their mod or to
-/// `.striptease/trash/overwrite-<time>/`. Rules whose mod is missing are skipped.
+/// `.striptease/trash/overwrite-<time>/`. Rules whose mod is missing are skipped, files
+/// marked as logs stay.
 /// Returns `{moved, discarded, skipped, edit}` (`edit` only when something changed).
 #[napi(ts_return_type = "Promise<unknown>")]
 pub fn overwrite_rules_apply(handle: u32) -> AsyncTask<Job<Json>> {
@@ -1354,7 +1391,8 @@ pub fn overwrite_rules_apply(handle: u32) -> AsyncTask<Job<Json>> {
         let s = session(handle)?;
         let inst = &s.profile.instance;
         let rules = read_rules(inst);
-        let matches = owr::plan(&inst.overwrite_dir, &rules);
+        let mut matches = owr::plan(&inst.overwrite_dir, &rules);
+        matches.retain(|m| rules[m.rule].action != RuleAction::Log);
         if matches.is_empty() {
             return Ok(Json(json!({ "moved": 0, "discarded": 0, "skipped": 0 })));
         }
@@ -1372,9 +1410,14 @@ pub fn overwrite_rules_apply(handle: u32) -> AsyncTask<Job<Json>> {
         for m in &matches {
             let rule = &rules[m.rule];
             let dst_base = match rule.action {
-                RuleAction::Discard => trash.clone(),
+                RuleAction::Log => continue,
+                RuleAction::Discard => {
+                    discarded += 1;
+                    trash.clone()
+                }
                 RuleAction::Move => match rule_target(&s, rule) {
                     Some(name) => {
+                        moved += 1;
                         if !touched.iter().any(|t| t == name) {
                             touched.push(name.to_string());
                         }
@@ -1388,10 +1431,6 @@ pub fn overwrite_rules_apply(handle: u32) -> AsyncTask<Job<Json>> {
             };
             let src = safe_join(&inst.overwrite_dir, &m.path)?;
             move_merge(&src, &safe_join(&dst_base, &m.path)?).map_err(err)?;
-            match rule.action {
-                RuleAction::Discard => discarded += 1,
-                RuleAction::Move => moved += 1,
-            }
         }
         striptease_deploy::whiteout::prune_empty_dirs(&inst.overwrite_dir);
         if moved + discarded == 0 {

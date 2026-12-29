@@ -37,6 +37,9 @@
 .msg.ok {
   background: color-mix(in srgb, var(--st-color-success) 18%, transparent);
 }
+.hidden-logs {
+  margin: var(--st-space-2) var(--st-space-3) 0;
+}
 .table-wrap {
   flex: 1;
   min-height: 0;

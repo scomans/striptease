@@ -285,7 +285,8 @@ export interface PluginPins {
 export interface OverwriteRule {
   /** Case-insensitive; `*`, `?`, `**`; without `/` it matches a name at any depth. */
   pattern: string;
-  action: 'move' | 'discard';
+  /** `log`: the files stay, but are listed on the Logs page instead of the Overwrite page. */
+  action: 'move' | 'log' | 'discard';
   /** Target mod for `move`. */
   target: string;
   enabled: boolean;

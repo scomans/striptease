@@ -1486,6 +1486,9 @@ pub(crate) fn log_sources(p: &LoadedProfile) -> logs::LogSources {
     let env = striptease_game::Env::from_system();
     let my_games = crate::manage::game_install(&p.instance).and_then(|i| i.my_games_dir(&env));
     let mut out = logs::LogSources::new(my_games.as_deref(), &p.instance.overwrite_dir);
+    for rel in crate::manage::overwrite_logs(&p.instance) {
+        out.add_log(&rel, p.instance.overwrite_dir.join(&rel));
+    }
     // Plugin logs that are already in a mod.
     let root = p.tree.node(striptease_tree::ROOT);
     let mut todo: Vec<_> = root.lookup(logs::PLUGIN_DIR).into_iter().collect();
