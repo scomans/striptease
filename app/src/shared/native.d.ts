@@ -1261,6 +1261,18 @@ export declare function renameMod(handle: number, index: number, newName: string
 export declare function renameProfile(dir: string, from: string, to: string): void
 
 /**
+ * Downloads the named packages and writes the finished mod as an archive into the
+ * downloads folder. The first preset becomes the active one. Returns the file name.
+ */
+export declare function reshadeBuild(handle: number, file: string, packages: Array<string>, presets: Array<string>): Promise<string>
+
+/**
+ * ReShade's shader packages (its current list from the web), the presets found in
+ * `presets` (`.ini` files or archives with some) and the packages these need.
+ */
+export declare function reshadeOptions(file: string, presets: Array<string>): Promise<any>
+
+/**
  * Switches the remembered plugins back on whose masters are loaded again; the others
  * stay remembered.
  */

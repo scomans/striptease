@@ -17,6 +17,7 @@ pub mod install;
 pub mod manage;
 pub mod nexus;
 pub mod pty;
+pub mod reshade;
 pub mod saves;
 pub mod shared;
 pub mod tools;

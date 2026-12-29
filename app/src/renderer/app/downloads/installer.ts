@@ -16,6 +16,7 @@ import { FomodWizardDialog, type WizardData, type WizardResult } from './fomod-w
 import { suggestionFor } from './installer-suggestions';
 import { InstallDialog, type InstallChoice, type InstallDialogData } from './install-dialog/install-dialog';
 import { PluginPlacementDialog, type PluginPlacementData } from './plugin-placement-dialog/plugin-placement-dialog';
+import type { ReShadeChoice, ReShadeDialogData } from './reshade-dialog/reshade-dialog';
 import { Dialogs } from '../shell/dialogs';
 import { Backend } from '../shell/services';
 import { Pages } from '../shell/pages';
@@ -283,6 +284,10 @@ export class Installer {
       this.ws.editError.set(`${info.file}: ${info.kind === 'empty' ? 'the archive is empty' : 'the archive cannot be read'}.`);
       return undefined;
     }
+    if (info.kind === 'reshade') {
+      const built = await this.buildReShade(h, info.path);
+      return built ? this.askNow(built, place, reinstall) : undefined;
+    }
     const names = await api.modNames(h);
     const choice = await this.dialogs.open<InstallChoice, InstallDialogData>(InstallDialog, {
       info,
@@ -335,6 +340,23 @@ export class Installer {
       enable: choice.enable || tagEnable,
     };
     return { handle: h, options, choice };
+  }
+
+  /** Builds a mod from ReShade's setup program; its archive in the downloads folder, or undefined when cancelled. */
+  private async buildReShade(handle: number, file: string): Promise<string | undefined> {
+    const { ReShadeDialog } = await import('./reshade-dialog/reshade-dialog');
+    const choice = await this.dialogs.open<ReShadeChoice, ReShadeDialogData>(ReShadeDialog, { file });
+    if (!choice) return undefined;
+    const before = this.busy();
+    this.busy.set('Downloading the shaders and building the ReShade mod…');
+    try {
+      const api = await this.api();
+      const built = await this.ws.edit(() => api.reshadeBuild(handle, file, choice.packages, choice.presets));
+      if (built) this.downloadsSeq.update((n) => n + 1);
+      return built;
+    } finally {
+      this.busy.set(before);
+    }
   }
 
   private async run({ handle, options, choice }: Planned): Promise<InstallResult | undefined> {

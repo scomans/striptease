@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use striptease_core::fsutil::write_atomic;
 use striptease_core::qtini::{IniEdit, QtIni};
 
+use crate::archive::is_setup_program;
+
 /// File extensions treated as installable archives.
 pub const ARCHIVE_EXTS: &[&str] = &["7z", "zip", "rar"];
 
@@ -16,6 +18,7 @@ pub fn is_archive(path: &Path) -> bool {
     path.extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .is_some_and(|e| ARCHIVE_EXTS.contains(&e.as_str()))
+        || is_setup_program(path)
 }
 
 /// What MO2 stores next to a download (`<archive>.meta`, `[General]`).

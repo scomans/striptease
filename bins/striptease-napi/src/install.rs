@@ -1008,6 +1008,11 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
                         Layout::Simple { root }
                         | Layout::Unknown { root }
                         | Layout::Fomod { root, .. } => (root, false),
+                        Layout::ReShade => {
+                            return Err(err(
+                                "a mod has to be built from ReShade's setup program first",
+                            ));
+                        }
                         Layout::Bain { .. } | Layout::Empty => (String::new(), false),
                     },
                 };

@@ -16,7 +16,7 @@ use crate::archive::{Archive, ReadProgress};
 use crate::layout::Layout;
 
 /// Strips `root/` from a path (case-insensitive); `None` if it is not below `root`.
-fn below<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+pub(crate) fn below<'a>(path: &'a str, root: &str) -> Option<&'a str> {
     if root.is_empty() {
         return Some(path);
     }

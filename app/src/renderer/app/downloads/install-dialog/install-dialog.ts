@@ -10,6 +10,7 @@ import { Workspace } from '../../shell/workspace';
 const KIND_LABEL: Record<string, string> = {
   simple: 'Simple',
   game: 'Game folder files',
+  reshade: 'ReShade setup',
   fomod: 'FOMOD installer',
   bain: 'BAIN packages',
   unknown: 'No game data found',

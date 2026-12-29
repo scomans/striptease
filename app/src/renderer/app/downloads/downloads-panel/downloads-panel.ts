@@ -82,6 +82,7 @@ const MIN_WIDTH = 260;
 const KIND_BADGE: Record<string, { title: string }> = {
   fomod: { title: 'FOMOD: has an installer with options' },
   bain: { title: 'BAIN: packages in numbered folders' },
+  reshade: { title: 'ReShade setup: a mod with shaders and presets is built from it' },
   unknown: { title: 'Unknown layout: no game data at the top of the archive; you choose the folder when installing' },
   broken: { title: 'Broken: the archive cannot be read' },
   empty: { title: 'Empty archive' },

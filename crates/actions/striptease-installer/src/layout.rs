@@ -92,6 +92,9 @@ pub enum Layout {
     /// `root` is laid out like the game folder: its `Data` folder goes into `Data`,
     /// everything else next to the game's executable.
     Game { root: String },
+    /// The files of ReShade's setup program: a mod has to be built from them first (see
+    /// [`crate::reshade`]).
+    ReShade,
     /// `root/fomod/ModuleConfig.xml`; `config`/`info` are entry indices.
     Fomod {
         root: String,
@@ -111,6 +114,7 @@ impl Layout {
         match self {
             Layout::Simple { .. } => "simple",
             Layout::Game { .. } => "game",
+            Layout::ReShade => "reshade",
             Layout::Fomod { .. } => "fomod",
             Layout::Bain { .. } => "bain",
             Layout::Unknown { .. } => "unknown",
@@ -249,6 +253,12 @@ pub fn detect(entries: &[Entry]) -> Layout {
             config: ci,
             info,
         };
+    }
+    if ["ReShade32.dll", "ReShade64.dll"]
+        .iter()
+        .all(|f| entries.iter().any(|e| e.path.eq_ignore_ascii_case(f)))
+    {
+        return Layout::ReShade;
     }
     let t = tree(entries);
     if let Some(layout) = payload(&t) {

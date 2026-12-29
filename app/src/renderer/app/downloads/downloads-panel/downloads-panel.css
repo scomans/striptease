@@ -155,6 +155,7 @@
   color: var(--st-color-fg-muted);
 }
 /* Archive kind as a dot before the tag dots (the tooltip names it). */
+.dot.kind.reshade,
 .dot.kind.fomod {
   background: var(--st-color-info);
 }

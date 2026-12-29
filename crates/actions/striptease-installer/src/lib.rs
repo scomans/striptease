@@ -8,6 +8,7 @@ mod hidden;
 pub mod install;
 pub mod layout;
 pub mod plan;
+pub mod reshade;
 pub mod tags;
 
 #[cfg(test)]

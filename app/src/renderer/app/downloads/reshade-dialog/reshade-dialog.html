@@ -1,0 +1,57 @@
+<form class="st-dialog wide" role="dialog" aria-label="Build a ReShade mod" (submit)="$event.preventDefault(); ok()">
+  <h1>Build a ReShade mod {{ options()?.version }}</h1>
+  <div class="muted small">
+    Downloads the shaders and puts them together with ReShade and its settings into one mod. The game folder itself stays unchanged. In the
+    game, the Home key opens ReShade.
+  </div>
+  @if (error(); as e) {
+    <div class="st-banner">
+      {{ e }}
+      @if (!options()) {
+        <button type="button" class="st-button" (click)="retry()">Try again</button>
+      }
+    </div>
+  }
+  @if (options(); as o) {
+    <div class="presets">
+      <span class="muted">Presets</span>
+      @for (p of o.presets; track p; let first = $first) {
+        <span class="st-badge">{{ p }}{{ first && o.presets.length > 1 ? ' (active)' : '' }}</span>
+      } @empty {
+        <span class="muted small">none: you set up the effects in the game</span>
+      }
+      <span class="st-spacer"></span>
+      @if (o.presets.length) {
+        <button type="button" class="st-button ghost" [disabled]="loading()" (click)="clearPresets()">Remove</button>
+      }
+      <button type="button" class="st-button" [disabled]="loading()" (click)="addPresets()">Add preset…</button>
+    </div>
+    @if (o.missing.length) {
+      <div class="st-banner">No package has these effects of the presets: {{ o.missing.join(', ') }}. They stay off in the game.</div>
+    }
+    @if (lacking().length) {
+      <div class="st-banner">The presets also need: {{ lacking().join(', ') }}</div>
+    }
+    <fieldset class="packages">
+      <legend class="muted">Shader packages ({{ chosen().length }} of {{ o.packages.length }})</legend>
+      @for (p of o.packages; track p.name) {
+        <label [title]="p.repository">
+          <input type="checkbox" [checked]="isOn(p)" [disabled]="p.required" (change)="toggle(p)" />
+          <span
+            >{{ p.name }}
+            @if (p.needed) {
+              <span class="st-badge">used by a preset</span>
+            }
+            <span class="muted small">{{ p.description }}</span></span
+          >
+        </label>
+      }
+    </fieldset>
+  } @else if (loading()) {
+    <div class="muted">Loading the list of shader packages…</div>
+  }
+  <div class="buttons">
+    <button type="button" class="st-button ghost" (click)="ref.close()">Cancel</button>
+    <button type="submit" class="st-button primary" [disabled]="!options() || loading()">Download and build</button>
+  </div>
+</form>

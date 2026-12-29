@@ -9,7 +9,8 @@ import type { DownloadDrag } from '../downloads/downloads-panel/downloads-panel'
 
 /** Sideways pixels per separator level. */
 export const INDENT = 14;
-const ARCHIVE = /\.(7z|zip|rar)$/i;
+/** Archives, and the setup program of ReShade, which a mod is built from. */
+const ARCHIVE = /(\.(7z|zip|rar)|[\\/]reshade_setup[^\\/]*\.exe)$/i;
 const NO_ENTRIES = { indices: [] as number[], separators: false, startX: 0 };
 
 /** Where a drag would drop. `line` is the y of the insert line (or of the target row). */
@@ -135,7 +136,7 @@ export class ModListDrag {
     this.osDrop_.set(null);
     const paths = [...e.dataTransfer.files].map(droppedPath).filter((p): p is string => !!p && ARCHIVE.test(p));
     if (!paths.length) {
-      this.host.reject('Only .7z, .zip and .rar archives can be installed.');
+      this.host.reject('Only .7z, .zip and .rar archives and the setup program of ReShade can be installed.');
       return;
     }
     this.host.install(paths, drop);

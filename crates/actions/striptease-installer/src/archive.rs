@@ -149,7 +149,7 @@ impl Archive {
 }
 
 /// Normalizes an archive member name; `None` for names that escape the destination.
-fn clean(name: &str) -> Option<String> {
+pub(crate) fn clean(name: &str) -> Option<String> {
     let n = name.replace('\\', "/");
     let mut parts = Vec::new();
     for c in n.split('/') {
@@ -163,6 +163,14 @@ fn clean(name: &str) -> Option<String> {
         return None;
     }
     Some(parts.join("/"))
+}
+
+/// Is this ReShade's setup program (a zip behind a program), judged by its name?
+pub(crate) fn is_setup_program(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| {
+        let n = n.to_string_lossy().to_lowercase();
+        n.starts_with("reshade_setup") && n.ends_with(".exe")
+    })
 }
 
 fn sniff(path: &Path) -> Result<Format, InstallError> {
@@ -179,6 +187,10 @@ fn sniff(path: &Path) -> Result<Format, InstallError> {
     }
     if head.starts_with(b"Rar!\x1A\x07") {
         return Ok(Format::Rar);
+    }
+    // The setup program of ReShade carries its files as a zip behind the program.
+    if head.starts_with(b"MZ") && is_setup_program(path) {
+        return Ok(Format::Zip);
     }
     let ext = path
         .extension()

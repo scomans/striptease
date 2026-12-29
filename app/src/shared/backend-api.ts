@@ -826,12 +826,34 @@ export interface TerminalMessage {
 
 // ----- installing (PLAN Phase 5) ------------------------------------------------------
 
-export type ArchiveKind = 'simple' | 'game' | 'fomod' | 'bain' | 'unknown' | 'empty' | 'broken';
+export type ArchiveKind = 'simple' | 'game' | 'reshade' | 'fomod' | 'bain' | 'unknown' | 'empty' | 'broken';
 export type InstallMode = 'new' | 'replace' | 'merge';
 
 export interface ModRef {
   index: number;
   name: string;
+}
+
+/** A shader package of ReShade's own list. */
+export interface ReShadePackage {
+  name: string;
+  description: string;
+  repository: string;
+  required: boolean;
+  /** ReShade's setup program preselects it. */
+  preselected: boolean;
+  /** A chosen preset uses its effects. */
+  needed: boolean;
+}
+
+/** Result of `reshadeOptions`: what a ReShade mod can be built from. */
+export interface ReShadeOptions {
+  version: string | null;
+  packages: ReShadePackage[];
+  /** File names of the presets found; the first one becomes active. */
+  presets: string[];
+  /** Effects of the presets that no package has. */
+  missing: string[];
 }
 
 /** Result of `inspectArchive`: what the install dialog needs. */
@@ -1686,6 +1708,10 @@ export type BackendApi = {
   fomodImages(id: number, paths: string[]): Promise<Record<string, string | null>>;
   fomodClose(id: number): void;
   installArchive(handle: number, options: N.InstallOptions): Promise<N.InstallResult>;
+  /** Shader packages for a ReShade mod and which of them the preset files need (asks the web). */
+  reshadeOptions(file: string, presets: string[]): Promise<ReShadeOptions>;
+  /** Downloads the packages and builds the mod as an archive in the downloads folder; returns its file name. */
+  reshadeBuild(handle: number, file: string, packages: string[], presets: string[]): Promise<string>;
   /** Activates plugins of an installed mod; `place`: where LOOT sorts them (others stay). */
   addPlugins(handle: number, names: string[], place: boolean): Promise<AddPluginsResult>;
   fomodRecord(handle: number, index: number): FomodRecordInfo;

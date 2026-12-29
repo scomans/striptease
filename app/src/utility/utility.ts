@@ -33,6 +33,7 @@ import type {
   ModDetails,
   PluginDetails,
   ReconstructResult,
+  ReShadeOptions,
   ReviewEntry,
   SearchResult,
   SkseReport,
@@ -264,6 +265,8 @@ const api: BackendApi = {
     edited(h, r.edit);
     return r;
   },
+  reshadeOptions: async (file, presets) => (await native.reshadeOptions(file, presets)) as ReShadeOptions,
+  reshadeBuild: (h, file, packages, presets) => native.reshadeBuild(h, file, packages, presets),
   addPlugins: async (h, names, place) => edited(h, (await addPlugins(h, names, place)) as AddPluginsResult),
   fomodRecord: (h, index) => native.fomodRecord(h, index) as FomodRecordInfo,
   setConfigMods: async (h, indices, on) => native.setConfigMods(h, indices, on),
