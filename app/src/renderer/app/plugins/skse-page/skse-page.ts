@@ -46,7 +46,9 @@ export class SksePage {
   readonly problemsOnly = signal(false);
   readonly sort = signal<{ key: SortKey; desc: boolean }>({ key: 'now', desc: false });
   readonly columns = computed(() => COLUMNS.filter((c) => c.key !== 'target' || !!this.report()?.target));
-  /** The plugin table uses the whole page (summary, notes and per-mod lists hidden). */
+  /** What the list shows: every plugin, or the mods whose plugins do not load. */
+  readonly view = signal<'plugins' | 'mods'>('plugins');
+  /** The list uses the whole page (summary and notes hidden). */
   readonly tableFull = signal(false);
   readonly report = signal<SkseReport | null>(null);
   readonly error = signal('');

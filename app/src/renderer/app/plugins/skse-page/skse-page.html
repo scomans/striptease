@@ -63,7 +63,14 @@
     }
 
     <div class="table-head">
-      <h2>All SKSE plugins ({{ dlls().length }})</h2>
+      <div class="views" role="group" aria-label="View">
+        <button [class.active]="view() === 'plugins'" [attr.aria-pressed]="view() === 'plugins'" (click)="view.set('plugins')">
+          SKSE plugins <span class="muted">{{ dlls().length }}</span>
+        </button>
+        <button [class.active]="view() === 'mods'" [attr.aria-pressed]="view() === 'mods'" (click)="view.set('mods')">
+          Broken mods <span class="muted">{{ r.brokenMods.length + (r.target ? r.breakingMods.length : 0) }}</span>
+        </button>
+      </div>
       <span class="st-spacer"></span>
       <button
         class="st-button ghost"
@@ -73,79 +80,76 @@
         {{ tableFull() ? 'Exit full view' : 'Full view' }}
       </button>
     </div>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            @for (c of columns(); track c.key) {
-              <th
-                class="sortable"
-                [attr.aria-sort]="sort().key === c.key ? (sort().desc ? 'descending' : 'ascending') : null"
-                title="Sort by this column"
-                (click)="sortBy(c.key)"
-              >
-                {{ c.label }}<span class="arrow">{{ sort().key === c.key ? (sort().desc ? '▼' : '▲') : '' }}</span>
-              </th>
+    @if (view() === 'mods') {
+      <div class="table-wrap by-mod">
+        @if (r.brokenMods.length) {
+          <h3>Broken now ({{ r.brokenMods.length }} mods)</h3>
+          <ul class="mods">
+            @for (m of r.brokenMods; track m.mod) {
+              <li>
+                <button class="mod-link strong" title="Show this mod in the mod list" (click)="pages.showMod(m.mod)">{{ m.mod }}</button>
+                <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
+              </li>
             }
-          </tr>
-        </thead>
-        <tbody>
-          @for (d of dlls(); track d.mod + d.file) {
+          </ul>
+        } @else {
+          <p class="muted">Every SKSE plugin loads on the installed game.</p>
+        }
+        @if (r.target) {
+          <h3>Break on the target ({{ r.breakingMods.length }} more mods)</h3>
+          <ul class="mods">
+            @for (m of r.breakingMods; track m.mod) {
+              <li>
+                <button class="mod-link strong" title="Show this mod in the mod list" (click)="pages.showMod(m.mod)">{{ m.mod }}</button>
+                <span class="muted mono">{{ m.dlls.join(', ') }}</span>
+                <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
+              </li>
+            } @empty {
+              <li class="muted">None of the currently working plugins lists fixed game versions.</li>
+            }
+          </ul>
+        }
+      </div>
+    } @else {
+      <div class="table-wrap">
+        <table>
+          <thead>
             <tr>
-              <td [title]="d.file">{{ d.name }}</td>
-              <td class="muted">
-                <button class="mod-link" title="Show this mod in the mod list" (click)="pages.showMod(d.mod)">{{ d.mod }}</button>
-              </td>
-              <td [class]="tone(d.state)" [title]="d.reason ?? ''">{{ label(d.state) }}</td>
-              @if (r.target) {
-                <td [class]="d.targetState ? tone(d.targetState) : ''" [title]="d.targetReason ?? ''">
-                  {{ d.targetState ? label(d.targetState) : '' }}
-                </td>
+              @for (c of columns(); track c.key) {
+                <th
+                  class="sortable"
+                  [attr.aria-sort]="sort().key === c.key ? (sort().desc ? 'descending' : 'ascending') : null"
+                  title="Sort by this column"
+                  (click)="sortBy(c.key)"
+                >
+                  {{ c.label }}<span class="arrow">{{ sort().key === c.key ? (sort().desc ? '▼' : '▲') : '' }}</span>
+                </th>
               }
-              <td class="muted" [title]="d.compatibleVersions.length ? 'Built for ' + d.compatibleVersions.join(', ') : ''">
-                {{ kind(d) }}
-              </td>
-              <td class="why-cell muted small" [title]="d.reason ?? d.targetReason ?? ''">{{ d.reason ?? d.targetReason ?? '' }}</td>
             </tr>
-          }
-        </tbody>
-      </table>
-    </div>
-
-    @if (!tableFull()) {
-      <details class="by-mod">
-        <summary>
-          By mod: {{ r.brokenMods.length }} broken now{{ r.target ? ' · ' + r.breakingMods.length + ' break on the target' : '' }}
-        </summary>
-        <div class="by-mod-body">
-          @if (r.brokenMods.length) {
-            <h3>Broken now ({{ r.brokenMods.length }} mods)</h3>
-            <ul class="mods">
-              @for (m of r.brokenMods; track m.mod) {
-                <li>
-                  <button class="mod-link strong" title="Show this mod in the mod list" (click)="pages.showMod(m.mod)">{{ m.mod }}</button>
-                  <span class="muted mono">{{ m.dlls.join(', ') }}</span>
-                  <div class="why">{{ reasonOf(r, m.mod, false) }}</div>
-                </li>
-              }
-            </ul>
-          }
-          @if (r.target) {
-            <h3>Break on the target ({{ r.breakingMods.length }} more mods)</h3>
-            <ul class="mods">
-              @for (m of r.breakingMods; track m.mod) {
-                <li>
-                  <button class="mod-link strong" title="Show this mod in the mod list" (click)="pages.showMod(m.mod)">{{ m.mod }}</button>
-                  <span class="muted mono">{{ m.dlls.join(', ') }}</span>
-                  <div class="why">{{ reasonOf(r, m.mod, true) }}</div>
-                </li>
-              } @empty {
-                <li class="muted">None of the currently working plugins lists fixed game versions.</li>
-              }
-            </ul>
-          }
-        </div>
-      </details>
+          </thead>
+          <tbody>
+            @for (d of dlls(); track d.mod + d.file) {
+              <tr>
+                <td [title]="d.file">{{ d.name }}</td>
+                <td class="muted">
+                  <button class="mod-link" title="Show this mod in the mod list" (click)="pages.showMod(d.mod)">{{ d.mod }}</button>
+                </td>
+                <td [class]="tone(d.state)" [title]="d.reason ?? ''">{{ label(d.state) }}</td>
+                @if (r.target) {
+                  <td [class]="d.targetState ? tone(d.targetState) : ''" [title]="d.targetReason ?? ''">
+                    {{ d.targetState ? label(d.targetState) : '' }}
+                  </td>
+                }
+                <td class="muted" [title]="d.compatibleVersions.length ? 'Built for ' + d.compatibleVersions.join(', ') : ''">
+                  {{ kind(d) }}
+                </td>
+                <td class="why-cell muted small" [title]="d.reason ?? d.targetReason ?? ''">{{ d.reason ?? d.targetReason ?? '' }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
     }
   </div>
 } @else if (!error()) {
