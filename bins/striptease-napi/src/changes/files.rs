@@ -266,7 +266,7 @@ pub(crate) fn warnings(
             out.push(format!("{}: the edits change nothing", e.path));
         }
         let updated = ops.iter().any(|o| {
-            matches!(o, Operation::UpdateMod { mod_name, .. }
+            matches!(o, Operation::UpdateMod { mod_name, .. } | Operation::InstallFile { mod_name, .. }
                 if [Some(&e.place), e.copied_from.as_ref()].iter().flatten().any(|p| p.name() == Some(mod_name.as_str())))
         });
         if updated {

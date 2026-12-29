@@ -257,6 +257,99 @@ function check(name: string, ok: boolean, detail?: unknown) {
   if (!ok) failed++;
 }
 
+/** The AI installs a plugin it built (`installFile`), over MCP; the user approves each time. */
+async function installFromFile(inst: string) {
+  const changes = await import('../ai/changes');
+  const { startMcpServer } = await import('../ai/mcp');
+  const info = await startMcpServer(0);
+  const client = new Client({ name: 'striptease-install-e2e', version: '1.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(info.url), {
+      requestInit: { headers: { authorization: `Bearer ${info.token}`, 'x-striptease-instance': inst } },
+    }),
+  );
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    const text = r.content.map((c) => c.text).join('\n');
+    return { text, isError: !!r.isError, id: r.isError ? 0 : (JSON.parse(text) as { id: number }).id };
+  };
+  const build = join(inst, '..', 'build');
+  mkdirSync(build, { recursive: true });
+  const file = join(build, 'MyPlugin.zip');
+  const dll = join(inst, 'mods', 'My Plugin', 'SKSE', 'Plugins', 'MyPlugin.dll');
+  const ini = join(inst, 'mods', 'My Plugin', 'SKSE', 'Plugins', 'MyPlugin.ini');
+  const profile = (name: string) => readFileSync(join(inst, 'profiles', 'Default', name), 'utf8');
+  const op = (over: Record<string, unknown> = {}) => ({
+    op: 'installFile',
+    mod: 'My Plugin',
+    file,
+    version: '1.0',
+    reason: 'built from source',
+    ...over,
+  });
+  const propose = (operation: unknown) =>
+    call('propose_change_set', { title: 'Install My Plugin', reason: 'Built from source', operations: [operation] });
+
+  // Even when small sets apply without asking, an install waits for the user.
+  changes.setAutonomy(inst, { level: 'small', maxSize: 50 });
+  writeFileSync(file, zip({ 'SKSE/Plugins/MyPlugin.dll': 'build 1', 'SKSE/Plugins/MyPlugin.ini': 'a=1', 'MyPlugin.esp': 'plugin' }));
+  const first = await propose(op());
+  const pending = first.isError ? null : await changes.get(inst, first.id);
+  const row = pending?.preview?.installs?.[0];
+  check('an install from a file always waits for the user', pending?.status === 'pending' && !existsSync(dll), first.text);
+  check('the preview names the file and the new mod', !!row?.newMod && row.path === file && row.files === 3, row);
+  check('the preview activates its plugin', !!pending?.preview?.plugins.enabled.includes('MyPlugin.esp'), pending?.preview?.plugins);
+  const stillPending = await changes.requestApply(inst, first.id, 0);
+  check('asking to apply does not install it either', stillPending.status === 'pending' && !existsSync(dll), stillPending.status);
+  const one = await changes.apply(inst, first.id, 'user');
+  check('installed after the approval', one.status === 'applied' && readFileSync(dll, 'utf8') === 'build 1', one);
+  check('the new mod is enabled', /^\+My Plugin\r?$/m.test(profile('modlist.txt')), profile('modlist.txt'));
+  check('its plugin is active', /^\*MyPlugin\.esp\r?$/m.test(profile('plugins.txt')), profile('plugins.txt'));
+  const meta = () => readFileSync(join(inst, 'mods', 'My Plugin', 'meta.ini'), 'utf8');
+  check('the version is stored', /^version=1\.0/m.test(meta()), meta());
+
+  // The next build has the same file name. What the user approves is what was proposed.
+  writeFileSync(file, zip({ 'SKSE/Plugins/MyPlugin.dll': 'build 2', 'MyPlugin.esp': 'plugin' }));
+  const second = await propose(op({ version: '1.1' }));
+  const warned = (await changes.get(inst, second.id)).preview?.warnings ?? [];
+  check(
+    'files that would be gone are named',
+    warned.some((w) => w.includes('MyPlugin.ini')),
+    warned,
+  );
+  writeFileSync(file, zip({ 'SKSE/Plugins/MyPlugin.dll': 'build 3', 'MyPlugin.esp': 'plugin' }));
+  const swapped = await changes.apply(inst, second.id, 'user');
+  check(
+    'a file changed after the proposal is refused',
+    swapped.status === 'failed' && /changed after/.test(swapped.error ?? '') && readFileSync(dll, 'utf8') === 'build 1',
+    { status: swapped.status, error: swapped.error },
+  );
+  const third = await propose(op({ version: '1.1' }));
+  const updated = await changes.apply(inst, third.id, 'user');
+  check('the new build replaces the old one', updated.status === 'applied' && readFileSync(dll, 'utf8') === 'build 3', updated);
+  check(
+    'both builds are kept in the downloads',
+    /installationFile=MyPlugin \(2\)\.zip/.test(meta()) && existsSync(join(inst, 'downloads', 'MyPlugin.zip')),
+    meta(),
+  );
+  await changes.undo(inst, third.id, 'user');
+  check('undo brings the first build back', readFileSync(dll, 'utf8') === 'build 1' && existsSync(ini) && /^version=1\.0/m.test(meta()));
+  const gone = await changes.undo(inst, first.id, 'user');
+  check(
+    'undoing the first install removes the mod',
+    gone.status === 'undone' && !existsSync(dll) && !/My Plugin/.test(profile('modlist.txt')),
+  );
+
+  // Archives that need a decision, and unclear paths, are errors right away.
+  writeFileSync(file, fomodZip('v1', false));
+  const fomod = await propose(op());
+  check('an installer for a new mod is left to the user', fomod.isError && /installed by the user/.test(fomod.text), fomod.text);
+  const relative = await propose(op({ file: 'build/MyPlugin.zip' }));
+  check('relative paths are refused', relative.isError && /full path/.test(relative.text), relative.text);
+  changes.setAutonomy(inst, { level: 'propose', maxSize: 5 });
+  await client.close();
+}
+
 async function main() {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   process.env.STRIPTEASE_NEXUS_API_BASE = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -676,6 +769,8 @@ async function main() {
     'with the patch installed the main mod is up to date',
     !(await lightUpdate()) && readFileSync(join(light, 'Light.esp'), 'utf8') === '7.0',
   );
+
+  await installFromFile(inst);
 
   server.close();
   console.log(failed ? `${failed} check(s) failed` : 'all checks passed');

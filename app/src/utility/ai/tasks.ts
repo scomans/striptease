@@ -475,6 +475,11 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   is old) gives candidates, changelog, warning signs and risk. Propose updates as
   \`updateMod\` operations in a change set; they always wait for the user's approval.
   Never ask for, read or handle the user's Nexus API key; downloads go through the app.
+- Installing from a file: when you built a plugin from source or have an archive on this
+  computer, do not ask the user to install it. Pack it like the Data folder, with all files
+  of the mod, and propose an \`installFile\` operation in a change set; the user approves it in
+  the app and can undo it. Never copy files into the mods folder yourself. Say in the reason
+  where the file comes from. Do not offer files from untrusted sources.
 - Broken ESL conversions: \`list_plugins\` with mode \`problems\`, then \`plugin_details\`
   (\`eslOutOfRange\`: ESL flag but records outside 0x800–0xFFF; \`staleMasterRefs\`: the patch
   overrides records its master no longer has, usually because the master was compacted

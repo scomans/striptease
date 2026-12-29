@@ -565,6 +565,19 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         risk: z.enum(['low', 'medium', 'high']).optional().describe('Your assessment (shown to the user)'),
         reason: reasonField,
       }),
+      z.object({
+        op: z.literal('installFile'),
+        mod: z.string().min(1).describe('Installed mod to replace, or the name of a new mod (enabled, highest priority)'),
+        file: z
+          .string()
+          .min(1)
+          .describe(
+            'Archive (zip, 7z, rar) on this computer: full path, or the file name if it is in the downloads folder. Packed like ' +
+              'the Data folder (SKSE/Plugins/x.dll, x.esp) with ALL files of the mod: replacing removes what is not in it',
+          ),
+        version: z.string().min(1).optional().describe('Version of the build; without it the mod keeps the one it has'),
+        reason: z.string().min(1).describe('What this file is, where it comes from and why to install it (shown to the user)'),
+      }),
     ])
     .describe('One operation');
 
@@ -582,7 +595,13 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       profile: cs.profile,
       decidedBy: cs.decidedBy ?? undefined,
       error: cs.error ?? undefined,
-      updatesApplied: cs.result?.updates?.map((u) => ({ mod: u.mod, needsChoices: u.needsChoices, skipped: u.skipped })),
+      updatesApplied: cs.result?.updates?.map((u) => ({
+        mod: u.mod,
+        newMod: u.createdMod,
+        pluginsActivated: u.newPlugins?.length ? u.newPlugins : undefined,
+        needsChoices: u.needsChoices,
+        skipped: u.skipped,
+      })),
       preview: p
         ? {
             size: p.size,
@@ -597,6 +616,7 @@ function buildServer(defaultInstance: string | undefined): McpServer {
             lootRulesAdded: p.rules.added.map((r) => r.plugin),
             lootRulesRemoved: p.rules.removed,
             updates: p.updates?.map((u) => ({ mod: u.mod, from: u.from, to: u.to, downloaded: !!u.downloaded })),
+            installs: p.installs?.map((i) => ({ mod: i.mod, newMod: i.newMod, path: i.path, files: i.files, from: i.from, to: i.to })),
             labels: p.labels?.map((l) => ({
               mod: l.mod,
               categories: l.categories.after.join(', '),
@@ -668,7 +688,9 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         'before applying, so it can be undone. Returns the preview (what moves, switches on/off, warnings such as ' +
         'missing masters). Mods are named as in the mod list, separators with or without "_separator". Positions are ' +
         'relative: winsOver/losesTo for mods (priority), loadAfter/loadBefore for plugins. Invalid names or rule ' +
-        'cycles are reported as errors and nothing is stored. Then call apply_change_set to ask for approval. To change ' +
+        'cycles are reported as errors and nothing is stored. installFile installs an archive from this computer, e.g. a ' +
+        'plugin you built from source; it always waits for the user. Only the contents proposed are installed: after building ' +
+        'again, give the operations again with revise_change_set. Then call apply_change_set to ask for approval. To change ' +
         'a set that is still pending use revise_change_set instead of proposing another one.',
       inputSchema: {
         instanceDir,

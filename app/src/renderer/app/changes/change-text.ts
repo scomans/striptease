@@ -43,6 +43,8 @@ export function opSummary(op: ChangeOp): string {
       return `${op.content === undefined ? 'Edit' : 'Create'} ${op.path}${op.mod ? ` of ${op.mod}` : ''}${op.saveTo ? ` in ${op.saveTo}` : ''}`;
     case 'updateMod':
       return `Update ${op.mod}${op.version ? ` to ${op.version}` : ''}${op.risk ? ` (risk ${op.risk})` : ''}`;
+    case 'installFile':
+      return `Install ${op.mod}${op.version ? ` ${op.version}` : ''} from ${op.file.split(/[\\/]/).pop()}`;
   }
 }
 

@@ -1155,28 +1155,39 @@ pub fn set_mod_version(handle: u32, index: u32, version: String) -> AsyncTask<Jo
         if version.is_empty() {
             return Err(err("the version must not be empty"));
         }
-        let first = session(handle)?;
-        let _guard = first.shared.serialize_edits()?;
-        let s = session(handle)?;
-        let names = indices_names(&s, &[index]);
-        let Some((i, name)) = names.into_iter().next() else {
+        let names = indices_names(&*session(handle)?, &[index]);
+        let Some((_, name)) = names.into_iter().next() else {
             return Err(err("not a mod"));
         };
-        // Keep MO2's scheme letter if the version did not change.
-        if version == s.profile.mods[i].meta.shown_version() {
-            return Ok(());
-        }
-        write_mod_fields(
-            &s.profile.instance.mod_path(&name),
-            &ModNexusFields {
-                version: Some(version),
-                ..Default::default()
-            },
-        )
-        .map_err(err)?;
-        reload_meta(handle, &s, &[name.as_str()])?;
-        Ok(())
+        store_version(handle, &name, &version)
     })
+}
+
+/// Writes `version` as the installed version of a mod.
+pub(crate) fn store_version(handle: u32, name: &str, version: &str) -> napi::Result<()> {
+    let first = session(handle)?;
+    let _guard = first.shared.serialize_edits()?;
+    let s = session(handle)?;
+    let m = s
+        .profile
+        .mods
+        .iter()
+        .find(|m| m.name == name)
+        .ok_or_else(|| err(format!("there is no mod named '{name}'")))?;
+    // Keep MO2's scheme letter if the version did not change.
+    if version == m.meta.shown_version() {
+        return Ok(());
+    }
+    write_mod_fields(
+        &s.profile.instance.mod_path(name),
+        &ModNexusFields {
+            version: Some(version.to_string()),
+            ..Default::default()
+        },
+    )
+    .map_err(err)?;
+    reload_meta(handle, &s, &[name])?;
+    Ok(())
 }
 
 /// Version correction: sets the installed version from the Nexus file the mod was

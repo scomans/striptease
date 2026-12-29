@@ -35,10 +35,13 @@ use striptease_knowledge::{ChangeStatus, Knowledge};
 
 use crate::analysis::analyze_now;
 use crate::edit::{check_writable, commit, move_entries};
-use crate::install::file_key;
+use crate::install::{file_key, is_plugin_file};
 use crate::manage::{OrderItem, normalize, plugin_order, write_plugins};
 use crate::{Job, Json, Session, err, session};
-use crate::{files, labels};
+
+pub mod files;
+mod labels;
+mod local_install;
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -247,9 +250,22 @@ fn sim_mods(s: &Session, ops: &[Operation]) -> napi::Result<ModSim> {
 
 // ----- plugins ----------------------------------------------------------------------------
 
-fn is_plugin_file(name: &str) -> bool {
+/// By the file name alone; the header is only known once the plugin is analyzed.
+fn loads_as_master(name: &str) -> bool {
     let l = name.to_lowercase();
-    l.ends_with(".esp") || l.ends_with(".esm") || l.ends_with(".esl")
+    l.ends_with(".esm") || l.ends_with(".esl")
+}
+
+/// The load order with the plugins `names` switched on.
+fn with_active(order: &[OrderItem], names: &[&String]) -> Vec<OrderItem> {
+    let wanted: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+    let mut out = clone_order(order);
+    for o in &mut out {
+        if !o.entry.implicit && wanted.contains(&o.entry.name.to_lowercase()) {
+            o.entry.active = true;
+        }
+    }
+    out
 }
 
 fn plugin_items(order: &[OrderItem]) -> Vec<Item> {
@@ -283,8 +299,8 @@ fn plugins_of_mods(s: &Session, mods: &[String], known: &HashSet<String>) -> Vec
                 && is_plugin_file(&n)
                 && !known.contains(&n.to_lowercase())
             {
-                let l = n.to_lowercase();
-                out.push((n, l.ends_with(".esm") || l.ends_with(".esl")));
+                let master = loads_as_master(&n);
+                out.push((n, master));
             }
         }
     }
@@ -505,9 +521,13 @@ fn compute_preview(
         ),
     );
 
-    let needs_plugins = ops
-        .iter()
-        .any(|o| matches!(o.part(), Part::Plugins | Part::Rules));
+    let installs = local_install::plan_all(&s, ops)?;
+    let new_plugins: Vec<&String> = installs.iter().flat_map(|i| &i.new_plugins).collect();
+
+    let needs_plugins = !new_plugins.is_empty()
+        || ops
+            .iter()
+            .any(|o| matches!(o.part(), Part::Plugins | Part::Rules));
     let mut plugin_diff = lists::ListDiff::default();
     let mut rules_added: Vec<LootRule> = Vec::new();
     let mut rules_removed: Vec<String> = Vec::new();
@@ -516,8 +536,14 @@ fn compute_preview(
         let a = analysis_of(&s, handle, opts)?;
         let base = plugin_order(&s)?;
         let mut known: HashSet<String> = base.iter().map(|o| o.entry.name.to_lowercase()).collect();
-        // Plugins of mods this set enables are not in the load order yet.
-        let extra = plugins_of_mods(&s, &mod_diff.enabled, &known);
+        // Plugins of mods this set enables or installs are not in the load order yet.
+        let mut extra = plugins_of_mods(&s, &mod_diff.enabled, &known);
+        extra.extend(
+            new_plugins
+                .iter()
+                .filter(|n| !known.contains(&n.to_lowercase()))
+                .map(|n| ((*n).clone(), loads_as_master(n))),
+        );
         let mut base = base;
         for (name, master) in &extra {
             known.insert(name.to_lowercase());
@@ -554,7 +580,7 @@ fn compute_preview(
         rules_added = rulesim.added;
         rules_removed = rulesim.removed;
 
-        if ops.iter().any(|o| o.part() == Part::Plugins) {
+        if !new_plugins.is_empty() || ops.iter().any(|o| o.part() == Part::Plugins) {
             // A LOOT sort sees the candidate rules.
             let preview_list = data_dir.join("loot-userlist.preview.yaml");
             let userlist = if ops.iter().any(|o| o.part() == Part::Rules) {
@@ -568,7 +594,8 @@ fn compute_preview(
             } else {
                 Some(striptease_analysis::userlist_path(&s.profile.instance))
             };
-            let sim = sim_plugins(&s, &a, &base, ops, userlist.as_deref(), opts);
+            let start = with_active(&base, &new_plugins);
+            let sim = sim_plugins(&s, &a, &start, ops, userlist.as_deref(), opts);
             let _ = fs::remove_file(&preview_list);
             let sim = sim?;
             warnings.extend(sim.warnings);
@@ -576,7 +603,7 @@ fn compute_preview(
                 loot_sorted = true;
                 if !extra.is_empty() {
                     warnings.push(
-                        "The LOOT preview leaves out plugins of mods this change set enables; applying sorts them too."
+                        "The LOOT preview leaves out plugins of mods this change set enables or installs; applying sorts them too."
                             .into(),
                     );
                 }
@@ -634,6 +661,8 @@ fn compute_preview(
             }));
         }
     }
+    warnings.extend(installs.iter().flat_map(|i| i.warnings.iter().cloned()));
+    let installs: Vec<&Value> = installs.iter().map(|i| &i.row).collect();
     let planned_labels = labels::plan(&s, ops)?;
     warnings.extend(labels::unchanged(&planned_labels));
     let label_rows = labels::preview(&s, &planned_labels);
@@ -644,6 +673,7 @@ fn compute_preview(
         + rules_added.len()
         + rules_removed.len()
         + updates.len()
+        + installs.len()
         + label_rows.len()
         + edits.len();
     let deactivates = !mod_diff.disabled.is_empty() || !plugin_diff.disabled.is_empty();
@@ -652,6 +682,7 @@ fn compute_preview(
         "plugins": plugin_diff,
         "rules": { "added": rules_added, "removed": rules_removed },
         "updates": updates,
+        "installs": installs,
         "labels": label_rows,
         "files": files::preview(&edits),
         "layoutChanges": modsim.changed_layouts,
@@ -757,7 +788,8 @@ fn check_contents(
     if ops.is_empty() {
         return Err(err("a change set needs at least one operation"));
     }
-    let parsed = parse_ops(ops)?;
+    let mut parsed = parse_ops(ops)?;
+    local_install::pin(&*session(handle)?, &mut parsed)?;
     Ok(Checked {
         title,
         preview: compute_preview(handle, &parsed, actor, opts)?,
@@ -1074,7 +1106,7 @@ fn same_entries(a: &[ModEntry], b: &[ModEntry]) -> bool {
             .all(|(x, y)| x.name == y.name && x.state == y.state)
 }
 
-/// Progress of the `updateMod` operations being installed (polled by the UI).
+/// Progress of the `updateMod` and `installFile` operations being installed (polled by the UI).
 static UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
 static UPDATE_DONE: AtomicU32 = AtomicU32::new(0);
 static UPDATE_TOTAL: AtomicU32 = AtomicU32::new(0);
@@ -1178,6 +1210,51 @@ struct Reverted {
     files_left: Vec<String>,
 }
 
+/// Installs the updates and local archives of the change set.
+fn install_ops(handle: u32, ops: &[Operation], done: &mut Done) -> napi::Result<()> {
+    let count = |part: Part| ops.iter().filter(|o| o.part() == part).count();
+    let downloads = if count(Part::Update) > 0 {
+        let s = session(handle)?;
+        crate::install::download_index(&s.profile.instance.downloads_dir)
+    } else {
+        HashMap::new()
+    };
+    let progress = UpdateProgress::start(count(Part::Update) + count(Part::Install));
+    for op in ops {
+        let (Operation::UpdateMod { mod_name, .. } | Operation::InstallFile { mod_name, .. }) = op
+        else {
+            continue;
+        };
+        if UPDATE_CANCEL.load(Ordering::Relaxed) {
+            return Err(err(CANCELLED));
+        }
+        progress.current(mod_name);
+        let r = if let Operation::UpdateMod {
+            mod_id, file_id, ..
+        } = op
+        {
+            let mut r = match downloads.get(&(*mod_id, *file_id)) {
+                Some(file) => {
+                    let mut r = crate::install::install_update(handle, mod_name, file)?;
+                    r["file"] = json!(file);
+                    r
+                }
+                None => json!({ "skipped": "the file is not in the downloads folder" }),
+            };
+            r["mod"] = json!(mod_name);
+            r["modId"] = json!(mod_id);
+            r["fileId"] = json!(file_id);
+            r
+        } else {
+            local_install::apply(handle, op)?
+        };
+        done.updates.push(r.clone());
+        local_install::finish(handle, op, &r)?;
+        progress.step();
+    }
+    Ok(())
+}
+
 /// Applies the operations to the session (see the module docs for the order).
 fn apply_ops(
     handle: u32,
@@ -1188,51 +1265,21 @@ fn apply_ops(
     snap: &Snapshot,
     done: &mut Done,
 ) -> napi::Result<()> {
-    // Updates first: the list operations and a LOOT sort then see the new files.
-    let downloads = if ops.iter().any(|o| o.part() == Part::Update) {
-        let s = session(handle)?;
-        crate::install::download_index(&s.profile.instance.downloads_dir)
-    } else {
-        HashMap::new()
-    };
-    let progress = UpdateProgress::start(ops.iter().filter(|o| o.part() == Part::Update).count());
-    for op in ops {
-        let Operation::UpdateMod {
-            mod_name,
-            mod_id,
-            file_id,
-            ..
-        } = op
-        else {
-            continue;
-        };
-        if UPDATE_CANCEL.load(Ordering::Relaxed) {
-            return Err(err(CANCELLED));
-        }
-        progress.current(mod_name);
-        let Some(file) = downloads.get(&(*mod_id, *file_id)).cloned() else {
-            done.updates.push(json!({
-                "mod": mod_name, "modId": mod_id, "fileId": file_id,
-                "skipped": "the file is not in the downloads folder",
-            }));
-            progress.step();
-            continue;
-        };
-        let mut r = crate::install::install_update(handle, mod_name, &file)?;
-        r["mod"] = json!(mod_name);
-        r["modId"] = json!(mod_id);
-        r["fileId"] = json!(file_id);
-        r["file"] = json!(file);
-        done.updates.push(r);
-        progress.step();
-    }
-    drop(progress);
+    // Installs first: the list operations and a LOOT sort then see the new files.
+    install_ops(handle, ops, done)?;
+    let new_plugins: Vec<String> = done
+        .updates
+        .iter()
+        .filter_map(|u| u["newPlugins"].as_array())
+        .flatten()
+        .filter_map(|p| p.as_str().map(str::to_string))
+        .collect();
     // Labels and files after the updates: an update rewrites a mod's folder.
     labels::apply(handle, ops, &mut done.labels)?;
     let st = store(&*session(handle)?);
     files::apply(handle, ops, &st, snap, &mut done.files)?;
     let mut mods_changed =
-        !done.files.is_empty() || done.updates.iter().any(|u| u.get("trashed").is_some());
+        !done.files.is_empty() || done.updates.iter().any(|u| u.get("files").is_some());
     if ops.iter().any(|o| o.part() == Part::Mods) {
         let first = session(handle)?;
         let shared = first.shared.clone();
@@ -1245,7 +1292,7 @@ fn apply_ops(
             mods_changed = true;
         }
     }
-    let has_plugin_ops = ops.iter().any(|o| o.part() == Part::Plugins);
+    let has_plugin_ops = !new_plugins.is_empty() || ops.iter().any(|o| o.part() == Part::Plugins);
     let mut analysis = None;
     if ops.iter().any(|o| o.part() == Part::Rules) {
         let s = session(handle)?;
@@ -1273,7 +1320,8 @@ fn apply_ops(
         let s = session(handle)?;
         let base = plugin_order(&s)?;
         let userlist = striptease_analysis::userlist_path(&s.profile.instance);
-        let sim = sim_plugins(&s, &a, &base, ops, Some(&userlist), opts)?;
+        let start = with_active(&base, &new_plugins.iter().collect::<Vec<_>>());
+        let sim = sim_plugins(&s, &a, &start, ops, Some(&userlist), opts)?;
         let changed = plugin_items(&base) != plugin_items(&sim.order);
         if changed {
             write_plugins(&s, &sim.order)?;

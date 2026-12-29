@@ -34,7 +34,7 @@ use striptease_installer::{
 };
 use striptease_knowledge::{ArchiveInfo, FomodChoice, Knowledge, json_file_name};
 
-use crate::edit::{EditResult, check_writable, commit, result};
+use crate::edit::{EditResult, check_writable, commit, result, trash_mods};
 use crate::shared::config_dir;
 use crate::{Job, Json, Session, analysis, err, session};
 
@@ -462,7 +462,7 @@ pub fn detect_download_kinds(handle: u32, files: Vec<String>) -> AsyncTask<Job<V
 
 /// Resolves a download: a bare file name lives in the downloads folder, anything else
 /// is a path (files dropped from outside).
-fn archive_path(s: &Session, file: &str) -> PathBuf {
+pub(crate) fn archive_path(s: &Session, file: &str) -> PathBuf {
     let p = Path::new(file);
     if p.is_absolute() {
         p.to_path_buf()
@@ -492,7 +492,7 @@ fn copy_to_downloads(dir: &Path, src: &Path, name: &str) -> std::io::Result<()> 
     fs::rename(&part, &dest)
 }
 
-fn in_downloads(s: &Session, p: &Path) -> bool {
+pub(crate) fn in_downloads(s: &Session, p: &Path) -> bool {
     p.parent()
         .is_some_and(|d| d == s.profile.instance.downloads_dir.as_path())
 }
@@ -877,6 +877,12 @@ pub struct InstallResult {
     pub trashed: Option<String>,
 }
 
+/// Whether the game loads a file of this name as a plugin.
+pub(crate) fn is_plugin_file(name: &str) -> bool {
+    let l = name.to_lowercase();
+    l.ends_with(".esp") || l.ends_with(".esm") || l.ends_with(".esl")
+}
+
 /// Plugin files at the top of a mod folder, sorted by name.
 fn mod_plugins(dir: &Path) -> Vec<String> {
     let mut out: Vec<String> = fs::read_dir(dir)
@@ -884,10 +890,7 @@ fn mod_plugins(dir: &Path) -> Vec<String> {
             it.flatten()
                 .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
                 .filter_map(|e| e.file_name().into_string().ok())
-                .filter(|n| {
-                    let l = n.to_lowercase();
-                    l.ends_with(".esp") || l.ends_with(".esm") || l.ends_with(".esl")
-                })
+                .filter(|n| is_plugin_file(n))
                 .collect()
         })
         .unwrap_or_default();
@@ -1791,9 +1794,42 @@ pub(crate) fn install_update(handle: u32, mod_name: &str, file: &str) -> napi::R
     }))
 }
 
+/// Installs an archive without choices as a new, enabled mod with the highest priority.
+/// Returns what undo needs.
+pub(crate) fn install_new(handle: u32, mod_name: &str, file: &str) -> napi::Result<Value> {
+    let first = session(handle)?;
+    let shared = first.shared.clone();
+    let _guard = shared.serialize_edits()?;
+    let s = session(handle)?;
+    let r = do_install(
+        handle,
+        &s,
+        InstallOptions {
+            file: file.to_string(),
+            name: mod_name.to_string(),
+            mode: "new".into(),
+            data_root: None,
+            game_folder: None,
+            packages: None,
+            wizard: None,
+            choices: None,
+            save_only: None,
+            target: None,
+            into: None,
+            enable: Some(true),
+        },
+    )?;
+    Ok(json!({
+        "mod": r.name,
+        "createdMod": true,
+        "files": r.files,
+        "plugins": r.plugins,
+    }))
+}
+
 /// Undoes installed updates (newest first): the current folder goes to the trash, the
-/// replaced one comes back, FOMOD record and installer copy are restored. Returns the
-/// mods that were restored.
+/// replaced one comes back, FOMOD record and installer copy are restored. Mods that were
+/// new go to the trash. Returns the mods that were restored.
 pub(crate) fn revert_updates(handle: u32, updates: &[Value]) -> napi::Result<Vec<String>> {
     let first = session(handle)?;
     let shared = first.shared.clone();
@@ -1804,7 +1840,12 @@ pub(crate) fn revert_updates(handle: u32, updates: &[Value]) -> napi::Result<Vec
     let data_dir = inst.data_dir();
     let mut kb = Knowledge::open(&data_dir).map_err(err)?;
     let mut restored = Vec::new();
+    let mut created = Vec::new();
     for u in updates.iter().rev() {
+        if u["createdMod"] == true {
+            created.extend(u["mod"].as_str().map(str::to_string));
+            continue;
+        }
         let (Some(name), Some(trashed)) = (u["mod"].as_str(), u["trashed"].as_str()) else {
             continue;
         };
@@ -1843,6 +1884,9 @@ pub(crate) fn revert_updates(handle: u32, updates: &[Value]) -> napi::Result<Vec
     if !restored.is_empty() {
         let names: Vec<&str> = restored.iter().map(String::as_str).collect();
         commit(handle, &s, s.profile.entries(), &names)?;
+    }
+    if !created.is_empty() {
+        trash_mods(handle, &*session(handle)?, &created)?;
     }
     Ok(restored)
 }

@@ -100,6 +100,29 @@
               <p class="muted small">The old mod folders go to the trash folder; undo puts them back.</p>
             </div>
           }
+          @if (p.installs?.length) {
+            <div>
+              <strong>Installs from a file</strong>
+              <ul class="plain small">
+                @for (i of p.installs; track i.mod) {
+                  <li>
+                    <span>{{ i.mod }}</span>
+                    <span class="muted">
+                      {{ i.newMod ? 'new mod' : 'replaces the installed version'
+                      }}{{ i.to ? ' · ' + (i.from ? i.from + ' ➔ ' : '') + i.to : ''
+                      }}{{ i.files === null ? '' : ' · ' + i.files + ' files' }} ·
+                      {{ size(i.size) }}
+                    </span>
+                    <div class="mono path">{{ i.path }}</div>
+                  </li>
+                }
+              </ul>
+              <p class="muted small">
+                Files from this computer, not checked by Nexus. Approve only what you know. Undo puts a replaced version back and moves a
+                new mod to the trash folder.
+              </p>
+            </div>
+          }
           @if (p.labels?.length) {
             <div>
               <strong>Categories and tags</strong>
@@ -241,7 +264,7 @@
                   } @else if (u.skipped) {
                     {{ u.skipped }}
                   } @else {
-                    updated{{ u.files ? ' · ' + u.files + ' files' : '' }}
+                    {{ u.createdMod ? 'installed' : 'updated' }}{{ u.files ? ' · ' + u.files + ' files' : '' }}
                   }
                 </span>
               }

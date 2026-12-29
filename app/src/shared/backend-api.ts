@@ -1181,7 +1181,18 @@ export type ChangeOp =
       saveTo?: string;
       reason: string;
     }
-  | { op: 'updateMod'; mod: string; modId: number; fileId: number; version?: string; risk?: UpdateRisk; reason?: string };
+  | { op: 'updateMod'; mod: string; modId: number; fileId: number; version?: string; risk?: UpdateRisk; reason?: string }
+  | {
+      op: 'installFile';
+      /** Mod to install over, or the name of a new one. */
+      mod: string;
+      /** Full path of the archive, or the name of a file in the downloads folder. */
+      file: string;
+      /** What the archive contained when it was proposed; anything else is not installed. */
+      sha256?: string;
+      version?: string;
+      reason: string;
+    };
 
 /** A row of the new list near a moved entry. */
 export interface ListRow {
@@ -1239,6 +1250,8 @@ export interface ChangePreview {
   lootSorted: boolean;
   /** `updateMod` operations: what gets installed (`downloaded` = archive already there). */
   updates?: PreviewUpdate[];
+  /** `installFile` operations: archives from this computer. */
+  installs?: PreviewInstall[];
   /** `labelMods` operations: categories and tags each mod gets (only changed mods). */
   labels?: PreviewLabel[];
   /** `editFile` operations: the files and what changes in them. */
@@ -1318,10 +1331,30 @@ export interface PreviewUpdate {
   enabled: boolean;
 }
 
+export interface PreviewInstall {
+  mod: string;
+  /** The mod does not exist yet. */
+  newMod: boolean;
+  path: string;
+  size: number;
+  /** Number of files; null when an installer decides. */
+  files: number | null;
+  from: string | null;
+  to: string | null;
+  enabled: boolean;
+  /** Plugins the mod did not have; they are activated. */
+  newPlugins: string[];
+  reason: string;
+}
+
+/** An installed update, or an archive installed by `installFile` (without Nexus ids). */
 export interface AppliedUpdate {
   mod: string;
-  modId: number;
-  fileId: number;
+  modId?: number;
+  fileId?: number;
+  /** The install made this mod (undo moves it to the trash folder). */
+  createdMod?: boolean;
+  newPlugins?: string[];
   file?: string;
   /** Installer choices were needed; nothing was installed for this mod. */
   needsChoices?: string;
@@ -1673,7 +1706,7 @@ export type BackendApi = {
   nexusSetDownloadOptions(cdn: string, parallel: number): void;
   nexusCheckUpdates(handle: number, force: boolean): Promise<UpdateCheckResult>;
   nexusCheckProgress(): { running: boolean; done: number; total: number };
-  /** Installing the `updateMod` operations of the change set being applied. */
+  /** Installing the `updateMod` and `installFile` operations of the change set being applied. */
   updateApplyProgress(): { running: boolean; done: number; total: number; current: string };
   nexusUpdates(handle: number, all: boolean): Promise<{ game: string; mods: ModUpdate[] }>;
   nexusIgnoreUpdate(handle: number, indices: number[], ignore: boolean): Promise<number>;

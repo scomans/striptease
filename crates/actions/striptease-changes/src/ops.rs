@@ -199,6 +199,22 @@ pub enum Operation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// Installs an archive from this computer, e.g. a plugin built from source: over the
+    /// mod if it exists (the old folder goes to the trash), else as a new, enabled mod.
+    InstallFile {
+        #[serde(rename = "mod")]
+        mod_name: String,
+        /// Full path, or the name of a file in the downloads folder.
+        file: String,
+        /// Contents the preview was made from. Set when the change set is stored, so that
+        /// only the file the user approved is installed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
+        /// Version written to the mod; without it the mod keeps the one it has.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+        reason: String,
+    },
 }
 
 /// The part of the profile an [`Operation`] changes; applying a change set handles each
@@ -217,6 +233,8 @@ pub enum Part {
     Files,
     /// Downloads and installs a mod update.
     Update,
+    /// Installs an archive that is already on this computer.
+    Install,
 }
 
 impl Operation {
@@ -231,7 +249,8 @@ impl Operation {
             | Operation::UpdateMod { reason, .. } => reason.as_deref(),
             Operation::AddLootRule { reason, .. }
             | Operation::LabelMods { reason, .. }
-            | Operation::EditFile { reason, .. } => Some(reason),
+            | Operation::EditFile { reason, .. }
+            | Operation::InstallFile { reason, .. } => Some(reason),
         }
     }
 
@@ -246,6 +265,7 @@ impl Operation {
             Operation::LabelMods { .. } => Part::Labels,
             Operation::EditFile { .. } => Part::Files,
             Operation::UpdateMod { .. } => Part::Update,
+            Operation::InstallFile { .. } => Part::Install,
         }
     }
 
@@ -328,6 +348,10 @@ impl Operation {
                 Some(v) => format!("Update {mod_name} to {v}"),
                 None => format!("Update {mod_name} (file {file_id})"),
             },
+            Operation::InstallFile { mod_name, file, .. } => {
+                let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+                format!("Install {mod_name} from {name}")
+            }
         }
     }
 
@@ -426,6 +450,30 @@ impl Operation {
                     return Err(ChangeError::Invalid(format!(
                         "updateMod for {mod_name}: risk must be low, medium or high"
                     )));
+                }
+                Ok(())
+            }
+            Operation::InstallFile {
+                mod_name,
+                file,
+                reason,
+                ..
+            } => {
+                let bad = |msg: &str| {
+                    Err(ChangeError::Invalid(format!(
+                        "installFile for {mod_name}: {msg}"
+                    )))
+                };
+                if mod_name.trim().is_empty() || file.trim().is_empty() {
+                    return bad("mod and file are required");
+                }
+                if reason.trim().is_empty() {
+                    return bad("a reason is required");
+                }
+                if file.contains(['/', '\\']) && !std::path::Path::new(file).is_absolute() {
+                    return bad(
+                        "give the full path of the file, or only the name of one in the downloads folder",
+                    );
                 }
                 Ok(())
             }
@@ -600,5 +648,25 @@ mod tests {
         )
         .unwrap();
         assert!(bad.check().is_err());
+    }
+
+    #[test]
+    fn install_file_needs_a_clear_path() {
+        let op = |file: &str, reason: &str| Operation::InstallFile {
+            mod_name: "My Plugin".into(),
+            file: file.into(),
+            sha256: None,
+            version: None,
+            reason: reason.into(),
+        };
+        let full = std::env::temp_dir().join("MyPlugin.zip");
+        let good = op(&full.to_string_lossy(), "built from source");
+        good.check().unwrap();
+        assert_eq!(good.part(), Part::Install);
+        assert_eq!(good.summary(), "Install My Plugin from MyPlugin.zip");
+        op("MyPlugin.zip", "x").check().unwrap();
+        assert!(op("build/MyPlugin.zip", "x").check().is_err());
+        assert!(op("../MyPlugin.zip", "x").check().is_err());
+        assert!(op("MyPlugin.zip", " ").check().is_err());
     }
 }

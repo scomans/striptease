@@ -180,6 +180,9 @@ p {
   border-radius: var(--st-radius);
   background: color-mix(in srgb, var(--st-color-warning) 18%, transparent);
 }
+.path {
+  overflow-wrap: anywhere;
+}
 .plain {
   margin: 0;
   padding-left: 18px;

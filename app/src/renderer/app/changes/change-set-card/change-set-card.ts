@@ -9,6 +9,7 @@ import { ListDiffView } from '../list-diff-view/list-diff-view';
 import { Installer } from '../../downloads/installer';
 import { InstallerSuggestions } from '../../downloads/installer-suggestions';
 import { LeftUpdates, leftUpdates } from '../left-updates';
+import { formatSize } from '../../shell/format';
 import { Workspace } from '../../shell/workspace';
 
 export type ChangeAction = 'apply' | 'reject' | 'undo' | 'refresh';
@@ -71,6 +72,7 @@ export class ChangeSetCard {
   readonly who = (actor: string | null) => (actor === 'ai' ? 'AI' : actor);
   readonly summary = opSummary;
   readonly when = when;
+  readonly size = formatSize;
 
   readonly left = inject(LeftUpdates);
   readonly ws = inject(Workspace);
