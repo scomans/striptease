@@ -905,6 +905,15 @@ export class ModListPage implements AfterViewInit, MeasuredList {
     await this.trpcClient.openExternal.mutate(`https://www.nexusmods.com/skyrimspecialedition/mods/${modId}`);
   }
 
+  async openFolder(row: ModRow) {
+    try {
+      const dir = await (await this.api()).modFolderPath(this.session().handle, row.index);
+      await this.trpcClient.openFolder.mutate(dir);
+    } catch (e) {
+      this.ws.editError.set((e as Error).message);
+    }
+  }
+
   async reinstall(row: Pick<ModRow, 'index' | 'name'>) {
     const r = await this.installer.reinstall(row);
     if (!r) return;
@@ -973,6 +982,10 @@ export class ModListPage implements AfterViewInit, MeasuredList {
       e('enable', `Enable${many}`, () => this.setEnabled(m.indices, true), { disabled: ro }),
       e('disable', `Disable${many}`, () => this.setEnabled(m.indices, false), { disabled: ro }),
       e('info', 'Information…', () => this.openInfo(row), { kbd: k('info'), hidden: row.separator || n !== 1 }),
+      e('folder', 'Open folder', () => this.openFolder(row), {
+        hidden: !mod || n !== 1,
+        title: "Show the mod's unpacked files in the file manager",
+      }),
       e('categories', `Categories…${many}`, () => this.openCategories(m.indices), { disabled: ro, hidden: !mod && n === 1 }),
       e(
         'configMod',

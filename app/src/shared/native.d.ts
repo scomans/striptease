@@ -759,6 +759,9 @@ export declare function modFiles(handle: number, index: number, filter: string, 
 /** Number of mods per flag bit (index = bit position). */
 export declare function modFlagCounts(handle: number): Array<number>
 
+/** Absolute path of a mod's folder (to show it in the file manager). */
+export declare function modFolderPath(handle: number, index: number): string
+
 /**
  * Data for the hover card of a mod: size, textures by resolution (from the DDS
  * headers), plugins with ESM/ESL flags, BSAs and conflicts. Cached per mod until its

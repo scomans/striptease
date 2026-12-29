@@ -1777,6 +1777,7 @@ export type BackendApi = {
     offset: number,
     limit: number,
   ): Promise<N.ModFilePage>;
+  modFolderPath(handle: number, index: number): string;
   modFilePath(handle: number, index: number, path: string): string;
   modFilePreview(handle: number, index: number, path: string, maxDim: number): Promise<N.FilePreview>;
   writeModFile(handle: number, index: number, path: string, text: string): Promise<void>;

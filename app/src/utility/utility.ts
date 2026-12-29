@@ -365,6 +365,7 @@ const api: BackendApi = {
   archiveFiles: (h, name, filter, limit) => native.archiveFiles(h, name, filter, limit),
   dataPreview: (h, path, origin, maxDim) => native.dataPreview(h, path, origin, maxDim),
   modFiles: (h, i, filter, exts, hidden, offset, limit) => native.modFiles(h, i, filter, exts, hidden, offset, limit),
+  modFolderPath: (h, i) => native.modFolderPath(h, i),
   modFilePath: (h, i, path) => native.modFilePath(h, i, path),
   modFilePreview: (h, i, path, maxDim) => native.modFilePreview(h, i, path, maxDim),
   writeModFile: (h, i, path, text) => native.writeModFile(h, i, path, text),

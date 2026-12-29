@@ -10,6 +10,7 @@ export const MOD_MENU: MenuCatalog = {
     { id: 'enable', label: 'Enable', group: 'state' },
     { id: 'disable', label: 'Disable', group: 'state' },
     { id: 'info', label: 'Information…', group: 'info' },
+    { id: 'folder', label: 'Open folder', group: 'info' },
     { id: 'categories', label: 'Categories…', group: 'info' },
     { id: 'configMod', label: 'Mark as config mod / remove mark', group: 'info' },
     { id: 'move', label: 'Move to…', group: 'move' },

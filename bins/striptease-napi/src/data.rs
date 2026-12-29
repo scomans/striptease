@@ -1319,6 +1319,14 @@ pub fn mod_files(
     })
 }
 
+/// Absolute path of a mod's folder (to show it in the file manager).
+#[napi(catch_unwind)]
+pub fn mod_folder_path(handle: u32, index: u32) -> napi::Result<String> {
+    let s = session(handle)?;
+    let (dir, _) = mod_dir(&s, index)?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
 /// Absolute path of a file inside a mod (to open it in another program).
 #[napi(catch_unwind)]
 pub fn mod_file_path(handle: u32, index: u32, path: String) -> napi::Result<String> {
