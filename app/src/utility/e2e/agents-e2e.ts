@@ -28,7 +28,7 @@ const bin = join(root, 'bin');
 const bridge = '/opt/bridge';
 
 /** Hash of Claude Code's project files; update it when a task or the rules change on purpose. */
-const CLAUDE_FILES_SHA = 'b9eeee36e3a271461e18c5db2f6fbf50449ffc8467fa6613daec88e7aa0d86c7';
+const CLAUDE_FILES_SHA = 'd9c5df33f799c6868ae66d6e046d9d9f59f0e98a80d8f0dce9f979f9494855c2';
 
 function instance(name: string): string {
   const dir = join(root, name);
