@@ -1,0 +1,119 @@
+@let d = details();
+<div class="grid">
+  <section class="card about">
+    <label>
+      <h3>
+        Summary
+        @if (d.summary?.by === 'ai') {
+          <span class="st-ai small muted" title="Written by the AI CLI; edit it to make it yours">AI</span>
+        }
+      </h3>
+      <textarea
+        class="st-input"
+        maxlength="400"
+        placeholder="What is this mod for?"
+        [value]="d.summary?.text ?? ''"
+        (change)="saveSummary($any($event.target).value)"
+      ></textarea>
+    </label>
+    @if (d.summary && d.summary.forVersion !== d.meta.version) {
+      <p class="muted small">Written for version {{ d.summary.forVersion || 'unknown' }}; the mod has been updated since.</p>
+    }
+    <label>
+      <h3>Notes</h3>
+      <textarea class="st-input" placeholder="Your own notes" [value]="d.notes" (change)="saveNotes($any($event.target).value)"></textarea>
+    </label>
+    <label>
+      <h3>Tags</h3>
+      <input class="st-input" placeholder="comma separated" [value]="d.tags.join(', ')" (change)="saveTags($any($event.target).value)" />
+    </label>
+    <div>
+      <h3>Categories</h3>
+      <div class="chips categories">
+        @for (c of categoryNames(); track c) {
+          <span class="chip">{{ c }}</span>
+        } @empty {
+          <span class="muted small">none</span>
+        }
+        <button class="st-button ghost" [disabled]="readOnly()" (click)="editCategories.emit(d.index)">Edit…</button>
+      </div>
+    </div>
+    @if (d.meta.mo2Notes) {
+      <div>
+        <h3>MO2 notes</h3>
+        <p class="small mo2-notes">{{ d.meta.mo2Notes }}</p>
+      </div>
+    }
+  </section>
+
+  <div class="column">
+    <section class="card">
+      <h3>
+        Plugins
+        @if (findings(); as f) {
+          <span class="muted">{{ f.length }}</span>
+        }
+      </h3>
+      @for (f of findings() ?? []; track f.kind + f.name) {
+        <div [class]="'finding ' + f.tone">
+          <div class="finding-head">
+            <strong class="ellipsis" [title]="f.name">{{ f.name }}</strong>
+            <span class="muted small">{{ f.kind }}</span>
+          </div>
+          @for (n of f.notes; track $index) {
+            <div [class]="'small note ' + n.tone">{{ n.text }}</div>
+          }
+        </div>
+      } @empty {
+        <p class="muted">{{ findings() ? 'No plugins or SKSE plugins.' : 'Shown after the analysis.' }}</p>
+      }
+    </section>
+    @if (d.findings; as f) {
+      <section class="card">
+        <h3>
+          Requires <span class="muted">{{ f.requires.length }}</span>
+        </h3>
+        <div class="chips">
+          @for (r of f.requires; track r) {
+            <span class="chip" [title]="r">{{ r }}</span>
+          } @empty {
+            <span class="muted">Nothing.</span>
+          }
+        </div>
+        <h3>
+          Required by <span class="muted">{{ f.requiredBy.length }}</span>
+        </h3>
+        <div class="chips">
+          @for (r of f.requiredBy; track r) {
+            <span class="chip" [title]="r">{{ r }}</span>
+          } @empty {
+            <span class="muted">Nothing.</span>
+          }
+        </div>
+      </section>
+    }
+  </div>
+
+  <div class="column">
+    @for (p of partners(); track p.title) {
+      <section class="card">
+        <h3>
+          <span [class]="'st-icon ' + p.icon" [style.--icon]="'var(--st-icon-' + p.icon + ')'"></span>
+          {{ p.title }} <span class="muted">{{ p.mods.length }}</span>
+        </h3>
+        @if (p.mods.length) {
+          <div class="partners">
+            @for (m of p.mods; track m.name) {
+              <button class="partner" title="Show this mod in the mod list" (click)="showMod.emit(m.name)">
+                <span class="ellipsis">{{ m.name }}</span>
+                <span class="muted small">{{ m.files.toLocaleString() }} {{ m.files === 1 ? 'file' : 'files' }}</span>
+              </button>
+            }
+          </div>
+        } @else {
+          <p class="muted">{{ p.none }}</p>
+        }
+      </section>
+    }
+  </div>
+</div>

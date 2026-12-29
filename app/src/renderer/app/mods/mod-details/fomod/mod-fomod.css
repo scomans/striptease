@@ -1,0 +1,27 @@
+.head {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.what {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.warn {
+  color: var(--st-color-warning);
+}
+dl {
+  display: grid;
+  grid-template-columns: minmax(120px, 30%) minmax(0, 1fr);
+  gap: var(--st-space-2) var(--st-space-3);
+  margin: 0;
+}
+dt {
+  color: var(--st-color-fg-muted);
+}
+dd {
+  margin: 0;
+}
+.chip {
+  white-space: normal;
+}

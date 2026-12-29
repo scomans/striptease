@@ -1,0 +1,97 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  align-items: start;
+  gap: var(--st-space-3);
+}
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-3);
+  min-width: 0;
+}
+.about {
+  gap: var(--st-space-3);
+}
+.about label {
+  display: block;
+}
+.about h3 {
+  margin-bottom: var(--st-space-1);
+}
+.about .st-input {
+  width: 100%;
+}
+/* As high as the text, so an empty field does not take half the page. */
+textarea.st-input {
+  field-sizing: content;
+  min-height: 3.8em;
+  max-height: 22em;
+  resize: vertical;
+}
+.categories {
+  align-items: center;
+}
+.mo2-notes {
+  white-space: pre-wrap;
+}
+.finding {
+  padding: var(--st-space-1) var(--st-space-2);
+  border-left: 3px solid var(--tone);
+  border-radius: var(--st-radius);
+  background: var(--st-color-surface);
+}
+.finding-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--st-space-2);
+}
+.finding-head .muted {
+  flex: none;
+}
+.ok {
+  --tone: var(--st-color-success);
+}
+.warn {
+  --tone: var(--st-color-warning);
+}
+.bad {
+  --tone: var(--st-color-danger);
+}
+.note {
+  overflow-wrap: anywhere;
+}
+.note.ok {
+  color: var(--st-color-fg-muted);
+}
+.note.warn,
+.note.bad {
+  color: var(--tone);
+}
+.partners {
+  max-height: 260px;
+  margin: 0 calc(-1 * var(--st-space-2));
+  overflow: auto;
+}
+.partner {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--st-space-2);
+  width: 100%;
+  padding: 3px var(--st-space-2);
+  border: none;
+  border-radius: var(--st-radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.partner:hover {
+  background: var(--st-color-row-hover);
+}
+.partner .muted {
+  flex: none;
+}

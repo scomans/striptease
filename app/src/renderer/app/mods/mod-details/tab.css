@@ -1,0 +1,75 @@
+/* What the tabs of the mod information share. */
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-3);
+  min-height: 0;
+}
+.small {
+  font-size: var(--st-font-size-small);
+}
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--st-space-1) var(--st-space-2);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-2);
+  min-width: 0;
+  padding: var(--st-space-3);
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius-large);
+  background: var(--st-color-bg);
+}
+.card h3 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--st-space-2);
+  font-size: var(--st-font-size);
+}
+.card h3 .muted {
+  font-weight: normal;
+}
+.empty {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  align-content: center;
+  gap: var(--st-space-1);
+  padding: var(--st-space-4);
+  color: var(--st-color-fg-muted);
+  text-align: center;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--st-space-1);
+}
+.chip {
+  max-width: 100%;
+  padding: 1px 8px;
+  overflow: hidden;
+  border-radius: 9px;
+  background: var(--st-color-surface-2);
+  font-size: var(--st-font-size-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.win {
+  color: var(--st-color-conflict-win);
+}
+.lose {
+  color: var(--st-color-conflict-lose);
+}
+p {
+  margin: 0;
+}

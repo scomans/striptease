@@ -1,0 +1,51 @@
+<div class="bar">
+  <div class="segments" role="group" aria-label="Which conflicts">
+    @for (k of kinds(); track k.id) {
+      <button [class.active]="kind() === k.id" [attr.aria-pressed]="kind() === k.id" (click)="kind.set(k.id)">
+        {{ k.label }} <span class="muted">{{ k.count.toLocaleString() }}</span>
+      </button>
+    }
+  </div>
+  <input class="st-input" placeholder="Filter path" (input)="setFilter($any($event.target).value)" />
+  @if (filter()) {
+    <span class="muted">{{ cache.count().toLocaleString() }} matches</span>
+  }
+</div>
+<div class="table">
+  <div class="cols head">
+    <span></span>
+    <span>File</span>
+    <span>The game loads it from</span>
+    <span>Also in</span>
+  </div>
+  @if (cache.count()) {
+    <st-virtual-list class="list" [count]="cache.count()" [rowHeight]="themes.rowHeight()" (rangeChange)="cache.load($event)">
+      <ng-template let-i>
+        @let f = cache.rows()[i];
+        @if (f) {
+          <div class="cols">
+            @if (f.wins) {
+              <span title="This mod wins"><span class="st-icon win" style="--icon: var(--st-icon-win)"></span></span>
+            } @else {
+              <span title="This mod loses"><span class="st-icon lose" style="--icon: var(--st-icon-lose)"></span></span>
+            }
+            <span class="path" [title]="f.path"
+              ><span class="muted dir">{{ dir(f.path) }}</span
+              ><span class="file">{{ name(f.path) }}</span></span
+            >
+            <span [title]="f.winner">
+              @if (f.wins) {
+                <span class="win">this mod</span>
+              } @else {
+                <button class="link" title="Show this mod in the mod list" (click)="showMod.emit(f.winner)">{{ f.winner }}</button>
+              }
+            </span>
+            <span class="muted" [title]="others(f)">{{ others(f) }}</span>
+          </div>
+        }
+      </ng-template>
+    </st-virtual-list>
+  } @else if (loaded()) {
+    <div class="empty">{{ filter() ? 'No file matches the filter.' : 'No conflicts.' }}</div>
+  }
+</div>

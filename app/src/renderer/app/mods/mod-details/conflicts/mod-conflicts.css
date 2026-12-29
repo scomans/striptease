@@ -1,0 +1,83 @@
+.bar .st-input {
+  width: 260px;
+}
+.segments {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+}
+.segments button {
+  height: 26px;
+  padding: 0 var(--st-space-3);
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.segments button + button {
+  border-left: 1px solid var(--st-color-border);
+}
+.segments button:hover {
+  background: var(--st-color-row-hover);
+}
+.segments button.active {
+  background: var(--st-color-selection);
+}
+.table {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+  background: var(--st-color-bg);
+}
+.list {
+  flex: 1;
+}
+.cols {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  height: 100%;
+}
+.cols > span {
+  overflow: hidden;
+  padding: 0 var(--st-space-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.head {
+  height: auto;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--st-color-border);
+  color: var(--st-color-fg-muted);
+  font-size: var(--st-font-size-small);
+}
+/* A narrow column cuts the folder, not the file name. */
+.cols > .path {
+  display: flex;
+}
+.dir {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.link {
+  all: unset;
+  cursor: pointer;
+}
+.link:hover,
+.link:focus-visible {
+  color: var(--st-color-accent-hover);
+  text-decoration: underline;
+}

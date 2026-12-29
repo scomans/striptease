@@ -8,6 +8,7 @@
     (annotated)="annotated = true"
     (reinstall)="ref.close({ action: 'reinstall', index: $event })"
     (reconstruct)="ref.close({ action: 'reconstruct', index: $event })"
+    (showMod)="showMod($event)"
     (editCategories)="ref.close({ action: 'categories', index: $event })"
   />
 </div>

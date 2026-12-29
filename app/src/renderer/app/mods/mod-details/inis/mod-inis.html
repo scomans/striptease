@@ -1,0 +1,57 @@
+@if (files()?.length === 0) {
+  <div class="empty">This mod has no INI or text files.</div>
+} @else {
+  <div class="split">
+    <nav class="files" aria-label="Files">
+      <input class="st-input" placeholder="Filter files" (input)="filter.set($any($event.target).value)" />
+      <div class="scroll">
+        @for (f of shown(); track f.path) {
+          <button class="file" [class.active]="open()?.path === f.path" [title]="f.path" (click)="show(f.path)">
+            <span class="ellipsis"
+              >{{ name(f.path) }}
+              @if (dirty() && open()?.path === f.path) {
+                <span class="changed" title="Not saved">●</span>
+              }
+            </span>
+            @if (dir(f.path); as d) {
+              <span class="ellipsis small muted">{{ d }}</span>
+            }
+          </button>
+        }
+      </div>
+    </nav>
+    @if (open(); as o) {
+      <section class="editor">
+        <div class="bar">
+          <strong class="ellipsis title" [title]="o.path">{{ name(o.path) }}</strong>
+          @if (dirty()) {
+            <span class="changed small">not saved</span>
+          }
+          <span class="st-spacer"></span>
+          <button class="st-button ghost" (click)="openExternal(o.path)">Open in editor</button>
+          <button class="st-button" [disabled]="!dirty()" (click)="revert()">Revert</button>
+          <button class="st-button primary" title="Ctrl+S" [disabled]="readOnly() || !dirty() || o.truncated" (click)="save()">Save</button>
+        </div>
+        @if (o.truncated) {
+          <p class="muted small">The file is too large to edit here.</p>
+        }
+        <div class="code">
+          <pre class="lines" aria-hidden="true">{{ lines() }}</pre>
+          <div class="text">
+            <pre #backdrop aria-hidden="true"></pre>
+            <textarea
+              spellcheck="false"
+              wrap="off"
+              [attr.aria-label]="o.path"
+              [readOnly]="readOnly() || o.truncated"
+              [value]="o.text"
+              (input)="edit($any($event.target).value)"
+              (keydown.control.s)="save($event)"
+              (keydown.meta.s)="save($event)"
+            ></textarea>
+          </div>
+        </div>
+      </section>
+    }
+  </div>
+}

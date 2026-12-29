@@ -1,0 +1,69 @@
+@let d = details();
+<div class="grid">
+  <section class="card">
+    <h3>Version</h3>
+    <div class="versions">
+      <label
+        ><span class="muted small">Installed</span>
+        <input
+          #ver
+          class="st-input"
+          placeholder="unknown"
+          title="Correct it here if the mod shows an update although it is up to date"
+          [disabled]="readOnly()"
+          [value]="d.meta.version"
+          (change)="saveVersion(ver)"
+        />
+      </label>
+      <div>
+        <span class="muted small">Newest on Nexus</span>
+        <strong class="newest" [class.update]="updateAvailable()">{{ d.meta.newestVersion || 'unknown' }}</strong>
+      </div>
+    </div>
+    @if (updateAvailable()) {
+      <p class="update small">An update is available: see the Updates page.</p>
+    } @else if (d.meta.newestVersion) {
+      <p class="muted small">Up to date.</p>
+    }
+  </section>
+  <section class="card">
+    <h3>Page</h3>
+    @if (nexusUrl(); as url) {
+      <p class="muted small url">{{ url }}</p>
+      <div class="bar">
+        <button class="st-button primary" (click)="openUrl(url)">Open on Nexus</button>
+        @if (d.meta.nexusId) {
+          <st-endorse [modId]="d.meta.nexusId" [name]="d.name" />
+        }
+      </div>
+    } @else {
+      <p class="muted">This mod is not linked to a Nexus page.</p>
+    }
+    <label class="source"
+      ><span class="muted small">Source page, for mods from elsewhere</span>
+      <span class="bar">
+        <input
+          class="st-input"
+          placeholder="https://…"
+          [disabled]="readOnly()"
+          [value]="sourceUrl()"
+          (change)="saveSourceUrl($any($event.target).value)"
+        />
+        @if (sourceUrl(); as url) {
+          <button class="st-button" (click)="openUrl(url)">Open</button>
+        }
+      </span>
+    </label>
+  </section>
+  @if (facts().length) {
+    <section class="card wide">
+      <h3>Origin</h3>
+      <dl>
+        @for (f of facts(); track f.label) {
+          <dt>{{ f.label }}</dt>
+          <dd>{{ f.value }}</dd>
+        }
+      </dl>
+    </section>
+  }
+</div>

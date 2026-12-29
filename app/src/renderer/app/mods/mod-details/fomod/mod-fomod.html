@@ -1,0 +1,48 @@
+@if (info(); as f) {
+  <section class="card head">
+    <div class="what">
+      <h3>
+        {{ f.record?.module || 'FOMOD installer' }} <span class="muted">{{ f.record?.version }}</span>
+      </h3>
+      <p class="muted small">{{ facts(f).join(' · ') }}</p>
+      @if (!f.archiveExists) {
+        <p class="warn small">
+          {{ f.archive ? 'The download ' + f.archive + ' is not in the downloads folder.' : 'The download is unknown.' }}
+        </p>
+      }
+    </div>
+    <button
+      class="st-button"
+      title="Work out the choices from the download and the installed files"
+      [disabled]="!f.archiveExists"
+      (click)="reconstruct.emit()"
+    >
+      Reconstruct
+    </button>
+    <button class="st-button" [disabled]="!f.archiveExists" [title]="f.archive ?? ''" (click)="reinstall.emit()">Reinstall…</button>
+  </section>
+  @if (f.record; as r) {
+    @for (st of r.steps; track $index) {
+      <section class="card">
+        <h3>{{ st.name || 'Step ' + ($index + 1) }}</h3>
+        <dl>
+          @for (g of st.groups; track $index) {
+            <dt>{{ g.name }}</dt>
+            <dd class="chips">
+              @for (c of g.chosen; track $index) {
+                <span class="chip">{{ c }}</span>
+              } @empty {
+                <span class="muted">nothing chosen</span>
+              }
+            </dd>
+          }
+        </dl>
+      </section>
+    } @empty {
+      <div class="empty">No choices recorded.</div>
+    }
+    @if (r.uncertain.length) {
+      <p class="muted small">Undecided (no visible effect): {{ r.uncertain.join('; ') }}</p>
+    }
+  }
+}

@@ -19,13 +19,17 @@ export class Dialogs {
     return firstValueFrom(ref.closed);
   }
 
-  /** Opens a component as a modal dialog and resolves with its result. */
-  open<R, D = unknown>(component: new (...args: never[]) => unknown, data?: D): Promise<R | undefined> {
+  /**
+   * Opens a component as a modal dialog and resolves with its result. The focus goes to the
+   * first control, or to the element `focus` (a CSS selector) names.
+   */
+  open<R, D = unknown>(component: new (...args: never[]) => unknown, data?: D, focus = 'first-tabbable'): Promise<R | undefined> {
     const ref = this.dialog.open<R, D>(component as never, {
       data,
       hasBackdrop: true,
       backdropClass: 'cdk-overlay-dark-backdrop',
       disableClose: true,
+      autoFocus: focus,
     });
     // Escape and a click on the backdrop close it, but not Escape in the terminal, which
     // stays usable below dialogs (AI CLIs take Escape to interrupt).

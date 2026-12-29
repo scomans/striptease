@@ -1,0 +1,34 @@
+@if (total() === 0) {
+  <div class="empty">This mod has no images or loose textures.</div>
+} @else {
+  <div class="split">
+    <div class="scroll">
+      <div class="thumbs">
+        @for (t of thumbs(); track t.path) {
+          <button class="thumb" [class.active]="selected() === t.path" [title]="t.path" (click)="show(t.path)">
+            <span class="frame">
+              @if (t.url) {
+                <img [src]="t.url" [alt]="t.path" />
+              } @else {
+                <span class="muted small">{{ t.broken ? 'no preview' : '…' }}</span>
+              }
+            </span>
+            <span class="ellipsis small">{{ name(t.path) }}</span>
+          </button>
+        }
+      </div>
+      @if (thumbs().length < (total() ?? 0)) {
+        <button class="st-button more" (click)="more()">Show more ({{ (total()! - thumbs().length).toLocaleString() }} left)</button>
+      }
+    </div>
+    @if (preview(); as p) {
+      <aside class="card side">
+        <button class="st-button ghost close" title="Close the preview" aria-label="Close the preview" (click)="close()">✕</button>
+        @defer {
+          <st-file-preview [preview]="p" />
+        }
+        <p class="muted small path">{{ selected() }}</p>
+      </aside>
+    }
+  </div>
+}

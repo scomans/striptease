@@ -1171,7 +1171,11 @@ export class ModListPage implements AfterViewInit, MeasuredList {
   async openInfo(row: ModRow, tab?: DetailsTab) {
     if (row.separator) return;
     const { ModInfoDialog } = await import('../mod-info-dialog/mod-info-dialog');
-    const r = await this.dialogs.open<ModInfoResult, ModInfoData>(ModInfoDialog, { handle: this.session().handle, row, tab });
+    const r = await this.dialogs.open<ModInfoResult, ModInfoData>(
+      ModInfoDialog,
+      { handle: this.session().handle, row, tab },
+      '.tab.active',
+    );
     if (!r) return;
     if (r.action === 'annotated') await this.afterAnnotationChange();
     else if (r.action === 'reinstall') await this.reinstall({ index: r.index, name: row.name });

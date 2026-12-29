@@ -1,0 +1,85 @@
+<div class="bar">
+  <input class="st-input" placeholder="Filter files" (input)="setFilter($any($event.target).value)" #text />
+  <label class="check">
+    <input type="checkbox" [checked]="showHidden()" (change)="setShowHidden($any($event.target).checked)" /> Show hidden files
+  </label>
+  <button class="st-button" title="Collapse every folder" (click)="text.value = ''; collapseAll()">Collapse all</button>
+  @if (page(); as p) {
+    <span class="muted">{{ p.total.toLocaleString() }} files{{ p.hidden ? ' · ' + p.hidden.toLocaleString() + ' hidden' : '' }}</span>
+  }
+  <span class="st-spacer"></span>
+  <button class="st-button" [disabled]="readOnly() || !toHide().length" (click)="setHidden(true)">Hide</button>
+  <button class="st-button" [disabled]="readOnly() || !toUnhide().length" (click)="setHidden(false)">Unhide</button>
+</div>
+<div class="body">
+  <div class="tree">
+    <div class="cols head">
+      <span>Name</span>
+      <span>Conflict</span>
+      <span class="num">Size</span>
+    </div>
+    @if (rows().length) {
+      <st-virtual-list class="list" [count]="rows().length" [rowHeight]="themes.rowHeight()">
+        <ng-template let-i>
+          @let r = rows()[i];
+          @if (r) {
+            <div
+              class="cols row"
+              tabindex="0"
+              [class.picked]="picked().has(r.path)"
+              [class.hidden]="r.hidden"
+              (click)="select(r, $event)"
+              (dblclick)="toggle(r)"
+              (contextmenu)="openMenu(r, $event)"
+              (keydown.enter)="toggle(r)"
+              (keydown.arrowRight)="!r.open && toggle(r)"
+              (keydown.arrowLeft)="r.open && toggle(r)"
+            >
+              <span class="name" [style.padding-left.px]="8 + r.depth * 16" [title]="rowTitle(r)">
+                @if (r.file) {
+                  <span class="twisty"></span>
+                  <span class="text">{{ r.name }}</span>
+                } @else {
+                  <button
+                    class="twisty"
+                    tabindex="-1"
+                    [attr.aria-label]="r.open ? 'Close folder' : 'Open folder'"
+                    (click)="$event.stopPropagation(); toggle(r)"
+                    (dblclick)="$event.stopPropagation()"
+                  >
+                    {{ r.open ? '▾' : '▸' }}
+                  </button>
+                  <span class="st-icon" style="--icon: var(--st-icon-folder)"></span>
+                  <span class="text">{{ r.name }}</span>
+                  <span class="muted">({{ r.files.toLocaleString() }})</span>
+                }
+              </span>
+              @if (r.hidden) {
+                <span>hidden</span>
+              } @else if (r.file?.state === 'win') {
+                <span class="win">wins</span>
+              } @else if (r.file?.state === 'lose') {
+                <span class="lose" [title]="r.file?.winner ?? ''">loses to {{ r.file?.winner ?? 'another mod' }}</span>
+              } @else {
+                <span></span>
+              }
+              <span class="num muted">{{ size(r.size) }}</span>
+            </div>
+          }
+        </ng-template>
+      </st-virtual-list>
+    } @else if (page()) {
+      <div class="empty">{{ filter().trim() ? 'No file matches the filter.' : 'No files.' }}</div>
+    }
+  </div>
+  @if (preview(); as p) {
+    <aside class="card side">
+      @defer {
+        <st-file-preview [preview]="p" />
+      }
+    </aside>
+  }
+</div>
+@if (menu(); as m) {
+  <st-context-menu menuId="modFiles" [entries]="menuEntries()" [at]="m" (closed)="menu.set(null)" />
+}

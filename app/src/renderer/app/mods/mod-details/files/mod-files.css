@@ -1,0 +1,87 @@
+.bar .st-input {
+  width: 240px;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.body {
+  flex: 1;
+  display: flex;
+  gap: var(--st-space-3);
+  min-height: 0;
+}
+.tree {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--st-color-border);
+  border-radius: var(--st-radius);
+  background: var(--st-color-bg);
+}
+.list {
+  flex: 1;
+}
+.side {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+.cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 30%) 84px;
+  align-items: center;
+  height: 100%;
+}
+.cols > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 0 var(--st-space-2);
+}
+.head {
+  height: auto;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--st-color-border);
+  color: var(--st-color-fg-muted);
+  font-size: var(--st-font-size-small);
+}
+.row {
+  cursor: default;
+  user-select: none;
+}
+.row:focus-visible {
+  outline: 1px solid var(--st-color-focus);
+  outline-offset: -1px;
+}
+.row.picked {
+  background: var(--st-color-selection);
+}
+.row.hidden {
+  color: var(--st-color-fg-disabled);
+}
+.name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.name > * {
+  flex: none;
+}
+.name > .text {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.twisty {
+  all: unset;
+  width: 14px;
+  text-align: center;
+  color: var(--st-color-fg-muted);
+}
+.num {
+  text-align: right;
+}

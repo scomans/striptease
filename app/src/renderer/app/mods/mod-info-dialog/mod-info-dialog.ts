@@ -6,6 +6,7 @@ import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 
 import type { ModRow } from '../../../../shared/backend-api';
 import { type DetailsTab, ModDetailsPanel } from '../mod-details/mod-details';
+import { Pages } from '../../shell/pages';
 import { Workspace } from '../../shell/workspace';
 
 export interface ModInfoData {
@@ -27,10 +28,16 @@ export class ModInfoDialog {
   readonly ref = inject<DialogRef<ModInfoResult>>(DialogRef);
   readonly data = inject<ModInfoData>(DIALOG_DATA);
   readonly ws = inject(Workspace);
+  private readonly pages = inject(Pages);
   /** Notes or tags changed: the list re-applies its filter afterwards. */
   annotated = false;
 
   close() {
     this.ref.close(this.annotated ? { action: 'annotated', index: this.data.row.index } : undefined);
+  }
+
+  showMod(name: string) {
+    this.close();
+    this.pages.showMod(name);
   }
 }
