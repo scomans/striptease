@@ -106,6 +106,20 @@ mod imp {
     }
 }
 
+/// Whether `path` itself is the marker of a deleted file or folder.
+pub fn is_deleted(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::fs::symlink_metadata(path)
+            .is_ok_and(|meta| imp::classify(path, &meta) == Some(WhiteoutKind::Deleted))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// Lists every deletion marker below `upper`. A missing folder yields an empty list.
 pub fn find_whiteouts(upper: &Path) -> Vec<Whiteout> {
     #[cfg(not(unix))]

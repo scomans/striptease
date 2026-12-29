@@ -53,28 +53,71 @@ pub struct RuleMatch {
     pub rule: usize,
 }
 
-/// Matches `path` (relative, `/`-separated) against a rule pattern.
-pub fn pattern_matches(pattern: &str, path: &str) -> bool {
-    let pattern = pattern.trim().replace('\\', "/");
-    let pattern = pattern.trim_matches('/');
-    if pattern.is_empty() {
-        return false;
+/// The enabled rules, prepared for matching many paths.
+pub struct Matcher(Vec<(usize, Pattern)>);
+
+impl Matcher {
+    pub fn new(rules: &[OverwriteRule]) -> Self {
+        let enabled = rules.iter().enumerate().filter(|(_, r)| r.enabled);
+        Self(
+            enabled
+                .filter_map(|(i, r)| Some((i, Pattern::parse(&r.pattern)?)))
+                .collect(),
+        )
     }
-    let path = path.to_lowercase();
-    let pattern = pattern.to_lowercase();
-    let segs: Vec<&str> = path.split('/').collect();
-    if !pattern.contains('/') {
-        return segs.iter().any(|name| segment_matches(&pattern, name));
+
+    /// Index of the first enabled rule matching `path` (relative, `/`-separated).
+    pub fn rule_for(&self, path: &str) -> Option<usize> {
+        let segs = segments(path);
+        let hit = self.0.iter().find(|(_, p)| p.matches(&segs));
+        hit.map(|(i, _)| *i)
     }
-    let pat: Vec<&str> = pattern.split('/').collect();
-    // A folder pattern also covers its contents.
-    (1..=segs.len()).any(|n| segments_match(&pat, &segs[..n]))
 }
 
-fn segments_match(pat: &[&str], segs: &[&str]) -> bool {
+/// Lower-case characters of a folder or file name, or of a pattern for one.
+type Segment = Vec<char>;
+
+fn segments(path: &str) -> Vec<Segment> {
+    path.to_lowercase()
+        .split('/')
+        .map(|s| s.chars().collect())
+        .collect()
+}
+
+enum Pattern {
+    /// Without `/`: a file or folder name at any depth.
+    Name(Segment),
+    Path(Vec<Segment>),
+}
+
+impl Pattern {
+    /// `None` for an empty pattern, which matches nothing.
+    fn parse(pattern: &str) -> Option<Self> {
+        let pattern = pattern.trim().replace('\\', "/");
+        let pattern = pattern.trim_matches('/');
+        let mut segs = segments(pattern);
+        match segs.len() {
+            _ if pattern.is_empty() => None,
+            1 => segs.pop().map(Self::Name),
+            _ => Some(Self::Path(segs)),
+        }
+    }
+
+    fn matches(&self, path: &[Segment]) -> bool {
+        match self {
+            Self::Name(name) => path.iter().any(|s| segment_matches(name, s)),
+            // A folder pattern also covers its contents.
+            Self::Path(pat) => (1..=path.len()).any(|n| segments_match(pat, &path[..n])),
+        }
+    }
+}
+
+fn segments_match(pat: &[Segment], segs: &[Segment]) -> bool {
     match pat.split_first() {
         None => segs.is_empty(),
-        Some((&"**", rest)) => (0..=segs.len()).any(|i| segments_match(rest, &segs[i..])),
+        Some((p, rest)) if p[..] == ['*', '*'] => {
+            (0..=segs.len()).any(|i| segments_match(rest, &segs[i..]))
+        }
         Some((p, rest)) => segs
             .split_first()
             .is_some_and(|(s, tail)| segment_matches(p, s) && segments_match(rest, tail)),
@@ -82,9 +125,7 @@ fn segments_match(pat: &[&str], segs: &[&str]) -> bool {
 }
 
 /// `*` and `?` within one folder or file name.
-fn segment_matches(pat: &str, name: &str) -> bool {
-    let p: Vec<char> = pat.chars().collect();
-    let n: Vec<char> = name.chars().collect();
+fn segment_matches(p: &[char], n: &[char]) -> bool {
     // Classic wildcard matching with backtracking to the last `*`.
     let (mut i, mut j) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
@@ -106,14 +147,8 @@ fn segment_matches(pat: &str, name: &str) -> bool {
     p[i..].iter().all(|&c| c == '*')
 }
 
-/// The first enabled rule matching `path`.
-pub fn rule_for(rules: &[OverwriteRule], path: &str) -> Option<usize> {
-    rules
-        .iter()
-        .position(|r| r.enabled && pattern_matches(&r.pattern, path))
-}
-
 /// All files below `dir` (relative, `/`-separated, sorted). Symlinks are not followed.
+/// Devices are no files: overlayfs records with them that a program deleted something.
 pub fn list_files(dir: &Path) -> Vec<String> {
     fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
         let Ok(rd) = fs::read_dir(dir) else { return };
@@ -126,8 +161,8 @@ pub fn list_files(dir: &Path) -> Vec<String> {
             };
             match e.file_type() {
                 Ok(t) if t.is_dir() => walk(&e.path(), &rel, out),
-                Ok(_) => out.push(rel),
-                Err(_) => {}
+                Ok(t) if t.is_file() || t.is_symlink() => out.push(rel),
+                _ => {}
             }
         }
     }
@@ -139,9 +174,10 @@ pub fn list_files(dir: &Path) -> Vec<String> {
 
 /// Which files of the overwrite folder the rules take.
 pub fn plan(overwrite_dir: &Path, rules: &[OverwriteRule]) -> Vec<RuleMatch> {
+    let rules = Matcher::new(rules);
     list_files(overwrite_dir)
         .into_iter()
-        .filter_map(|path| rule_for(rules, &path).map(|rule| RuleMatch { path, rule }))
+        .filter_map(|path| rules.rule_for(&path).map(|rule| RuleMatch { path, rule }))
         .collect()
 }
 
@@ -161,6 +197,10 @@ pub fn marked_logs(overwrite_dir: &Path, rules: &[OverwriteRule]) -> Vec<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pattern_matches(pattern: &str, path: &str) -> bool {
+        Pattern::parse(pattern).is_some_and(|p| p.matches(&segments(path)))
+    }
 
     #[test]
     fn matches_patterns() {

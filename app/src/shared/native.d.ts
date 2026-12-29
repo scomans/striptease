@@ -1021,7 +1021,10 @@ export declare function orderFromProfile(handle: number, from: string): Promise<
 /** Moves overwrite contents to `.striptease/trash/overwrite-<time>/`. */
 export declare function overwriteDiscard(handle: number, paths: Array<string>): Promise<EditResult>
 
-/** Contents of a folder in the overwrite folder (`""` = top level) without marked logs. */
+/**
+ * Contents of a folder in the overwrite folder (`""` = top level) without marked logs and
+ * deletion markers.
+ */
 export declare function overwriteEntries(handle: number, path: string): Array<OverwriteEntry>
 
 export interface OverwriteEntry {
@@ -1036,6 +1039,12 @@ export interface OverwriteEntry {
 }
 
 /**
+ * Every file of the overwrite folder with the index of the rule in `rules` (saved or not)
+ * that takes it: `[{path, rule}]`, `rule` null when none does.
+ */
+export declare function overwritePlan(handle: number, rules: unknown): unknown
+
+/**
  * Rules of the instance and which overwrite files each would take right now
  * (`{rules, matches: [{path, rule}], missingTargets}`).
  */
@@ -1045,7 +1054,9 @@ export declare function overwriteRules(handle: number): Json
  * Applies the rules to the overwrite folder: matching files move into their mod or to
  * `.striptease/trash/overwrite-<time>/`. Rules whose mod is missing are skipped, files
  * marked as logs stay.
- * Returns `{moved, discarded, skipped, edit}` (`edit` only when something changed).
+ * A file that cannot be moved does not stop the others.
+ * Returns `{moved, discarded, skipped, failed, error, edit}` (`error`: why the first of the
+ * failed files stayed; `edit` only when something changed).
  */
 export declare function overwriteRulesApply(handle: number): Promise<unknown>
 

@@ -1035,26 +1035,39 @@ pub struct OverwriteEntry {
     pub files: u32,
 }
 
-fn dir_totals(p: &Path) -> (u64, u32) {
-    let mut size = 0;
-    let mut files = 0;
-    if let Ok(rd) = fs::read_dir(p) {
-        for e in rd.flatten() {
-            match e.file_type() {
-                Ok(t) if t.is_dir() => {
-                    let (s, f) = dir_totals(&e.path());
-                    size += s;
-                    files += f;
-                }
-                Ok(_) => {
-                    size += e.metadata().map(|m| m.len()).unwrap_or(0);
-                    files += 1;
-                }
-                Err(_) => {}
+/// What the overwrite folder shows of a file or folder.
+#[derive(Default)]
+struct Totals {
+    size: u64,
+    files: u32,
+    /// Contains files that are not shown: marked logs, deletion markers.
+    hides: bool,
+}
+
+impl Totals {
+    /// Adds up `path` (`rel` below the overwrite folder); `is_log` tells the marked logs.
+    fn of(path: &Path, rel: &str, is_log: &dyn Fn(&str) -> bool) -> Self {
+        let mut sum = Totals::default();
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return sum;
+        };
+        if meta.is_dir() {
+            for e in fs::read_dir(path).into_iter().flatten().flatten() {
+                let name = e.file_name();
+                let rel = format!("{rel}/{}", name.to_string_lossy());
+                let t = Totals::of(&e.path(), &rel, is_log);
+                sum.size += t.size;
+                sum.files += t.files;
+                sum.hides |= t.hides;
             }
+        } else if (meta.is_file() || meta.is_symlink()) && !is_log(rel) {
+            sum.size = meta.len();
+            sum.files = 1;
+        } else {
+            sum.hides = true;
         }
+        sum
     }
-    (size, files)
 }
 
 /// Rejects paths that leave the base folder.
@@ -1077,51 +1090,37 @@ fn is_below(file: &str, folder: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// Contents of a folder in the overwrite folder (`""` = top level) without marked logs.
+/// Contents of a folder in the overwrite folder (`""` = top level) without marked logs and
+/// deletion markers.
 #[napi(catch_unwind)]
 pub fn overwrite_entries(handle: u32, path: String) -> napi::Result<Vec<OverwriteEntry>> {
     let s = session(handle)?;
-    let base = &s.profile.instance.overwrite_dir;
-    let dir = safe_join(base, &path)?;
-    let logs = overwrite_logs(&s.profile.instance);
-    let mut out: Vec<OverwriteEntry> = fs::read_dir(&dir)
-        .map(|rd| {
-            rd.flatten()
-                .filter_map(|e| {
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    let t = e.file_type().ok()?;
-                    let rel = if path.is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{}/{name}", path.trim_matches('/'))
-                    };
-                    let (size, files) = if t.is_dir() {
-                        let (mut size, mut files) = dir_totals(&e.path());
-                        let hidden: Vec<_> = logs.iter().filter(|l| is_below(l, &rel)).collect();
-                        if !hidden.is_empty() && hidden.len() as u32 >= files {
-                            return None;
-                        }
-                        for l in hidden {
-                            size -= fs::metadata(base.join(l)).map_or(0, |m| m.len()).min(size);
-                            files -= 1;
-                        }
-                        (size, files)
-                    } else if logs.contains(&rel) {
-                        return None;
-                    } else {
-                        (e.metadata().map(|m| m.len()).unwrap_or(0), 1)
-                    };
-                    Some(OverwriteEntry {
-                        name,
-                        path: rel,
-                        is_dir: t.is_dir(),
-                        size: size as f64,
-                        files,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let inst = &s.profile.instance;
+    let dir = safe_join(&inst.overwrite_dir, &path)?;
+    let rules = read_rules(inst);
+    let matcher = owr::Matcher::new(&rules);
+    let is_log = |rel: &str| {
+        matcher
+            .rule_for(rel)
+            .is_some_and(|r| rules[r].action == RuleAction::Log)
+    };
+    let mut out: Vec<OverwriteEntry> = Vec::new();
+    for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let rel = format!("{}/{name}", path.trim_matches('/'));
+        let rel = rel.trim_start_matches('/').to_string();
+        let t = Totals::of(&e.path(), &rel, &is_log);
+        if t.hides && t.files == 0 {
+            continue;
+        }
+        out.push(OverwriteEntry {
+            name,
+            path: rel,
+            is_dir: e.file_type().is_ok_and(|t| t.is_dir()),
+            size: t.size as f64,
+            files: t.files,
+        });
+    }
     out.sort_by(|a, b| {
         b.is_dir
             .cmp(&a.is_dir)
@@ -1130,21 +1129,26 @@ pub fn overwrite_entries(handle: u32, path: String) -> napi::Result<Vec<Overwrit
     Ok(out)
 }
 
-/// Moves `src` into `dst`, merging folders and replacing files.
+/// Moves `src` out of the overwrite folder into `dst`, merging folders and replacing files.
+/// Deletion markers stay: they hide files of the mods below, and in a mod they would block
+/// the place of a file or folder. Folders that are empty then are left to `prune_empty_dirs`.
 fn move_merge(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if whiteout::is_deleted(src) {
+        return Ok(());
+    }
     if src.is_dir() {
-        if !dst.exists() && fs::rename(src, dst).is_ok() {
+        if !dst.exists() && whiteout::find_whiteouts(src).is_empty() && fs::rename(src, dst).is_ok()
+        {
             return Ok(());
         }
-        fs::create_dir_all(dst)?;
         for e in fs::read_dir(src)? {
             let e = e?;
             move_merge(&e.path(), &dst.join(e.file_name()))?;
         }
-        fs::remove_dir(src)
+        Ok(())
     } else {
         if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent)?;
+            create_dirs(parent)?;
         }
         if dst.is_dir() {
             fs::remove_dir_all(dst)?;
@@ -1155,6 +1159,18 @@ fn move_merge(src: &Path, dst: &Path) -> std::io::Result<()> {
         }
         Ok(())
     }
+}
+
+/// Creates a folder in a mod. A deletion marker in its place (earlier versions moved them
+/// into mods) gives way.
+fn create_dirs(dir: &Path) -> std::io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    if let Some(marker) = dir.ancestors().find(|p| whiteout::is_deleted(p)) {
+        fs::remove_file(marker)?;
+    }
+    fs::create_dir_all(dir)
 }
 
 /// Moves files or folders (relative paths; empty list = everything) from the overwrite
@@ -1210,9 +1226,9 @@ fn move_overwrite(s: &Session, paths: &[String], dst: &Path) -> napi::Result<()>
         if !src.exists() {
             continue;
         }
-        move_merge(&src, &safe_join(dst, &rel)?).map_err(err)?;
+        move_merge(&src, &safe_join(dst, &rel)?).map_err(|e| err(format!("{rel}: {e}")))?;
     }
-    striptease_deploy::whiteout::prune_empty_dirs(base);
+    whiteout::prune_empty_dirs(base);
     Ok(())
 }
 
@@ -1272,6 +1288,7 @@ pub fn mod_names(handle: u32) -> napi::Result<Vec<String>> {
 // ----- overwrite rules ------------------------------------------------------------------------
 
 use striptease_core::overwrite_rules::{self as owr, OverwriteRule, RuleAction};
+use striptease_deploy::whiteout;
 
 fn rules_file(inst: &Instance) -> PathBuf {
     inst.data_dir().join("overwrite-rules.json")
@@ -1299,6 +1316,24 @@ pub fn overwrite_rules(handle: u32) -> napi::Result<Json> {
     Ok(Json(
         json!({ "rules": rules, "matches": matches, "missingTargets": missing }),
     ))
+}
+
+/// Every file of the overwrite folder with the index of the rule in `rules` (saved or not)
+/// that takes it: `[{path, rule}]`, `rule` null when none does.
+#[napi(catch_unwind, ts_return_type = "unknown")]
+pub fn overwrite_plan(
+    handle: u32,
+    #[napi(ts_arg_type = "unknown")] rules: Value,
+) -> napi::Result<Json> {
+    let s = session(handle)?;
+    let rules: Vec<OverwriteRule> =
+        serde_json::from_value(rules).map_err(|e| err(format!("invalid rules: {e}")))?;
+    let rules = owr::Matcher::new(&rules);
+    let files: Vec<Value> = owr::list_files(&s.profile.instance.overwrite_dir)
+        .into_iter()
+        .map(|path| json!({ "rule": rules.rule_for(&path), "path": path }))
+        .collect();
+    Ok(Json(json!(files)))
 }
 
 /// Saves the rules of the instance (in `.striptease/`, MO2 ignores it).
@@ -1382,7 +1417,9 @@ pub fn overwrite_rules_create_targets(handle: u32) -> AsyncTask<Job<EditResult>>
 /// Applies the rules to the overwrite folder: matching files move into their mod or to
 /// `.striptease/trash/overwrite-<time>/`. Rules whose mod is missing are skipped, files
 /// marked as logs stay.
-/// Returns `{moved, discarded, skipped, edit}` (`edit` only when something changed).
+/// A file that cannot be moved does not stop the others.
+/// Returns `{moved, discarded, skipped, failed, error, edit}` (`error`: why the first of the
+/// failed files stayed; `edit` only when something changed).
 #[napi(ts_return_type = "Promise<unknown>")]
 pub fn overwrite_rules_apply(handle: u32) -> AsyncTask<Job<Json>> {
     Job::new(move || {
@@ -1394,7 +1431,9 @@ pub fn overwrite_rules_apply(handle: u32) -> AsyncTask<Job<Json>> {
         let mut matches = owr::plan(&inst.overwrite_dir, &rules);
         matches.retain(|m| rules[m.rule].action != RuleAction::Log);
         if matches.is_empty() {
-            return Ok(Json(json!({ "moved": 0, "discarded": 0, "skipped": 0 })));
+            return Ok(Json(
+                json!({ "moved": 0, "discarded": 0, "skipped": 0, "failed": 0 }),
+            ));
         }
         check_writable(&s)?;
         let stamp = std::time::SystemTime::now()
@@ -1405,38 +1444,44 @@ pub fn overwrite_rules_apply(handle: u32) -> AsyncTask<Job<Json>> {
             .data_dir()
             .join("trash")
             .join(format!("overwrite-{stamp}"));
-        let (mut moved, mut discarded, mut skipped) = (0u32, 0u32, 0u32);
+        let (mut moved, mut discarded, mut skipped, mut failed) = (0u32, 0u32, 0u32, 0u32);
+        let mut error: Option<String> = None;
         let mut touched: Vec<String> = Vec::new();
         for m in &matches {
             let rule = &rules[m.rule];
-            let dst_base = match rule.action {
+            let target = match rule.action {
                 RuleAction::Log => continue,
-                RuleAction::Discard => {
-                    discarded += 1;
-                    trash.clone()
-                }
+                RuleAction::Discard => None,
                 RuleAction::Move => match rule_target(&s, rule) {
-                    Some(name) => {
-                        moved += 1;
-                        if !touched.iter().any(|t| t == name) {
-                            touched.push(name.to_string());
-                        }
-                        inst.mod_path(name)
-                    }
+                    Some(name) => Some(name),
                     None => {
                         skipped += 1;
                         continue;
                     }
                 },
             };
+            let dst_base = target.map_or_else(|| trash.clone(), |name| inst.mod_path(name));
             let src = safe_join(&inst.overwrite_dir, &m.path)?;
-            move_merge(&src, &safe_join(&dst_base, &m.path)?).map_err(err)?;
+            if let Err(e) = move_merge(&src, &safe_join(&dst_base, &m.path)?) {
+                failed += 1;
+                error.get_or_insert_with(|| format!("{}: {e}", m.path));
+                continue;
+            }
+            match target {
+                None => discarded += 1,
+                Some(name) => {
+                    moved += 1;
+                    if !touched.iter().any(|t| t == name) {
+                        touched.push(name.to_string());
+                    }
+                }
+            }
         }
-        striptease_deploy::whiteout::prune_empty_dirs(&inst.overwrite_dir);
+        whiteout::prune_empty_dirs(&inst.overwrite_dir);
         if moved + discarded == 0 {
-            return Ok(Json(
-                json!({ "moved": 0, "discarded": 0, "skipped": skipped }),
-            ));
+            return Ok(Json(json!({
+                "moved": 0, "discarded": 0, "skipped": skipped, "failed": failed, "error": error,
+            })));
         }
         let refs: Vec<&str> = touched.iter().map(String::as_str).collect();
         let new = commit(handle, &s, s.profile.entries(), &refs)?;
@@ -1445,6 +1490,8 @@ pub fn overwrite_rules_apply(handle: u32) -> AsyncTask<Job<Json>> {
             "moved": moved,
             "discarded": discarded,
             "skipped": skipped,
+            "failed": failed,
+            "error": error,
             "edit": {
                 "count": edit.count,
                 "modCount": edit.mod_count,
