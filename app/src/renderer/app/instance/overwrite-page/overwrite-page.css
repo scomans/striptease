@@ -3,6 +3,7 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  container: owpage / inline-size;
 }
 .crumbs {
   display: flex;
@@ -78,38 +79,47 @@ tr.picked {
 .empty {
   padding: var(--st-space-4);
 }
-.rules {
-  margin: var(--st-space-2) var(--st-space-3) 0;
-  padding: var(--st-space-2) var(--st-space-3);
-  border: 1px solid var(--st-color-border);
-  border-radius: var(--st-radius);
-  display: flex;
-  flex-direction: column;
-  gap: var(--st-space-1);
-}
-.rules p {
-  margin: 0 0 var(--st-space-1);
-}
-.rule,
-.rule-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--st-space-2);
-}
-.rule .pattern {
-  flex: 1;
-  min-width: 160px;
-}
-.rule .count {
-  width: 80px;
-  text-align: right;
-}
-.bad {
-  color: var(--st-color-danger);
-}
-input.bad {
-  outline: 1px solid var(--st-color-danger);
-}
 .st-button.active {
   background: var(--st-color-selection);
+}
+.file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--st-space-1) var(--st-space-2);
+}
+.body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.files {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+st-overwrite-rules {
+  flex: 0 0 clamp(400px, 42%, 600px);
+  border-left: 1px solid var(--st-color-border);
+}
+st-overwrite-rules[hidden] {
+  display: none;
+}
+/* No room for both: the open rules take the place of the files and their actions. */
+@container owpage (max-width: 900px) {
+  .files.rules-open,
+  .file-actions.rules-open {
+    display: none;
+  }
+  st-overwrite-rules {
+    flex: 1;
+    border-left: none;
+  }
+}
+@container owpage (max-width: 560px) {
+  .target {
+    width: 180px;
+  }
 }

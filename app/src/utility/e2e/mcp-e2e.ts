@@ -107,6 +107,8 @@ async function main() {
     'list_separators',
     'list_config_files',
     'read_config_file',
+    'overwrite_files',
+    'suggest_overwrite_rules',
   ];
   check(
     'tools listed',

@@ -28,7 +28,7 @@ const bin = join(root, 'bin');
 const bridge = '/opt/bridge';
 
 /** Hash of Claude Code's project files; update it when a task or the rules change on purpose. */
-const CLAUDE_FILES_SHA = '221abc933b1bfa514da92af45bfa7b006c9f79cf83bacb0b38659e0d1793b925';
+const CLAUDE_FILES_SHA = 'b9eeee36e3a271461e18c5db2f6fbf50449ffc8467fa6613daec88e7aa0d86c7';
 
 function instance(name: string): string {
   const dir = join(root, name);
@@ -69,7 +69,7 @@ function claudeFiles() {
   writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { other: { command: 'x' } } }));
 
   let r = writeProjectFiles(dir, claude.projectFiles({ instanceDir: dir, bridge }));
-  equal(r.written.length, 17, `written: ${r.written.join(', ')}`);
+  equal(r.written.length, 18, `written: ${r.written.join(', ')}`);
   const track = JSON.parse(readFileSync(join(dir, '.striptease', 'agent-files.json'), 'utf8')) as Record<string, string>;
   ok(track['.claude/commands/sort-mods.md'], 'track file lists the commands');
   ok(!existsSync(join(dir, '.claude', '.striptease-files.json')), 'old track file removed');

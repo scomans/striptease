@@ -8,6 +8,7 @@
 // empty scratch folder); scripts/tools-e2e.mjs sets both.
 //
 //   pnpm test:tools
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -34,6 +35,7 @@ import type {
 import { askAgain } from '../ai/allowed-runs';
 import * as changes from '../ai/changes';
 import { startMcpServer } from '../ai/mcp';
+import * as overwriteSuggest from '../ai/overwrite-suggest';
 import { native } from '../native';
 import { analyze, openUiSession } from '../sessions';
 import { zip } from './test-zip';
@@ -383,6 +385,43 @@ async function main() {
       existsSync(join(ow, 'SKSE', 'Plugins', 'keep.ini')),
   );
 
+  // Deletion markers of the overlay are no files: they stay, and one in a mod gives way.
+  const marker = (path: string) => {
+    mkdirSync(dirname(path), { recursive: true });
+    return spawnSync('mknod', [path, 'c', '0', '0']).status === 0;
+  };
+  const markerRules: OverwriteRules['rules'] = [{ pattern: 'e2e-cache', action: 'move', target: 'Loose', enabled: true }];
+  if (process.platform === 'linux' && marker(join(ow, 'e2e-cache', 'gone.bin'))) {
+    marker(join(mods, 'Loose', 'e2e-cache', 'Sky'));
+    write(join(mods, 'Loose', 'e2e-cache', 'gone.bin', 'inside.txt'), 'kept');
+    write(join(ow, 'e2e-cache', 'Sky', 'a.bin'), 'a');
+    native.setOverwriteRules(ui.handle, markerRules);
+    const r = (await native.overwriteRulesApply(ui.handle)) as OverwriteRulesResult;
+    check('a marker in the mod gives way to the folder', r.moved === 1 && r.failed === 0, r);
+    check('file moved to where the marker was', read(join(mods, 'Loose', 'e2e-cache', 'Sky', 'a.bin'))?.toString() === 'a');
+    check('markers are not listed', !native.overwriteEntries(ui.handle, '').some((x) => x.name === 'e2e-cache'));
+    write(join(ow, 'e2e-cache', 'b.bin'), 'b');
+    await native.overwriteToMod(ui.handle, ['e2e-cache'], 'Loose');
+    check(
+      'moving a folder by hand leaves its markers and what they hide in the mod',
+      read(join(mods, 'Loose', 'e2e-cache', 'b.bin'))?.toString() === 'b' &&
+        read(join(mods, 'Loose', 'e2e-cache', 'gone.bin', 'inside.txt'))?.toString() === 'kept' &&
+        existsSync(join(ow, 'e2e-cache', 'gone.bin')),
+    );
+    // One file that cannot be moved does not stop the others.
+    write(join(mods, 'Loose', 'e2e-cache', 'file'), 'a file, not a folder');
+    write(join(ow, 'e2e-cache', 'file', 'x.bin'), 'x');
+    write(join(ow, 'e2e-cache', 'z.bin'), 'z');
+    const part = (await native.overwriteRulesApply(ui.handle)) as OverwriteRulesResult;
+    check(
+      'a blocked file is reported, the others move',
+      part.moved === 1 && part.failed === 1 && !!part.error?.startsWith('e2e-cache/file/x.bin: ') && !!part.edit,
+      part,
+    );
+    rmSync(join(ow, 'e2e-cache'), { recursive: true });
+    rmSync(join(mods, 'Loose', 'e2e-cache'), { recursive: true });
+  } else console.log('skip deletion marker checks (no mknod)');
+
   // Moving or discarding single files by hand takes the folders they leave empty along.
   write(join(ow, 'e2e-notes', 'a', 'one.txt'), 'one');
   write(join(ow, 'e2e-notes', 'a', 'two.txt'), 'two');
@@ -635,6 +674,50 @@ async function main() {
       return { isError: !!r.isError, json: {} as Record<string, unknown>, text };
     }
   };
+  // Overwrite rules: the AI suggests, the user adds them on the Overwrite page.
+  for (const f of ['e2e-ai/a.cache', 'e2e-ai/b.cache', 'e2e-ai/deep/c.nif']) write(join(ow, f), 'x');
+  const rulesBefore = (native.overwriteRules(ui.handle) as OverwriteRules).rules;
+  native.setOverwriteRules(ui.handle, [{ pattern: 'e2e-ai/a.cache', action: 'discard', target: '', enabled: true }]);
+  const owListed = async (args: object) =>
+    ((await call('overwrite_files', { text: 'e2e-ai', ...args })).json?.['files'] as { path: string }[]).map((f) => f.path).join();
+  check('overwrite files without a rule listed', (await owListed({})) === 'e2e-ai/b.cache,e2e-ai/deep/c.nif', await owListed({}));
+  check('covered overwrite files on request', (await owListed({ includeCovered: true })).startsWith('e2e-ai/a.cache,'));
+  const cacheRule = { pattern: 'e2e-ai/*.cache', action: 'discard', reason: 'Made again.' };
+  const useless = await call('suggest_overwrite_rules', {
+    summary: 's',
+    rules: [cacheRule, { pattern: 'E2E-AI/b.cache', action: 'log', reason: 'Never reached.' }],
+  });
+  check(
+    'a suggestion that takes no file is refused',
+    useless.isError && useless.text.includes('E2E-AI/b.cache') && overwriteSuggest.suggestions(dir).rules.length === 0,
+    useless.text,
+  );
+  const noTarget = await call('suggest_overwrite_rules', { summary: 's', rules: [{ ...cacheRule, action: 'move' }] });
+  check('a suggested move needs a target', noTarget.isError, noTarget.text);
+  const suggested = await call('suggest_overwrite_rules', {
+    summary: 'Test files.',
+    rules: [cacheRule, { pattern: 'e2e-ai/**/*.nif', action: 'move', target: 'E2E New Mod', reason: 'Meshes.' }],
+  });
+  check(
+    'overwrite rules suggested, saved rules untouched',
+    JSON.stringify(suggested.json?.['files']) === '[1,1]' &&
+      JSON.stringify(suggested.json?.['newMods']) === '["E2E New Mod"]' &&
+      overwriteSuggest.suggestions(dir).rules.length === 2 &&
+      (native.overwriteRules(ui.handle) as OverwriteRules).rules.length === 1,
+    suggested.text,
+  );
+  overwriteSuggest.drop(dir, ['e2e-ai/*.cache']);
+  check(
+    'a dropped suggestion is gone',
+    overwriteSuggest
+      .suggestions(dir)
+      .rules.map((r) => r.pattern)
+      .join() === 'e2e-ai/**/*.nif',
+  );
+  overwriteSuggest.drop(dir, ['e2e-ai/**/*.nif']);
+  native.setOverwriteRules(ui.handle, rulesBefore);
+  rmSync(join(ow, 'e2e-ai'), { recursive: true });
+
   const names = (await client.listTools()).tools.map((t) => t.name);
   check(
     'MCP tool adapters registered',

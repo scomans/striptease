@@ -1,0 +1,162 @@
+/* The list scrolls between a fixed header and footer, however many rules there are. */
+:host {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container: owrules / inline-size;
+}
+header,
+footer {
+  flex: none;
+  padding: var(--st-space-2) var(--st-space-3);
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+}
+footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-1);
+  border-top: 1px solid var(--st-color-border);
+}
+h2 {
+  margin: 0;
+  font-size: inherit;
+}
+p {
+  margin: 0;
+}
+ol,
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--st-space-3) var(--st-space-2);
+}
+.small {
+  font-size: var(--st-font-size-small);
+}
+.bad {
+  color: var(--st-color-danger);
+}
+input.bad {
+  outline: 1px solid var(--st-color-danger);
+}
+.help {
+  margin-bottom: var(--st-space-2);
+}
+.help summary {
+  cursor: pointer;
+}
+.help p {
+  margin-top: var(--st-space-1);
+}
+.actions,
+.missing,
+.add,
+.suggestions-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--st-space-1) var(--st-space-2);
+}
+.missing .bad {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.add {
+  padding-top: var(--st-space-2);
+}
+.add select {
+  min-width: 0;
+}
+
+/* Two lines per rule: what it matches, what happens. */
+.rule {
+  display: grid;
+  grid-template-areas:
+    'on pattern count'
+    '.  then    tools';
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--st-space-1) var(--st-space-2);
+  padding: var(--st-space-2) 0;
+  border-top: 1px solid var(--st-color-border);
+}
+.on {
+  grid-area: on;
+}
+.pattern {
+  grid-area: pattern;
+  min-width: 0;
+}
+.count {
+  grid-area: count;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.then {
+  grid-area: then;
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  min-width: 0;
+}
+.then .target {
+  flex: 1;
+  min-width: 0;
+}
+.tools {
+  grid-area: tools;
+  display: flex;
+}
+.tools .st-button {
+  padding: 0 var(--st-space-2);
+}
+.rule.off .pattern,
+.rule.off .then,
+.rule.off .count {
+  opacity: 0.55;
+}
+/* Enough room: one line per rule. */
+@container owrules (min-width: 720px) {
+  .rule {
+    grid-template-areas: 'on pattern then count tools';
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 70px auto;
+    padding: var(--st-space-1) 0;
+  }
+}
+
+.suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-1);
+  margin-bottom: var(--st-space-3);
+  padding: var(--st-space-2);
+  border: 1px solid var(--st-color-accent);
+  border-radius: var(--st-radius);
+}
+.suggestion {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--st-space-1);
+  padding: var(--st-space-1) 0;
+  border-top: 1px solid var(--st-color-border);
+}
+.suggestion .what {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.suggestion .takes {
+  margin-left: var(--st-space-2);
+}

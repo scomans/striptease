@@ -300,11 +300,29 @@ export interface OverwriteRules {
   missingTargets: string[];
 }
 
+/** What a list of rules (saved or not) does with the files in the overwrite folder now. */
+export interface OverwriteCoverage {
+  /** Files each rule takes, by its index. */
+  counts: number[];
+  /** Files no rule takes. */
+  uncovered: number;
+}
+
+/** Overwrite rules the AI suggested; the user adds or dismisses them on the Overwrite page. */
+export interface OverwriteSuggestions {
+  summary: string;
+  rules: (Omit<OverwriteRule, 'enabled'> & { reason: string })[];
+}
+
 export interface OverwriteRulesResult {
   moved: number;
   discarded: number;
   /** Files of rules whose target mod is missing. */
   skipped: number;
+  /** Files that could not be moved; the others were. */
+  failed: number;
+  /** Why the first of the failed files stayed. */
+  error?: string | null;
   edit?: N.EditResult;
 }
 
@@ -443,7 +461,8 @@ export type TaskId =
   | 'analyze-crash'
   | 'analyze-freeze'
   | 'label-mods'
-  | 'explain-log';
+  | 'explain-log'
+  | 'suggest-overwrite-rules';
 
 /** A task with its arguments (names, a version, a log name, free text). */
 export interface TaskCall {
@@ -1615,6 +1634,10 @@ export type BackendApi = {
   modNames(handle: number): string[];
   overwriteRules(handle: number): OverwriteRules;
   setOverwriteRules(handle: number, rules: OverwriteRule[]): void;
+  overwriteCoverage(handle: number, rules: OverwriteRule[]): OverwriteCoverage;
+  overwriteSuggestions(dir: string): OverwriteSuggestions;
+  /** Forgets the suggestions with these patterns (added to the rules or not wanted). */
+  dropOverwriteSuggestions(dir: string, patterns: string[]): void;
   /** Creates the missing target mods of the saved rules (empty, enabled). */
   overwriteRulesCreateTargets(handle: number): Promise<N.EditResult>;
   overwriteRulesApply(handle: number): Promise<OverwriteRulesResult>;

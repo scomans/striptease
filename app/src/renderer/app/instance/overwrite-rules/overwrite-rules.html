@@ -1,0 +1,162 @@
+<header>
+  <h2>Rules</h2>
+  <span class="st-spacer"></span>
+  <button
+    class="st-button st-ai"
+    title="Looks at the files no rule takes and suggests rules for them. You decide here which ones to add."
+    [disabled]="!uncovered()"
+    (click)="ws.runInTerminal({ task: 'suggest-overwrite-rules' })"
+  >
+    Suggest with {{ ws.agentName() }}
+  </button>
+  <button class="st-button ghost" title="Close the rules" aria-label="Close the rules" (click)="closed.emit()">✕</button>
+</header>
+<div class="scroll">
+  <details class="help muted small" [open]="saved()?.rules?.length === 0">
+    <summary>How rules work</summary>
+    <p>
+      After a program started from here exits, files matching a rule move into its mod or to the trash. Files marked as log stay and are
+      shown on the Logs page instead of here. The first matching rule wins.
+    </p>
+    <p>
+      Patterns ignore case; <code>*</code> and <code>?</code> match within a name, <code>**</code> any folders; a pattern without
+      <code>/</code> matches a file or folder name anywhere.
+    </p>
+  </details>
+  @if (suggestions().length) {
+    <section class="suggestions" aria-label="Suggested rules">
+      <div class="suggestions-head">
+        <strong class="st-ai">Suggested rules</strong>
+        <span class="st-spacer"></span>
+        <button class="st-button" (click)="accept(suggestions())">Add all</button>
+        <button class="st-button ghost" (click)="dismiss(suggestions())">Dismiss all</button>
+      </div>
+      <p class="muted small">{{ summary() }}</p>
+      <ul>
+        @for (s of suggestions(); track s.pattern; let i = $index) {
+          <li class="suggestion">
+            <div class="what">
+              <span class="mono">{{ s.pattern }}</span>
+              @switch (s.action) {
+                @case ('move') {
+                  → {{ s.target }}
+                  @if (!isInstalled(s.target)) {
+                    <span class="muted">(new mod)</span>
+                  }
+                }
+                @case ('log') {
+                  → mark as log
+                }
+                @case ('discard') {
+                  → <span class="bad">discard</span>
+                }
+              }
+              <span class="takes muted small">{{ count(rules().length + i) }}</span>
+              <p class="muted small">{{ s.reason }}</p>
+            </div>
+            <button class="st-button" (click)="accept([s])">Add</button>
+            <button class="st-button ghost" title="Dismiss" aria-label="Dismiss" (click)="dismiss([s])">✕</button>
+          </li>
+        }
+      </ul>
+    </section>
+  }
+  <ol>
+    @for (r of rules(); track $index; let i = $index, first = $first, last = $last) {
+      <li class="rule" [class.off]="!r.enabled">
+        <input
+          class="on"
+          type="checkbox"
+          title="Enabled"
+          aria-label="Enabled"
+          [checked]="r.enabled"
+          (change)="patch(i, { enabled: $any($event.target).checked })"
+        />
+        <input
+          class="st-input mono pattern"
+          placeholder="Pattern, e.g. *.refcache"
+          aria-label="Pattern"
+          [title]="r.pattern"
+          [value]="r.pattern"
+          (input)="patch(i, { pattern: $any($event.target).value })"
+        />
+        <span class="count muted small" title="Files in the overwrite folder this rule takes now">{{ count(i) }}</span>
+        <div class="then">
+          <select class="st-input" aria-label="Action" [value]="r.action" (change)="patch(i, { action: $any($event.target).value })">
+            <option value="move">move into</option>
+            <option value="log">mark as log</option>
+            <option value="discard">discard</option>
+          </select>
+          @if (r.action === 'move') {
+            <input
+              class="st-input target"
+              list="st-overwrite-rule-mods"
+              placeholder="Target mod"
+              aria-label="Target mod"
+              [class.bad]="!!r.target && !isInstalled(r.target)"
+              [title]="r.target && !isInstalled(r.target) ? 'There is no mod with this name yet' : r.target"
+              [value]="r.target"
+              (input)="patch(i, { target: $any($event.target).value })"
+            />
+          } @else if (r.action === 'log') {
+            <span class="muted small" title="The files stay where they are, but are not listed here">shown on the Logs page</span>
+          }
+        </div>
+        <div class="tools">
+          <button class="st-button ghost" title="Up" aria-label="Up" [disabled]="first" (click)="move(i, -1)">↑</button>
+          <button class="st-button ghost" title="Down" aria-label="Down" [disabled]="last" (click)="move(i, 1)">↓</button>
+          <button class="st-button ghost" title="Remove" aria-label="Remove" (click)="remove(i)">✕</button>
+        </div>
+      </li>
+    }
+  </ol>
+  <datalist id="st-overwrite-rule-mods">
+    @for (m of modNames(); track m) {
+      <option [value]="m"></option>
+    }
+  </datalist>
+  <div class="add">
+    <button class="st-button" (click)="addEmpty()">Add rule</button>
+    <select class="st-input" aria-label="Add a common rule" (change)="addPreset($any($event.target).value); $any($event.target).value = ''">
+      <option value="">Add a common rule…</option>
+      @for (p of presets; track p.label) {
+        <option [value]="p.label">{{ p.label }}</option>
+      }
+    </select>
+  </div>
+</div>
+<footer>
+  @if (error()) {
+    <p class="bad small" role="alert">{{ error() }}</p>
+  }
+  @if (info()) {
+    <p class="small" role="status">{{ info() }}</p>
+  }
+  @if (!dirty() && saved()?.missingTargets?.length) {
+    <div class="missing">
+      <span class="bad small">Missing target mod: {{ saved()!.missingTargets.join(', ') }}</span>
+      <button
+        class="st-button"
+        title="Creates an empty mod, enabled at the highest priority"
+        [disabled]="readOnly()"
+        (click)="createTargets()"
+      >
+        Create
+      </button>
+    </div>
+  }
+  <div class="actions">
+    @if (dirty()) {
+      <span class="muted small">Unsaved changes</span>
+    } @else if (uncovered()) {
+      <span class="muted small">{{ uncovered() }} {{ uncovered() === 1 ? 'file' : 'files' }} without a rule</span>
+    }
+    <span class="st-spacer"></span>
+    @if (dirty()) {
+      <button class="st-button ghost" (click)="revert()">Revert</button>
+      <button class="st-button primary" (click)="save()">Save rules</button>
+    } @else {
+      <button class="st-button" [disabled]="readOnly() || !applicable()" (click)="apply()">Apply now ({{ applicable() }})</button>
+    }
+  </div>
+</footer>

@@ -45,6 +45,7 @@ import { allowAlways, isAllowed } from './allowed-runs';
 import { bbcodeToText } from './bbcode';
 import * as fomodSuggest from './fomod-suggest';
 import * as goals from './goals';
+import * as overwriteSuggest from './overwrite-suggest';
 import * as changes from './changes';
 import { takeModsToPlace } from './place-queue';
 import * as game from '../game';
@@ -946,6 +947,62 @@ function buildServer(defaultInstance: string | undefined): McpServer {
       const list = (native.backupsList(s.handle) as BackupInfo[]).slice(0, limit);
       return text(list.map((b) => ({ ...b, createdAt: new Date(b.createdAt).toISOString() })));
     }),
+  );
+
+  server.registerTool(
+    'overwrite_files',
+    {
+      title: 'Files in the overwrite folder',
+      description:
+        'What programs wrote into the overwrite folder, and the overwrite rules that sort such files. By default only ' +
+        'the files no enabled rule takes yet. `groups` sums up all of them by folder (two levels) and file extension, ' +
+        'largest first; `files` is one page of paths. `rules` are the saved rules in order (the first match wins; the ' +
+        'user switched off those with enabled: false).',
+      inputSchema: {
+        instanceDir,
+        profile,
+        includeCovered: z.boolean().default(false).describe('Also files a rule takes; `rule` is its index'),
+        text: z.string().optional().describe('Only paths containing this'),
+        offset: z.number().int().min(0).default(0),
+        limit: z.number().int().min(1).max(500).default(200),
+      },
+    },
+    tool(async ({ instanceDir, profile, ...query }) => text(overwriteSuggest.files((await open(instanceDir, profile)).handle, query))),
+  );
+
+  server.registerTool(
+    'suggest_overwrite_rules',
+    {
+      title: 'Suggest overwrite rules',
+      description:
+        'Shows the user overwrite rules on the Overwrite page, where they add or dismiss each one. Changes no rule and ' +
+        'moves no file. The rules go behind the saved ones, so each must take at least one file that no rule before it ' +
+        'takes; otherwise nothing is stored and the error names the rule. A call replaces your earlier suggestions. ' +
+        'Patterns ignore case and use `/`: `*` and `?` match within a name, `**` any folders; without `/` a pattern ' +
+        'matches a file or folder name at any depth; a folder also covers its contents. Returns the number of files per ' +
+        'rule, target mods that do not exist yet (the user can create them with one click) and the files left over.',
+      inputSchema: {
+        instanceDir,
+        profile,
+        summary: z.string().min(1).max(400).describe('One or two sentences for the user: what the files are'),
+        rules: z
+          .array(
+            z.object({
+              pattern: z.string().trim().min(1),
+              action: z
+                .enum(['move', 'log', 'discard'])
+                .describe('move: into the target mod; log: stays, listed on the Logs page; discard: to the trash'),
+              target: z.string().trim().default('').describe('For move: an installed mod (exact name) or the name of a new one'),
+              reason: z.string().min(1).max(300).describe('What wrote these files and why they belong there, one sentence'),
+            }),
+          )
+          .min(1)
+          .max(50),
+      },
+    },
+    tool(async ({ instanceDir, profile, summary, rules }) =>
+      text(overwriteSuggest.suggest(await open(instanceDir, profile), { summary, rules })),
+    ),
   );
 
   server.registerTool(

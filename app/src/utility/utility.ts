@@ -58,6 +58,7 @@ import type {
 } from '../shared/backend-api';
 import { serve, type Endpoint } from '../shared/rpc';
 import * as fomodSuggest from './ai/fomod-suggest';
+import * as overwriteSuggest from './ai/overwrite-suggest';
 import * as goals from './ai/goals';
 import { askAgain } from './ai/allowed-runs';
 import * as changes from './ai/changes';
@@ -241,6 +242,9 @@ const api: BackendApi = {
   modNames: (h) => native.modNames(h),
   overwriteRules: (h) => native.overwriteRules(h) as OverwriteRules,
   setOverwriteRules: (h, rules) => native.setOverwriteRules(h, rules),
+  overwriteCoverage: (h, rules) => overwriteSuggest.coverage(h, rules),
+  overwriteSuggestions: (dir) => overwriteSuggest.suggestions(dir),
+  dropOverwriteSuggestions: (dir, patterns) => overwriteSuggest.drop(dir, patterns),
   overwriteRulesCreateTargets: edit(native.overwriteRulesCreateTargets),
   overwriteRulesApply: async (h) => {
     const r = (await native.overwriteRulesApply(h)) as OverwriteRulesResult;

@@ -370,6 +370,36 @@ wrong, say so; do not guess. Change nothing; if something should change, propose
 set and ask for approval.
 `,
   },
+  {
+    id: 'suggest-overwrite-rules',
+    title: 'Suggest overwrite rules',
+    description: 'Suggest rules that sort the files in the overwrite folder',
+    body: `Suggest overwrite rules for the files that programs left in the overwrite folder. A rule
+applies to the files there now and to those the same program writes later.
+
+1. \`overwrite_files\` shows the files no rule takes yet and the saved rules. Page through
+   \`files\` when \`groups\` does not say enough.
+2. Find out what wrote the files and where they belong: \`list_tool_runs\` (which tools ran),
+   \`search\` for the file or plugin name (which mod it belongs to), \`list_mods\` for
+   output mods the user has already ("BodySlide Output", "Nemesis Output", …).
+3. Choose one action per kind of file:
+   - \`move\`: output of a tool goes into its output mod; settings an SKSE plugin or MCM
+     wrote go into one of the user's \`configMods\` (\`instance_summary\`), not into the mod
+     itself, where an update would replace them. Prefer an installed mod as the target; name a new
+     one only when none fits.
+   - \`log\`: logs that the program writes again at every start.
+   - \`discard\`: only caches and temporary files that are certainly made again. Never
+     for settings, saves, plugins or anything you are unsure about.
+4. Keep it to few rules: one pattern per kind of file, wide enough for the next run of the
+   program and narrow enough to leave other programs' files alone. No catch-all like \`*\`.
+   Specific patterns before general ones. Do not suggest a rule again that the user
+   switched off.
+5. Store them with \`suggest_overwrite_rules\`, a reason per rule. When it refuses a rule,
+   correct it and call it again with all of them.
+6. Report what you suggested and which files you left out and why. The user adds the rules
+   on the Overwrite page; do not move or delete anything yourself.
+`,
+  },
 ];
 
 /** The rules every agent reads before it works in an instance folder. */
@@ -461,6 +491,8 @@ plugins, the SKSE report, LOOT messages, overwrite markers) and lets you propose
   lead, not proof; say so.
 - Large instances have thousands of mods: use filters and paging (\`list_mods\`,
   \`list_plugins\`) instead of listing everything.
+- The overwrite folder holds what programs wrote: \`overwrite_files\` lists it. Rules that sort
+  such files are suggested with \`suggest_overwrite_rules\`; the user adds them in the app.
 - Answer in the user's language.
 `;
 
