@@ -67,6 +67,8 @@ export const ModFlag = {
   NoTags: 1 << 16,
   /** The user keeps their own configuration files in this mod. */
   ConfigMod: 1 << 17,
+  /** Some of its files are hidden from the game (`.mohidden`; active mods only). */
+  HasHidden: 1 << 18,
 } as const;
 export type ModFlagName = keyof typeof ModFlag;
 

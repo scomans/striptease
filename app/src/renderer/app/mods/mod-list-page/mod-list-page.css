@@ -95,7 +95,7 @@
 .grip {
   position: absolute;
   top: 0;
-  right: -6px;
+  right: 0;
   bottom: 0;
   width: 8px;
   cursor: col-resize;
@@ -121,7 +121,8 @@
   color: var(--st-color-fg-muted);
   font-size: var(--st-font-size-small);
 }
-.header .sort {
+/* One class only: `all` also resets `order` and `display`, which `.cols > .c-*` must win. */
+.sort {
   all: unset;
   cursor: pointer;
   overflow: hidden;

@@ -53,6 +53,8 @@ pub struct ModRow {
     pub files: u32,
     pub winning: u32,
     pub losing: u32,
+    /// Some of the mod's files are hidden by MO2 (`*.mohidden`; false for inactive mods).
+    pub has_hidden: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, Serialize)]
@@ -385,6 +387,7 @@ fn assemble(
                 files: s.files,
                 winning: s.winning,
                 losing: s.losing,
+                has_hidden: origin.is_some_and(|o| scans[o as usize].has_hidden),
             }
         })
         .collect();
@@ -567,6 +570,7 @@ mod tests {
         );
         write(&root.join("mods/Low/textures/a.dds"), "");
         write(&root.join("mods/Low/low.esp"), "");
+        write(&root.join("mods/Low/old.esp.mohidden"), "");
         write(&root.join("mods/High/Textures/A.dds"), "");
         write(&root.join("mods/Disabled/textures/a.dds"), "");
         write(&root.join("overwrite/SKSE/log.txt"), "");
@@ -578,6 +582,7 @@ mod tests {
         let low = &p.mods[1];
         assert_eq!(low.meta.mod_id, Some(42));
         assert_eq!((low.files, low.winning, low.losing), (2, 0, 1));
+        assert!(low.has_hidden && !p.mods[3].has_hidden);
         assert_eq!((p.mods[3].winning, p.mods[3].losing), (1, 0));
         assert_eq!(p.mods[2].origin, None);
         assert_eq!(p.overwrite.files, 1);

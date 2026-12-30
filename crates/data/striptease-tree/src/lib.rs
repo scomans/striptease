@@ -635,6 +635,11 @@ mod tests {
         let a = r.dirs.iter().find(|(d, _)| &**d == "a").unwrap().1;
         assert_eq!(dir_mtime(&tmp.join("a")), Some(a));
         assert!(scan_dir(&tmp.join("missing")).dirs.is_empty());
+        assert!(!r.has_hidden);
+        write(&tmp.join("a/b/d.txt.mohidden"));
+        let r = scan_dir(&tmp);
+        assert!(r.has_hidden);
+        assert_eq!(r.files, ["a/b/c.txt".into()]);
         fs::remove_dir_all(tmp).unwrap();
     }
 

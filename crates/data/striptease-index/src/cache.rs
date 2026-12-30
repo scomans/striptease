@@ -1,7 +1,7 @@
 //! `.striptease/index.db`: cached scan results per origin folder.
 //!
-//! One row per folder (keyed by its absolute path) with two blobs: the file list and the
-//! directory fingerprint (every directory with its mtime). A row is valid as long as all
+//! One row per folder (keyed by its absolute path) with two blobs, the file list and the
+//! directory fingerprint (every directory with its mtime), and whether it has hidden files. A row is valid as long as all
 //! recorded directories still have the same mtime. Thousands of small rows with packed
 //! blobs load much faster than one row per file.
 //!
@@ -14,7 +14,8 @@ use rusqlite::{Connection, params};
 use striptease_tree::ScanResult;
 
 /// Bump when the encoding or the scan rules change; old caches are discarded.
-const SCHEMA_VERSION: i64 = 2; // 2: special files (overlay whiteouts) are skipped
+/// 2: special files (overlay whiteouts) are skipped; 3: `has_hidden`.
+const SCHEMA_VERSION: i64 = 3;
 
 pub struct IndexCache {
     conn: Connection,
@@ -51,7 +52,8 @@ impl IndexCache {
                  CREATE TABLE origins (
                      dir   TEXT PRIMARY KEY,
                      dirs  BLOB NOT NULL,
-                     files BLOB NOT NULL
+                     files BLOB NOT NULL,
+                     has_hidden INTEGER NOT NULL
                  ) WITHOUT ROWID;",
             )?;
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -61,18 +63,26 @@ impl IndexCache {
 
     /// Loads every cached folder.
     pub fn load_all(&self) -> rusqlite::Result<HashMap<String, ScanResult>> {
-        let mut stmt = self.conn.prepare("SELECT dir, dirs, files FROM origins")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT dir, dirs, files, has_hidden FROM origins")?;
         let rows = stmt.query_map([], |r| {
             let dir: String = r.get(0)?;
             let dirs: Vec<u8> = r.get(1)?;
             let files: Vec<u8> = r.get(2)?;
-            Ok((dir, dirs, files))
+            let has_hidden: bool = r.get(3)?;
+            Ok((dir, dirs, files, has_hidden))
         })?;
         let mut out = HashMap::new();
         for row in rows {
-            let (dir, dirs, files) = row?;
+            let (dir, dirs, files, has_hidden) = row?;
             if let (Some(dirs), Some(files)) = (decode_dirs(&dirs), decode_files(&files)) {
-                out.insert(dir, ScanResult { files, dirs });
+                let scan = ScanResult {
+                    files,
+                    dirs,
+                    has_hidden,
+                };
+                out.insert(dir, scan);
             }
         }
         Ok(out)
@@ -88,12 +98,13 @@ impl IndexCache {
         let tx = self.conn.transaction()?;
         {
             let mut put = tx
-                .prepare("INSERT OR REPLACE INTO origins (dir, dirs, files) VALUES (?1, ?2, ?3)")?;
+                .prepare("INSERT OR REPLACE INTO origins (dir, dirs, files, has_hidden) VALUES (?1, ?2, ?3, ?4)")?;
             for (dir, scan) in store {
                 put.execute(params![
                     dir,
                     encode_dirs(&scan.dirs),
-                    encode_files(&scan.files)
+                    encode_files(&scan.files),
+                    scan.has_hidden
                 ])?;
             }
             let mut del = tx.prepare("DELETE FROM origins WHERE dir = ?1")?;
@@ -155,6 +166,7 @@ mod tests {
         let scan = ScanResult {
             files: vec!["a.esp".into(), "textures/ä.dds".into()],
             dirs: vec![("".into(), 1), ("textures".into(), -5)],
+            has_hidden: true,
         };
         let empty = ScanResult::default();
         {

@@ -16,6 +16,8 @@ pub struct ScanResult {
     /// in nanoseconds since the Unix epoch. Adding, removing or renaming a file changes
     /// the mtime of its directory, so this is a cheap fingerprint of the file list.
     pub dirs: Vec<(Box<str>, i64)>,
+    /// Something in the folder is hidden by MO2 (`*.mohidden`), so it is not in `files`.
+    pub has_hidden: bool,
 }
 
 fn mtime_ns(meta: &fs::Metadata) -> i64 {
@@ -69,6 +71,7 @@ pub fn scan_dir(root: &Path) -> ScanResult {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if visible_name(&name).is_some() {
+                out.has_hidden = true;
                 continue;
             }
             let rel = if prefix.is_empty() {

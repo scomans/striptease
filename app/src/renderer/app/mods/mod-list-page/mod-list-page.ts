@@ -121,6 +121,7 @@ const CHIPS: { flag: number; label: string }[] = [
   { flag: ModFlag.UpdateAvailable, label: 'Updates' },
   { flag: ModFlag.Disabled, label: 'Disabled' },
   { flag: ModFlag.Unused, label: 'Unused' },
+  { flag: ModFlag.HasHidden, label: 'Hidden files' },
   { flag: ModFlag.HasNotes, label: 'Notes' },
   { flag: ModFlag.HasTags, label: 'Tagged' },
   { flag: ModFlag.Fomod, label: 'FOMOD' },
@@ -533,6 +534,7 @@ export class ModListPage implements AfterViewInit, MeasuredList {
     const parts: string[] = [];
     if (row.winning) parts.push(`Wins ${row.winning} conflicting file(s)`);
     if (row.losing) parts.push(`Loses ${row.losing} file(s)`);
+    if (this.has(row.flags, ModFlag.HasHidden)) parts.push('Has files hidden from the game (.mohidden)');
     return parts.join('\n');
   }
 

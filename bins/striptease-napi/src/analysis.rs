@@ -45,7 +45,9 @@ pub mod flag {
     pub const NO_TAGS: u32 = 1 << 16;
     /// The user keeps their own configuration files in it.
     pub const CONFIG_MOD: u32 = 1 << 17;
-    pub const COUNT: usize = 18;
+    /// Some of its files are hidden from the game (`.mohidden`; active mods only).
+    pub const HAS_HIDDEN: u32 = 1 << 18;
+    pub const COUNT: usize = 19;
 }
 
 /// Recomputes the flags of every mod (cheap: one pass over the mods).
@@ -70,6 +72,9 @@ pub(crate) fn compute_flags(s: &Session) -> napi::Result<()> {
             }
             if m.origin.is_some() && (m.files == 0 || m.losing == m.files) {
                 f |= flag::UNUSED;
+            }
+            if m.has_hidden {
+                f |= flag::HAS_HIDDEN;
             }
             if m.meta.has_notes
                 || notes

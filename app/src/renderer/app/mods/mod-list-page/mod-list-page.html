@@ -216,6 +216,9 @@
                   @if (row.losing) {
                     <span class="st-icon lose" style="--icon: var(--st-icon-lose)"></span>
                   }
+                  @if (has(row.flags, F.HasHidden)) {
+                    <span class="st-icon muted" style="--icon: var(--st-icon-hidden)"></span>
+                  }
                 </span>
                 <span class="c-state">
                   @if (has(row.flags, F.SkseBroken)) {
