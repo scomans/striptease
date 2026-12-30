@@ -229,6 +229,7 @@ const api: BackendApi = {
   toolIgnoreDirty: (h, plugin, ignore) => native.toolIgnoreDirty(h, plugin, ignore),
   toolRun: (dir, profile, request) => toolRuns.startRun(dir, profile, request, 'user'),
   toolRuns: (dir, limit) => toolRuns.runs(dir, limit),
+  toolRunCancel: (id) => toolRuns.cancelRun(id),
   toolRunApply: (dir, profile, id) => toolRuns.applyRun(dir, profile, id),
   toolRunRevert: (dir, profile, id) => toolRuns.revertRun(dir, profile, id),
   recordConflicts: async (h, plugin, limit) =>

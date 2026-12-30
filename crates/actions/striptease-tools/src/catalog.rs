@@ -11,6 +11,8 @@
 
 use serde::Serialize;
 
+use crate::lodlite;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Automation {
@@ -53,6 +55,10 @@ pub enum OutputPolicy {
     /// The program writes into its own output folder (outside `Data`); the folder
     /// becomes (or replaces the contents of) the mod `<output mod name>`.
     OutputFolder,
+    /// The program keeps `<output mod name>` up to date itself: it reads its earlier output
+    /// there and writes in place. It runs without the deployment, its output is read as
+    /// progress, and the run cannot be reverted (the output can always be built again).
+    OutputMod,
     /// Nothing is written through the overlay (built-in actions).
     None,
 }
@@ -66,7 +72,7 @@ pub struct ActionDef {
     pub description: &'static str,
     pub params: &'static [ParamDef],
     pub output: OutputPolicy,
-    /// Name of the mod created from an output folder (`OutputFolder` only).
+    /// Name of the mod with the output (`OutputFolder` and `OutputMod` only).
     pub output_mod: Option<&'static str>,
     /// Plugins named in the parameters are modified in place; they are backed up before
     /// the run so the run can be reverted (also on Windows, where usvfs writes in place).
@@ -375,6 +381,54 @@ pub static TOOLS: &[ToolDef] = &[
         notes: "Like DynDOLOD: choices in the window, output folder and game mode set by us.",
     },
     ToolDef {
+        id: lodlite::TOOL_ID,
+        url: "https://github.com/YoucefNabil/lodlite/releases",
+        name: "lodlite",
+        purpose: "Distant LOD for objects, trees and terrain without plugins (alpha)",
+        exe_names: &["lodlite_cli.exe"],
+        automation: Automation::Cli,
+        actions: &[ActionDef {
+            id: "update",
+            title: "Update LOD",
+            automation: Automation::Cli,
+            description: "Builds the LOD of every world whose plugins or files changed, straight into \
+                the mod 'lodlite - Output'. The first build takes long (25 minutes for 1300 mods), \
+                a run without changes seconds. The instance cannot be edited meanwhile. Cannot be \
+                reverted; disable the output mod instead.",
+            params: &[
+                ParamDef {
+                    id: "force",
+                    kind: ParamKind::Flag,
+                    required: false,
+                    description: "Check every part again, also in worlds without changes",
+                },
+                ParamDef {
+                    id: "mapLod",
+                    kind: ParamKind::Flag,
+                    required: false,
+                    description: "Also build level 32 object LOD for 3D world map mods (not for paper maps)",
+                },
+                ParamDef {
+                    id: "skipSeasons",
+                    kind: ParamKind::Flag,
+                    required: false,
+                    description: "No seasonal LOD, even with Seasons of Skyrim installed",
+                },
+                ParamDef {
+                    id: "excludeWorlds",
+                    kind: ParamKind::Text,
+                    required: false,
+                    description: "Comma-separated editor ids of worlds to leave out",
+                },
+            ],
+            output: OutputPolicy::OutputMod,
+            output_mod: Some(lodlite::OUTPUT_MOD),
+            modifies_targets: false,
+        }],
+        notes: "Replaces TexGen, DynDOLOD and xLODGen: do not use their output together with it. Its \
+            SKSE plugin (lodlite.dll) is a separate mod. Not for Skyrim VR.",
+    },
+    ToolDef {
         id: "bodyslide",
         url: "https://www.nexusmods.com/skyrimspecialedition/mods/201",
         name: "BodySlide",
@@ -573,7 +627,10 @@ mod tests {
             }
             for a in t.actions {
                 assert_eq!(
-                    a.output == OutputPolicy::OutputFolder,
+                    matches!(
+                        a.output,
+                        OutputPolicy::OutputFolder | OutputPolicy::OutputMod
+                    ),
                     a.output_mod.is_some()
                 );
             }

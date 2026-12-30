@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::ActionDef;
+use crate::catalog::{ActionDef, OutputPolicy};
 use crate::detect::DetectedTool;
-use crate::{Error, Params};
+use crate::{Error, Params, lodlite};
 
 /// Game edition, for tools that need a mode switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,8 +25,11 @@ pub struct Context {
     pub game: Game,
     /// The game's `Data` folder (the overlay's mount point on Linux).
     pub data_dir: PathBuf,
-    /// Folder for tools that write into their own output folder (`OutputFolder` policy).
+    /// Where tools with an output of their own write: the run's output folder
+    /// (`OutputFolder`) or the output mod's folder (`OutputMod`).
     pub output_dir: PathBuf,
+    /// The folders for tools that read the instance themselves.
+    pub setup: lodlite::Setup,
     /// Arguments are Windows paths of a Wine prefix (Linux).
     pub wine_paths: bool,
 }
@@ -60,6 +63,14 @@ pub struct Invocation {
     pub args: Vec<String>,
     pub cwd: Option<PathBuf>,
     pub steam_app_id: Option<u32>,
+    /// Runs inside the deployment (virtual `Data`); otherwise only in the game's prefix.
+    #[serde(default = "deployed_by_default")]
+    pub deployed: bool,
+}
+
+/// Records of older runs do not say it: all of them were.
+fn deployed_by_default() -> bool {
+    true
 }
 
 /// Splits an MO2 argument string (double quotes group, no escapes).
@@ -239,6 +250,16 @@ pub fn invocation(
             }
             args.push(format!("-o:{}", ctx.tool_path(&ctx.output_dir)));
         }
+        (lodlite::TOOL_ID, "update") => {
+            args = lodlite::build_args(
+                &program,
+                &ctx.data_dir,
+                &ctx.output_dir,
+                &ctx.setup,
+                params,
+                |p| ctx.tool_path(p),
+            );
+        }
         ("pandora", "generate") => {
             args.extend(configured.into_iter().filter(|a| {
                 let l = a.to_ascii_lowercase();
@@ -288,6 +309,7 @@ pub fn invocation(
             .parse()
             .ok()
             .filter(|&n: &u32| n > 0),
+        deployed: action.output != OutputPolicy::OutputMod,
     })
 }
 
@@ -353,6 +375,14 @@ mod tests {
             game: Game::SkyrimSE,
             data_dir: "/games/Skyrim/Data".into(),
             output_dir: "/inst/.striptease/tool-runs/7/output".into(),
+            setup: lodlite::Setup {
+                instance: "/inst".into(),
+                profile: "Main".into(),
+                profile_dir: "/base/profiles/Main".into(),
+                mods_dir: "/base/mods".into(),
+                overwrite_dir: "/base/overwrite".into(),
+                skyrim_ini: None,
+            },
             wine_paths: true,
         }
     }
@@ -427,6 +457,28 @@ mod tests {
         assert_eq!(
             inv.args,
             ["-sse", "-o:Z:\\inst\\.striptease\\tool-runs\\7\\output"]
+        );
+    }
+
+    #[test]
+    fn lodlite_gets_every_folder_and_runs_without_the_deployment() {
+        let t = detected("lodlite", "/tools/lodlite/lodlite_cli.exe", "");
+        let a = tool("lodlite").unwrap().action("update").unwrap();
+        let p = params(serde_json::json!({"force": true, "excludeWorlds": "A, B"}));
+        let inv = invocation(&t, a, &p, &[], &ctx()).unwrap();
+        assert!(!inv.deployed);
+        assert_eq!(inv.args[0], "world");
+        let has = |name: &str, value: &str| inv.args.windows(2).any(|w| w == [name, value]);
+        assert!(has("--mods", "Z:\\base\\mods"));
+        assert!(has("--profile-dir", "Z:\\base\\profiles\\Main"));
+        assert!(has("--game", "Z:\\games\\Skyrim"));
+        assert!(has("--cache", "Z:\\tools\\lodlite\\cache\\trees"));
+        assert!(has("--exclude-worlds", "A, B"));
+        assert!(has("--force", "1"));
+        assert!(
+            !inv.args
+                .iter()
+                .any(|a| a == "--seasons" || a == "--map-lod32")
         );
     }
 

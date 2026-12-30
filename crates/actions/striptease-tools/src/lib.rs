@@ -12,6 +12,7 @@
 //! - [`sidecar`]: client for the Mutagen helper `striptease-records` (field-level diffs).
 //! - [`esl`], [`bsa`]: the built-in ESL flagging and BSA packing.
 //! - [`dotnet`]: .NET runtimes tools need under Wine/Proton and Microsoft's installers.
+//! - [`lodlite`]: command line and output of lodlite, which updates its output mod itself.
 //! - [`logs`]: SKSE plugin logs and crash logs, mapped to mods.
 //! - [`setup`]: installs a tool from its downloaded archive into the instance's tools folder.
 
@@ -22,6 +23,7 @@ pub mod detect;
 pub mod dotnet;
 pub mod esl;
 pub mod freeze;
+pub mod lodlite;
 pub mod logs;
 pub mod records;
 pub mod run;

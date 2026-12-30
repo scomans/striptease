@@ -7,7 +7,8 @@
 //!   overwrite folder, so the result can be inspected before it is merged.
 //! - `output/`: output folder of tools that write outside `Data` (DynDOLOD, TexGen, xLODGen).
 //! - `backup/`: originals of files the run replaced or removed.
-//! - `logs/`: copies of the tool's log (only what this run added).
+//! - `logs/`: copies of the tool's log (only what this run added), and [`CONSOLE_LOG`]: the
+//!   output of a tool that runs without the deployment.
 //! - `run.json`: the [`RunRecord`].
 //!
 //! Applying follows MO2's behavior: changed files go back into the mod that provided them
@@ -27,6 +28,8 @@ use crate::Error;
 use crate::command::Invocation;
 
 pub const RUNS_DIR: &str = "tool-runs";
+/// What a console program printed, in the run's `logs/`.
+pub const CONSOLE_LOG: &str = "console.log";
 /// Runs kept per instance (older ones are removed with their backups).
 pub const KEEP_RUNS: usize = 30;
 
@@ -229,6 +232,16 @@ impl RunDir {
     }
     pub fn logs(&self) -> PathBuf {
         self.dir.join("logs")
+    }
+
+    pub fn console_log(&self) -> PathBuf {
+        self.logs().join(CONSOLE_LOG)
+    }
+    /// The console output so far (empty when there is none).
+    pub fn console_text(&self) -> String {
+        fs::read(self.console_log())
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default()
     }
 
     pub fn load(&self) -> Result<RunRecord, Error> {
@@ -471,6 +484,7 @@ pub fn collect(run: &RunDir, rec: &mut RunRecord, provider: &dyn Fn(&str) -> Opt
     }
     // Logs: the watched ones (outside the overlay) and logs the tool wrote into Data.
     let mut logs = Vec::new();
+    logs.extend(excerpt(run, CONSOLE_LOG, &run.console_text()));
     for w in &rec.watched_logs {
         let name = w
             .path
@@ -711,6 +725,11 @@ pub fn apply(
 pub fn revert(run: &RunDir, rec: &mut RunRecord) -> Result<(), Error> {
     if rec.status != RunStatus::Applied {
         return Err(Error::Invalid("only applied runs can be reverted".into()));
+    }
+    if rec.applied.is_empty() {
+        return Err(Error::Invalid(
+            "this run changed its output mod itself; there is nothing to put back".into(),
+        ));
     }
     let parked = run.dir.join("reverted");
     for (n, a) in rec.applied.iter().enumerate().rev() {

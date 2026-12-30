@@ -1,429 +1,391 @@
-<div class="page">
-  <nav class="jobs" aria-label="Jobs">
+<div class="st-toolbar">
+  <strong>Tools</strong>
+  <span class="muted">profile {{ ws.session()?.profile }}</span>
+  <span class="st-spacer"></span>
+  <button class="st-button" (click)="reload()">Refresh</button>
+  <button
+    class="st-button"
+    [disabled]="blocked()"
+    (click)="installTool()"
+    title="Install SSEEdit, DynDOLOD, Synthesis, … from the archive you downloaded"
+  >
+    Install a tool…
+  </button>
+</div>
+@if (notice()) {
+  <div class="st-banner msg ok">
+    {{ notice() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="notice.set('')">Dismiss</button>
+  </div>
+}
+
+@if (running(); as r) {
+  <div class="st-banner msg info">
+    <span class="spinner"></span>
+    <div>
+      <strong>{{ toolName(r.tool) }} is running.</strong>
+      @if (progress(r); as p) {
+        {{ p.text }} The first build can take half an hour; the instance cannot be edited meanwhile.
+        <progress [attr.value]="p.total ? p.done : null" [max]="p.total || 1"></progress>
+      } @else {
+        {{ waitsForUser(r) ? 'Work in its window and close it when you are done; the result is collected then.' : 'This takes a moment.' }}
+      }
+    </div>
+    @if (progress(r)) {
+      <span class="st-spacer"></span>
+      <button class="st-button" (click)="cancel(r)">Stop</button>
+    }
+  </div>
+}
+@if (error()) {
+  <div class="st-banner msg">
+    {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
+  </div>
+}
+@if (registry(); as reg) {
+  @if (!reg.ok) {
+    <div class="st-banner msg warn">
+      <span>
+        The registry has no valid <code>Installed Path</code> entry for the game, so xEdit, BodySlide and other tools may not find it{{
+          reg.prefix ? ' (Wine prefix)' : ''
+        }}.
+        <details>
+          <summary>Details</summary>
+          @for (e of reg.entries; track e.key) {
+            <div class="small mono">
+              {{ e.ok ? '✓' : '✗' }} {{ e.key }} → {{ e.current ?? 'missing' }}
+              @if (!e.ok) {
+                <span class="muted">(should be {{ e.expected }})</span>
+              }
+            </div>
+          }
+        </details>
+      </span>
+      <span class="st-spacer"></span>
+      <button
+        class="st-button"
+        [disabled]="busy()"
+        [title]="
+          reg.prefix
+            ? 'Imports the entries with reg.exe in the Wine prefix'
+            : 'Opens regedit with administrator rights; it asks before importing'
+        "
+        (click)="fixRegistry()"
+      >
+        Add the entries
+      </button>
+    </div>
+  }
+}
+
+<div class="body">
+  <nav class="list" aria-label="Jobs">
     @for (j of jobs(); track j.id) {
-      <button type="button" class="job" [class.active]="active() === j.id" (click)="jump(j.id)">
-        <span class="dot" [class]="j.state"></span>
-        <span class="job-name">{{ j.title }}</span>
+      <button type="button" class="job" [class.selected]="current().id === j.id" (click)="select(j.id)">
+        <span class="job-main">
+          <strong>{{ j.title }}</strong>
+          <span class="muted small">{{ j.hint }}</span>
+        </span>
         @if (j.count) {
-          <span class="count">{{ j.count }}</span>
+          <span class="st-badge todo">{{ j.count }}</span>
+        }
+        @if (j.missing) {
+          <span class="st-badge">not installed</span>
         }
       </button>
     }
   </nav>
-  <div class="main">
-    <header>
-      <div>
-        <h1>Tools</h1>
-        <p class="muted">
-          Common modding jobs. Tools run inside the virtual Data folder; what they write lands in your mods and can be undone below.
-        </p>
+  @if (current(); as job) {
+    <section class="detail">
+      <div class="detail-head">
+        <h2>{{ job.title }}</h2>
+        @if (job.tool) {
+          <ng-container *ngTemplateOutlet="status; context: { $implicit: tool(job.tool) }" />
+        }
       </div>
-      <button
-        class="st-button"
-        [disabled]="blocked()"
-        (click)="installTool()"
-        title="Install SSEEdit, DynDOLOD, Synthesis, … from the archive you downloaded"
-      >
-        Install a tool…
-      </button>
-      <button class="st-button ghost" (click)="reload()">Refresh</button>
-    </header>
-    @if (notice()) {
-      <div class="st-banner ok">
-        {{ notice() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="notice.set('')">Dismiss</button>
-      </div>
-    }
-
-    @if (running(); as r) {
-      <div class="running">
-        <span class="spinner"></span>
-        <div>
-          <strong>{{ toolName(r.tool) }} is running.</strong>
-          {{
-            waitsForUser(r) ? 'Work in its window and close it when you are done; the result is collected then.' : 'This takes a moment.'
-          }}
-        </div>
-      </div>
-    }
-    @if (error()) {
-      <div class="st-banner">
-        {{ error() }} <span class="st-spacer"></span><button class="st-button ghost" (click)="error.set('')">Dismiss</button>
-      </div>
-    }
-    @if (readOnly()) {
-      <div class="st-banner warn">The instance is open in another program (e.g. MO2). Tools can only run when it is closed there.</div>
-    }
-    @if (registry(); as reg) {
-      @if (!reg.ok) {
-        <div class="st-banner warn">
-          <span>
-            The registry has no valid <code>Installed Path</code> entry for the game, so xEdit, BodySlide and other tools may not find it{{
-              reg.prefix ? ' (Wine prefix)' : ''
-            }}.
-            <details>
-              <summary>Details</summary>
-              @for (e of reg.entries; track e.key) {
-                <div class="small mono">
-                  {{ e.ok ? '✓' : '✗' }} {{ e.key }} → {{ e.current ?? 'missing' }}
-                  @if (!e.ok) {
-                    <span class="muted">(should be {{ e.expected }})</span>
+      @switch (job.id) {
+        @case ('patches') {
+          <p class="muted">
+            Patches that combine your mods; build them again when the plugin list changes. Set up the patchers in Synthesis first: “Run
+            patchers” then builds the patch without opening its window. Wrye Bash opens: build the Bashed Patch there, close it when it is
+            done.
+          </p>
+          <ng-container *ngTemplateOutlet="toolRows; context: { $implicit: patchTools }" />
+        }
+        @case ('lod') {
+          <p class="muted">Distant terrain, objects and trees. Use either DynDOLOD with its companions or lodlite, not both.</p>
+          <h3>DynDOLOD and xLODGen</h3>
+          <p class="muted">
+            Each step opens its tool: choose the options there, start it, close it when it is done. The output becomes its own mod at the
+            top of your list.
+          </p>
+          <ol class="steps">
+            @for (step of lodSteps; track step.id) {
+              <li>
+                <div class="label">
+                  <span class="item-name">{{ step.label }}</span>
+                  <span class="muted small sub">{{
+                    tool(step.id)?.via
+                      ? 'Runs SSEEdit in its LODGen mode. The xLODGen beta has the newest terrain features: install it from the gear menu'
+                      : step.hint
+                  }}</span>
+                </div>
+                @if (tool(step.id)?.installed) {
+                  @if (step.id === 'dyndolod') {
+                    <st-endorse [modId]="nexusId('dyndolod')" name="DynDOLOD" />
                   }
-                </div>
-              }
-            </details>
-          </span>
-          <span class="st-spacer"></span>
-          <button
-            class="st-button"
-            [disabled]="busy()"
-            [title]="
-              reg.prefix
-                ? 'Imports the entries with reg.exe in the Wine prefix'
-                : 'Opens regedit with administrator rights; it asks before importing'
-            "
-            (click)="fixRegistry()"
-          >
-            Add the entries
-          </button>
-        </div>
-      }
-    }
-
-    <div class="grid">
-      <!-- Synthesis -->
-      <section class="card" id="job-synthesis">
-        <div class="card-head">
-          <h2>Run Synthesis patchers</h2>
-          <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('synthesis') }" />
-        </div>
-        <p class="muted">
-          Builds the patch from your Synthesis pipeline without opening its window. Set up the patchers in Synthesis first.
-        </p>
-        @if (tool('synthesis')?.installed) {
-          <div class="actions">
-            <button
-              class="st-button primary"
-              [disabled]="blocked()"
-              (click)="start({ tool: 'synthesis', action: 'runPipeline', params: {} })"
-            >
-              Run patchers
-            </button>
-            <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'synthesis', action: 'open', params: {} })">
-              Open Synthesis
-            </button>
-          </div>
-        } @else {
-          <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('synthesis') }" />
-        }
-      </section>
-
-      <!-- LOD -->
-      <section class="card" id="job-lod">
-        <div class="card-head">
-          <h2>Generate LOD</h2>
-        </div>
-        <p class="muted">
-          Distant terrain, objects and trees. Each step opens its tool: choose the options there, start it, close it when it is done. The
-          output becomes its own mod at the top of your list.
-        </p>
-        <ol class="steps">
-          @for (step of lodSteps; track step.id) {
-            <li>
-              <div class="label">
-                <span class="item-name">{{ step.label }}</span>
-                <span class="muted small sub">{{
-                  tool(step.id)?.via
-                    ? 'Runs SSEEdit in its LODGen mode. The xLODGen beta has the newest terrain features: install it from the gear menu'
-                    : step.hint
-                }}</span>
-              </div>
-              @if (tool(step.id)?.installed) {
-                @if (step.id === 'dyndolod') {
-                  <st-endorse [modId]="nexusId('dyndolod')" name="DynDOLOD" />
-                }
-                <button class="st-button" [disabled]="blocked()" (click)="start({ tool: step.id, action: 'generate', params: {} })">
-                  Start
-                </button>
-                <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: step.id }" />
-              } @else {
-                <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(step.id) }" />
-              }
-            </li>
-          }
-        </ol>
-        @if (resources().length) {
-          <h3>Needed next to the tools</h3>
-          <ul class="items">
-            @for (r of resources(); track r.def.modId) {
-              <li>
-                <div class="label">
-                  <span class="item-name">{{ r.def.name }}{{ r.def.required ? '' : ' (recommended)' }}</span>
-                  <span class="muted small sub">{{ fetching()[r.def.modId] || (r.mod ? 'Installed as ' + r.mod : r.def.hint) }}</span>
-                </div>
-                @if (r.mod) {
-                  <st-endorse [modId]="r.def.modId" [name]="r.def.name" />
-                  <span class="pill ready">installed</span>
-                } @else if (fetching()[r.def.modId]) {
-                  <span class="spinner"></span>
+                  <button class="st-button" [disabled]="blocked()" (click)="start({ tool: step.id, action: 'generate', params: {} })">
+                    Start
+                  </button>
+                  <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: step.id }" />
                 } @else {
-                  <button
-                    class="st-button"
-                    [disabled]="readOnly()"
-                    (click)="fetchResource(r)"
-                    title="Downloads the newest main file from Nexus and installs it as a mod"
-                  >
-                    Download and install
-                  </button>
+                  <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(step.id) }" />
                 }
               </li>
             }
-          </ul>
-        }
-      </section>
-
-      <!-- BodySlide -->
-      <section class="card" id="job-bodies">
-        <div class="card-head">
-          <h2>Build bodies and outfits</h2>
-          <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('bodyslide') }" />
-        </div>
-        <p class="muted">Builds the meshes of a BodySlide group with a preset, without opening BodySlide.</p>
-        @if (tool('bodyslide')?.installed) {
-          <div class="fields">
-            <label
-              >Groups
-              <input class="st-input" placeholder="e.g. CBBE, 3BA" [value]="groups()" (input)="groups.set($any($event.target).value)"
-            /></label>
-            <label
-              >Preset
-              <input class="st-input" placeholder="e.g. CBBE Curvy" [value]="preset()" (input)="preset.set($any($event.target).value)"
-            /></label>
-          </div>
-          <div class="actions">
-            <button class="st-button primary" [disabled]="blocked() || !groups().trim() || !preset().trim()" (click)="buildBodies()">
-              Build
-            </button>
-            <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'bodyslide', action: 'open', params: {} })">
-              Open BodySlide
-            </button>
-            @if (tool('outfitstudio')?.installed) {
-              <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'outfitstudio', action: 'open', params: {} })">
-                Open Outfit Studio
-              </button>
-            }
-          </div>
-        } @else {
-          <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('bodyslide') }" />
-        }
-      </section>
-
-      <!-- Animations, Bashed Patch -->
-      <section class="card" id="job-animations">
-        <div class="card-head">
-          <h2>Animations and Bashed Patch</h2>
-        </div>
-        <p class="muted">
-          Run the animation generator after installing animation or behavior mods, Wrye Bash for a Bashed Patch. Open starts the window: run
-          it there, close it when it is done. Pandora's Generate runs on its own with the mods chosen in its last run.
-        </p>
-        <ul class="items">
-          @for (id of generatorTools; track id) {
-            <li>
-              <div class="label">
-                <span class="item-name">{{ tool(id)?.def?.name }}</span>
-                <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
-              </div>
-              @if (tool(id)?.installed) {
-                @if (id === 'pandora') {
-                  <button
-                    class="st-button"
-                    [disabled]="blocked()"
-                    title="Runs Pandora with the mods chosen in its last run and closes it when done"
-                    (click)="start({ tool: id, action: 'generate', params: {} })"
-                  >
-                    Generate
-                  </button>
-                }
-                <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
-                <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: id }" />
-              } @else {
-                <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
-              }
-            </li>
-          }
-        </ul>
-      </section>
-
-      <!-- Editing -->
-      <section class="card" id="job-edit">
-        <div class="card-head">
-          <h2>Edit plugins</h2>
-        </div>
-        <p class="muted">
-          To open specific plugins, use <em>Open in xEdit</em> in a plugin's details or a mod's right-click menu: it can also load every
-          plugin that conflicts with them.
-        </p>
-        <ul class="items">
-          @for (id of editTools; track id) {
-            <li>
-              <div class="label">
-                <span class="item-name">{{ tool(id)?.def?.name }}</span>
-                <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
-              </div>
-              @if (tool(id)?.installed) {
-                @if (id === 'pandora') {
-                  <button
-                    class="st-button"
-                    [disabled]="blocked()"
-                    title="Runs Pandora with the mods chosen in its last run and closes it when done"
-                    (click)="start({ tool: id, action: 'generate', params: {} })"
-                  >
-                    Generate
-                  </button>
-                }
-                <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
-                <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: id }" />
-              } @else {
-                <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
-              }
-            </li>
-          }
-        </ul>
-      </section>
-
-      <!-- Clean plugins -->
-      <section class="card" id="job-clean">
-        <div class="card-head">
-          <h2>Clean dirty plugins</h2>
-          <ng-container *ngTemplateOutlet="status; context: { $implicit: tool('xedit') }" />
-        </div>
-        <p class="muted">
-          Removes leftovers from mod authors (identical-to-master records, deleted references) with xEdit's Quick Auto Clean. Runs on its
-          own.
-        </p>
-        @if (dirty().length) {
-          <ul class="items scroll">
-            @for (d of dirty(); track d.name) {
-              <li>
-                <div class="label">
-                  <span class="item-name">{{ d.name }}</span>
-                  <span class="muted small sub">{{ dirtyText(d) }}</span>
-                </div>
-                @if (navmeshes(d)) {
-                  <span class="warn small" title="xEdit cannot fix deleted navmeshes; look for a patch on Nexus">needs a patch</span>
-                }
-                <button class="st-button ghost" title="Leave this plugin as it is and hide it here" (click)="ignoreDirty(d.name, true)">
-                  Ignore
-                </button>
-                @if (tool('xedit')?.installed) {
-                  <button class="st-button" [disabled]="blocked()" (click)="clean([d.name])">Clean</button>
-                }
-              </li>
-            }
-          </ul>
-          @if (tool('xedit')?.installed && dirty().length > 1) {
-            <div class="actions">
-              <button class="st-button primary" [disabled]="blocked()" (click)="clean(dirtyNames())">Clean all {{ dirty().length }}</button>
-              @if (queue(); as q) {
-                <span class="muted small">{{ q.done }} of {{ q.total }} done</span>
-              }
-            </div>
-          }
-        } @else {
-          <p class="ok">LOOT reports no dirty plugins{{ ignored().length ? ' apart from the ignored ones' : '' }}.</p>
-        }
-        @if (ignored().length) {
-          <details class="ignored">
-            <summary class="muted small">{{ ignored().length }} ignored</summary>
+          </ol>
+          @if (resources().length) {
+            <h3>Needed next to the tools</h3>
             <ul class="items">
-              @for (name of ignored(); track name) {
+              @for (r of resources(); track r.def.modId) {
                 <li>
                   <div class="label">
-                    <span class="item-name">{{ name }}</span>
+                    <span class="item-name">{{ r.def.name }}{{ r.def.required ? '' : ' (recommended)' }}</span>
+                    <span class="muted small sub">{{ fetching()[r.def.modId] || (r.mod ? 'Installed as ' + r.mod : r.def.hint) }}</span>
                   </div>
-                  <button class="st-button ghost" (click)="ignoreDirty(name, false)">Show again</button>
+                  @if (r.mod) {
+                    <st-endorse [modId]="r.def.modId" [name]="r.def.name" />
+                    <span class="st-badge ready">installed</span>
+                  } @else if (fetching()[r.def.modId]) {
+                    <span class="spinner"></span>
+                  } @else {
+                    <button
+                      class="st-button"
+                      [disabled]="readOnly()"
+                      (click)="fetchResource(r)"
+                      title="Downloads the newest main file from Nexus and installs it as a mod"
+                    >
+                      Download and install
+                    </button>
+                  }
                 </li>
               }
             </ul>
-          </details>
-        }
-        @if (!tool('xedit')?.installed) {
-          <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('xedit') }" />
-        }
-      </section>
-
-      <!-- ESL -->
-      <section class="card" id="job-esl">
-        <div class="card-head">
-          <h2>Free plugin slots</h2>
-          <span class="pill builtin">built in</span>
-        </div>
-        <p class="muted">
-          Small plugins can load as light plugins (ESL) and stop counting against the limit of 254. Nothing is renumbered, so saves and
-          patches keep working.
-        </p>
-        @if (!candidates()?.analyzed) {
-          <p class="muted">Needs an analysis of the profile first.</p>
-        } @else if (candidates()?.esl?.length) {
-          <ul class="items scroll">
-            @for (c of candidates()!.esl; track c.plugin) {
-              <li>
-                <div class="label">
-                  <span class="item-name">{{ c.plugin }}</span>
-                  <span class="muted small sub">{{ c.mod }}</span>
-                </div>
-                <button class="st-button" [disabled]="blocked()" (click)="flagEsl([c.plugin])">Make light</button>
-              </li>
-            }
-          </ul>
-          @if (candidates()!.esl.length > 1) {
+          }
+          <h3>lodlite <span class="st-badge">alpha</span></h3>
+          <p class="muted">
+            Builds all LOD at once, without plugins, and later only what changed. Writes into the mod “lodlite - Output”; needs its SKSE
+            plugin, installed as a normal mod.
+          </p>
+          @if (tool('lodlite')?.installed) {
+            <details>
+              <summary class="muted small">Options</summary>
+              <div class="checks">
+                <label
+                  ><input type="checkbox" [checked]="lodForce()" (change)="lodForce.set($any($event.target).checked)" /> Check everything
+                  again</label
+                >
+                <label title="For ACMOS, A Quality World Map and similar; not for paper maps"
+                  ><input type="checkbox" [checked]="lodMap()" (change)="lodMap.set($any($event.target).checked)" /> LOD for 3D world
+                  maps</label
+                >
+                <label
+                  ><input type="checkbox" [checked]="lodSkipSeasons()" (change)="lodSkipSeasons.set($any($event.target).checked)" /> No
+                  seasonal LOD</label
+                >
+              </div>
+              <div class="fields">
+                <label
+                  >Worlds to leave out
+                  <input
+                    class="st-input"
+                    placeholder="e.g. DLC2SolstheimWorld"
+                    [value]="lodExclude()"
+                    (input)="lodExclude.set($any($event.target).value)"
+                /></label>
+              </div>
+            </details>
             <div class="actions">
-              <button class="st-button primary" [disabled]="blocked()" (click)="flagEsl(eslNames())">
-                Make all {{ candidates()!.esl.length }} light
+              <button class="st-button primary" [disabled]="blocked()" (click)="updateLod()">Update LOD</button>
+              <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: 'lodlite' }" />
+            </div>
+          } @else {
+            <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('lodlite') }" />
+          }
+        }
+        @case ('bodies') {
+          <p class="muted">Builds the meshes of a BodySlide group with a preset, without opening BodySlide.</p>
+          @if (tool('bodyslide')?.installed) {
+            <div class="fields">
+              <label
+                >Groups
+                <input class="st-input" placeholder="e.g. CBBE, 3BA" [value]="groups()" (input)="groups.set($any($event.target).value)"
+              /></label>
+              <label
+                >Preset
+                <input class="st-input" placeholder="e.g. CBBE Curvy" [value]="preset()" (input)="preset.set($any($event.target).value)"
+              /></label>
+            </div>
+            <div class="actions">
+              <button class="st-button primary" [disabled]="blocked() || !groups().trim() || !preset().trim()" (click)="buildBodies()">
+                Build
               </button>
-              @if (queue(); as q) {
-                <span class="muted small">{{ q.done }} of {{ q.total }} done</span>
+              <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'bodyslide', action: 'open', params: {} })">
+                Open BodySlide
+              </button>
+              @if (tool('outfitstudio')?.installed) {
+                <button class="st-button" [disabled]="blocked()" (click)="start({ tool: 'outfitstudio', action: 'open', params: {} })">
+                  Open Outfit Studio
+                </button>
               }
             </div>
+          } @else {
+            <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('bodyslide') }" />
           }
-        } @else {
-          <p class="ok">No plugin needs it.</p>
         }
-      </section>
-
-      <!-- BSA -->
-      <section class="card" id="job-bsa">
-        <div class="card-head">
-          <h2>Pack loose files into archives</h2>
-          <span class="pill builtin">built in</span>
-        </div>
-        <p class="muted">
-          Mods with many loose files load faster from a BSA. Only mods whose files do not override other mods are listed, so nothing changes
-          in game.
-        </p>
-        @if (candidates()?.bsa?.length) {
-          <ul class="items scroll">
-            @for (c of candidates()!.bsa; track c.mod) {
-              <li>
-                <div class="label">
-                  <span class="item-name">{{ c.mod }}</span>
-                  <span class="muted small sub"
-                    >{{ c.files }} {{ c.files === 1 ? 'file' : 'files' }}{{ c.textures ? ', ' + c.textures + ' textures' : '' }}</span
-                  >
-                </div>
-                <button class="st-button" [disabled]="blocked()" (click)="pack(c.mod)">Pack</button>
-              </li>
+        @case ('animations') {
+          <p class="muted">
+            Run the animation generator after installing animation or behavior mods. Open starts the window: run it there, close it when it
+            is done. Pandora's Generate runs on its own with the mods chosen in its last run.
+          </p>
+          <ng-container *ngTemplateOutlet="toolRows; context: { $implicit: generatorTools }" />
+        }
+        @case ('edit') {
+          <p class="muted">
+            To open specific plugins, use <em>Open in xEdit</em> in a plugin's details or a mod's right-click menu: it can also load every
+            plugin that conflicts with them.
+          </p>
+          <ng-container *ngTemplateOutlet="toolRows; context: { $implicit: editTools }" />
+        }
+        @case ('clean') {
+          <p class="muted">
+            Removes leftovers from mod authors (identical-to-master records, deleted references) with xEdit's Quick Auto Clean. Runs on its
+            own.
+          </p>
+          @if (dirty().length) {
+            <ul class="items scroll">
+              @for (d of dirty(); track d.name) {
+                <li>
+                  <div class="label">
+                    <span class="item-name">{{ d.name }}</span>
+                    <span class="muted small sub">{{ dirtyText(d) }}</span>
+                  </div>
+                  @if (navmeshes(d)) {
+                    <span class="warn small" title="xEdit cannot fix deleted navmeshes; look for a patch on Nexus">needs a patch</span>
+                  }
+                  <button class="st-button ghost" title="Leave this plugin as it is and hide it here" (click)="ignoreDirty(d.name, true)">
+                    Ignore
+                  </button>
+                  @if (tool('xedit')?.installed) {
+                    <button class="st-button" [disabled]="blocked()" (click)="clean([d.name])">Clean</button>
+                  }
+                </li>
+              }
+            </ul>
+            @if (tool('xedit')?.installed && dirty().length > 1) {
+              <div class="actions">
+                <button class="st-button primary" [disabled]="blocked()" (click)="clean(dirtyNames())">
+                  Clean all {{ dirty().length }}
+                </button>
+                @if (queue(); as q) {
+                  <span class="muted small">{{ q.done }} of {{ q.total }} done</span>
+                }
+              </div>
             }
-          </ul>
-        } @else {
-          <p class="ok">No mod to pack.</p>
+          } @else {
+            <p class="ok">LOOT reports no dirty plugins{{ ignored().length ? ' apart from the ignored ones' : '' }}.</p>
+          }
+          @if (ignored().length) {
+            <details class="ignored">
+              <summary class="muted small">{{ ignored().length }} ignored</summary>
+              <ul class="items">
+                @for (name of ignored(); track name) {
+                  <li>
+                    <div class="label">
+                      <span class="item-name">{{ name }}</span>
+                    </div>
+                    <button class="st-button ghost" (click)="ignoreDirty(name, false)">Show again</button>
+                  </li>
+                }
+              </ul>
+            </details>
+          }
+          @if (!tool('xedit')?.installed) {
+            <ng-container *ngTemplateOutlet="missing; context: { $implicit: tool('xedit') }" />
+          }
         }
-      </section>
-    </div>
+        @case ('esl') {
+          <p class="muted">
+            Small plugins can load as light plugins (ESL) and stop counting against the limit of 254. Nothing is renumbered, so saves and
+            patches keep working.
+          </p>
+          @if (!candidates()?.analyzed) {
+            <p class="muted">Needs an analysis of the profile first.</p>
+          } @else if (candidates()?.esl?.length) {
+            <ul class="items scroll">
+              @for (c of candidates()!.esl; track c.plugin) {
+                <li>
+                  <div class="label">
+                    <span class="item-name">{{ c.plugin }}</span>
+                    <span class="muted small sub">{{ c.mod }}</span>
+                  </div>
+                  <button class="st-button" [disabled]="blocked()" (click)="flagEsl([c.plugin])">Make light</button>
+                </li>
+              }
+            </ul>
+            @if (candidates()!.esl.length > 1) {
+              <div class="actions">
+                <button class="st-button primary" [disabled]="blocked()" (click)="flagEsl(eslNames())">
+                  Make all {{ candidates()!.esl.length }} light
+                </button>
+                @if (queue(); as q) {
+                  <span class="muted small">{{ q.done }} of {{ q.total }} done</span>
+                }
+              </div>
+            }
+          } @else {
+            <p class="ok">No plugin needs it.</p>
+          }
+        }
+        @case ('bsa') {
+          <p class="muted">
+            Mods with many loose files load faster from a BSA. Only mods whose files do not override other mods are listed, so nothing
+            changes in game.
+          </p>
+          @if (candidates()?.bsa?.length) {
+            <ul class="items scroll">
+              @for (c of candidates()!.bsa; track c.mod) {
+                <li>
+                  <div class="label">
+                    <span class="item-name">{{ c.mod }}</span>
+                    <span class="muted small sub"
+                      >{{ c.files }} {{ c.files === 1 ? 'file' : 'files' }}{{ c.textures ? ', ' + c.textures + ' textures' : '' }}</span
+                    >
+                  </div>
+                  <button class="st-button" [disabled]="blocked()" (click)="pack(c.mod)">Pack</button>
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="ok">No mod to pack.</p>
+          }
+        }
+      }
+    </section>
+  }
+</div>
 
-    <section class="activity" id="job-activity">
-      <h2>Recent activity</h2>
-      @for (r of runs(); track r.id) {
+@if (runs().length || ws.ai()?.allowedRuns?.length) {
+  <section class="activity">
+    @if (runs().length) {
+      <div class="activity-head">
+        <h3>Recent activity</h3>
+        @if (runs().length > 3) {
+          <button class="st-button ghost" (click)="allRuns.set(!allRuns())">
+            {{ allRuns() ? 'Show fewer' : 'Show all ' + runs().length }}
+          </button>
+        }
+      </div>
+      @for (r of allRuns() ? runs() : runs().slice(0, 3); track r.id) {
         <div class="entry" [class.undone]="r.status === 'reverted'">
           <span class="dot" [class]="r.status"></span>
           <div class="entry-text">
@@ -433,7 +395,7 @@
           @if (r.status === 'finished') {
             <button class="st-button primary" [disabled]="busy() || readOnly()" (click)="apply(r)">Apply</button>
           }
-          @if (r.status === 'applied') {
+          @if (canUndo(r)) {
             <button class="st-button" [disabled]="busy() || readOnly()" (click)="revert(r)">Undo</button>
           }
           @if (r.files.length || r.logs.length) {
@@ -454,6 +416,9 @@
             @if (r.files.length > 200) {
               <div class="muted small">… and {{ r.files.length - 200 }} more</div>
             }
+            @for (n of r.notes; track n) {
+              <div>{{ n }}</div>
+            }
             @for (l of r.logs; track l.path) {
               <details>
                 <summary class="small">{{ l.name }}</summary>
@@ -462,28 +427,23 @@
             }
           </div>
         }
-      } @empty {
-        <p class="muted">Nothing yet.</p>
       }
-    </section>
-
-    @if (ws.ai()?.allowedRuns?.length) {
-      <section class="activity">
-        <h2>Always allowed for the AI</h2>
-        <p class="muted small">The AI starts these without asking. Anything that differs, even in one parameter, still asks you.</p>
-        @for (r of ws.ai()!.allowedRuns; track r.id) {
-          <div class="entry">
-            <div class="entry-text">
-              <div>{{ r.title }}</div>
-              <div class="muted small" [title]="r.scope.binary ?? ''">Profile {{ r.scope.profile }}</div>
-            </div>
-            <button class="st-button" title="The AI has to ask before this run again" (click)="askAgain(r.id)">Ask again</button>
-          </div>
-        }
-      </section>
     }
-  </div>
-</div>
+    @if (ws.ai()?.allowedRuns?.length) {
+      <h3>Always allowed for the AI</h3>
+      <p class="muted small">The AI starts these without asking. Anything that differs, even in one parameter, still asks you.</p>
+      @for (r of ws.ai()!.allowedRuns; track r.id) {
+        <div class="entry">
+          <div class="entry-text">
+            <div>{{ r.title }}</div>
+            <div class="muted small" [title]="r.scope.binary ?? ''">Profile {{ r.scope.profile }}</div>
+          </div>
+          <button class="st-button" title="The AI has to ask before this run again" (click)="askAgain(r.id)">Ask again</button>
+        </div>
+      }
+    }
+  </section>
+}
 
 @if (gear(); as g) {
   <div class="menu-backdrop" (mousedown)="gear.set(null)" (contextmenu)="$event.preventDefault(); gear.set(null)"></div>
@@ -536,11 +496,9 @@
     @if (t.installed) {
       <span class="head-right">
         <st-endorse [modId]="nexusId(t.def.id)" [name]="t.def.name" />
-        <span class="pill ready">ready</span>
+        <span class="st-badge ready">ready</span>
         <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: t.def.id }" />
       </span>
-    } @else {
-      <span class="pill missing">not installed</span>
     }
   }
 </ng-template>
@@ -614,4 +572,43 @@
   } @else {
     <span class="muted small">not installed</span>
   }
+</ng-template>
+
+<ng-template #toolRows let-ids>
+  <ul class="items">
+    @for (id of ids; track id) {
+      <li>
+        <div class="label">
+          <span class="item-name">{{ tool(id)?.def?.name }}</span>
+          <span class="muted small sub">{{ tool(id)?.def?.purpose }}</span>
+        </div>
+        @if (tool(id)?.installed) {
+          @if (id === 'synthesis') {
+            <button
+              class="st-button"
+              [disabled]="blocked()"
+              title="Runs your pipeline without opening the window"
+              (click)="start({ tool: id, action: 'runPipeline', params: {} })"
+            >
+              Run patchers
+            </button>
+          }
+          @if (id === 'pandora') {
+            <button
+              class="st-button"
+              [disabled]="blocked()"
+              title="Runs Pandora with the mods chosen in its last run and closes it when done"
+              (click)="start({ tool: id, action: 'generate', params: {} })"
+            >
+              Generate
+            </button>
+          }
+          <button class="st-button" [disabled]="blocked()" (click)="start({ tool: id, action: 'open', params: {} })">Open</button>
+          <ng-container *ngTemplateOutlet="gearBtn; context: { $implicit: id }" />
+        } @else {
+          <ng-container *ngTemplateOutlet="getIt; context: { $implicit: tool(id) }" />
+        }
+      </li>
+    }
+  </ul>
 </ng-template>

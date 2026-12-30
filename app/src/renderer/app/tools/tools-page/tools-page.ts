@@ -1,15 +1,16 @@
-// Tools page (PLAN Phase 7), organized by task: run patchers, generate LOD, build bodies,
-// animations, edit plugins, clean plugins, free plugin slots, pack archives, in one column
-// with a menu on the left to jump between them. Each task says
-// whether its tool is there (or where to get it), what will happen, and offers one clear
-// action. Below: recent activity in plain words, each entry with Undo.
+// Tools page (PLAN Phase 7), organized by task: build patches, generate LOD, build bodies,
+// animations, edit plugins, clean plugins, free plugin slots, pack archives. Like the Run
+// page: the jobs on the left, the selected one on the right. Each says whether its tool is
+// there (or where to get it), what will happen, and offers one clear action. The strip at
+// the bottom belongs to all of them: recent activity in plain words, each entry with Undo.
 //
 // Loaded on first use (see app.ts).
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 
 import type {
   GameRegistry,
+  LodBuildReport,
   LootPlugin,
   ToolArchive,
   ToolCandidates,
@@ -55,11 +56,40 @@ interface ToolState {
   via: string | null;
 }
 
+const PATCHERS = ['synthesis', 'wryebash'];
+const GENERATORS = ['pandora', 'nemesis'];
+const EDITORS = ['xedit', 'zedit', 'smash'];
+
+type JobId = 'patches' | 'lod' | 'bodies' | 'animations' | 'edit' | 'clean' | 'esl' | 'bsa';
+
+interface Job {
+  id: JobId;
+  title: string;
+  hint: string;
+  /** Any of these tools does the job (none: built in). */
+  needs?: string[];
+  /** The one tool of the job; its state shows next to the title. */
+  tool?: string;
+}
+
+const JOBS: Job[] = [
+  { id: 'patches', title: 'Patches', hint: 'Synthesis, Bashed Patch', needs: PATCHERS },
+  { id: 'lod', title: 'Generate LOD', hint: 'Distant terrain, objects and trees', needs: ['lodlite', 'texgen', 'dyndolod', 'xlodgen'] },
+  { id: 'bodies', title: 'Bodies and outfits', hint: 'Build BodySlide meshes', needs: ['bodyslide', 'outfitstudio'], tool: 'bodyslide' },
+  { id: 'animations', title: 'Animations', hint: 'Pandora, Nemesis', needs: GENERATORS },
+  { id: 'edit', title: 'Edit plugins', hint: 'xEdit, zEdit, Mator Smash', needs: EDITORS },
+  { id: 'clean', title: 'Clean dirty plugins', hint: "xEdit's Quick Auto Clean", needs: ['xedit'], tool: 'xedit' },
+  { id: 'esl', title: 'Free plugin slots', hint: 'Turn small plugins into light ones' },
+  { id: 'bsa', title: 'Pack into archives', hint: 'Loose files load faster from a BSA' },
+];
+
+/** The job that was open last; the page is created anew on every visit. */
+let lastJob: JobId = 'patches';
+
 @Component({
   selector: 'st-tools-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [NgTemplateOutlet, EndorseButton, MenuAt],
-  host: { '(scroll)': 'onScroll()' },
   templateUrl: './tools-page.html',
   styleUrl: './tools-page.css',
 })
@@ -73,12 +103,19 @@ export class ToolsPage {
   readonly runs = signal<ToolRun[]>([]);
   readonly candidates = signal<ToolCandidates | null>(null);
   readonly loot = signal<LootPlugin[]>([]);
+  /** Show every recent run, not only the latest. */
+  readonly allRuns = signal(false);
   readonly expanded = signal<ReadonlySet<string>>(new Set());
   readonly queue = signal<{ done: number; total: number } | null>(null);
   readonly busy = signal(false);
   readonly error = signal('');
   readonly groups = signal('');
   readonly preset = signal('');
+  /** Options of a lodlite build. */
+  readonly lodForce = signal(false);
+  readonly lodMap = signal(false);
+  readonly lodSkipSeasons = signal(false);
+  readonly lodExclude = signal('');
   readonly notice = signal('');
   readonly registry = signal<GameRegistry | null>(null);
   /** Resource downloads in progress: mod id → status text. */
@@ -116,27 +153,21 @@ export class ToolsPage {
     { id: 'dyndolod', label: 'DynDOLOD', hint: 'Object and tree LOD' },
     { id: 'xlodgen', label: 'xLODGen', hint: 'Terrain LOD (optional, any order)' },
   ];
-  readonly generatorTools = ['pandora', 'nemesis', 'wryebash'];
-  readonly editTools = ['xedit', 'zedit', 'smash'];
-  /** The job menu: one entry per card, with the tool state and how much there is to do. */
+  readonly patchTools = PATCHERS;
+  readonly generatorTools = GENERATORS;
+  readonly editTools = EDITORS;
+  /** The list on the left: one entry per job, with what is missing and how much there is to do. */
   readonly jobs = computed(() => {
-    const st = (...ids: string[]) => (ids.some((id) => this.tool(id)?.installed) ? 'ready' : 'missing');
     const c = this.candidates();
-    return [
-      { id: 'synthesis', title: 'Synthesis patchers', state: st('synthesis'), count: 0 },
-      { id: 'lod', title: 'Generate LOD', state: st('texgen', 'dyndolod', 'xlodgen'), count: 0 },
-      { id: 'bodies', title: 'Bodies and outfits', state: st('bodyslide', 'outfitstudio'), count: 0 },
-      { id: 'animations', title: 'Animations, Bashed Patch', state: st(...this.generatorTools), count: 0 },
-      { id: 'edit', title: 'Edit plugins', state: st(...this.editTools), count: 0 },
-      { id: 'clean', title: 'Clean dirty plugins', state: st('xedit'), count: this.dirty().length },
-      { id: 'esl', title: 'Free plugin slots', state: 'builtin', count: c?.esl.length ?? 0 },
-      { id: 'bsa', title: 'Pack into archives', state: 'builtin', count: c?.bsa.length ?? 0 },
-      { id: 'activity', title: 'Recent activity', state: '', count: 0 },
-    ];
+    const counts: Partial<Record<JobId, number>> = { clean: this.dirty().length, esl: c?.esl.length, bsa: c?.bsa.length };
+    return JOBS.map((j) => ({
+      ...j,
+      count: counts[j.id] ?? 0,
+      missing: !!this.info() && !!j.needs && !j.needs.some((id) => this.tool(id)?.installed),
+    }));
   });
-  readonly active = signal('synthesis');
-  private readonly host = inject(ElementRef<HTMLElement>).nativeElement as HTMLElement;
-  private jumping = false;
+  private readonly selected = signal<JobId>(lastJob);
+  readonly current = computed(() => this.jobs().find((j) => j.id === this.selected())!);
   private pollTimer?: ReturnType<typeof setTimeout>;
 
   constructor() {
@@ -150,28 +181,9 @@ export class ToolsPage {
     inject(DestroyRef).onDestroy(() => clearTimeout(this.pollTimer));
   }
 
-  jump(id: string) {
-    this.active.set(id);
-    this.jumping = true;
-    this.host.querySelector(`#job-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    setTimeout(() => (this.jumping = false), 600);
-  }
-
-  /** Highlights the card at the top of the view while scrolling. */
-  onScroll() {
-    if (this.jumping) return;
-    const h = this.host;
-    if (h.scrollTop + h.clientHeight >= h.scrollHeight - 4) {
-      this.active.set('activity');
-      return;
-    }
-    const top = h.getBoundingClientRect().top + 80;
-    let current = 'edit';
-    for (const j of this.jobs()) {
-      const el = h.querySelector(`#job-${j.id}`);
-      if (el && el.getBoundingClientRect().top <= top) current = j.id;
-    }
-    this.active.set(current);
+  select(id: JobId) {
+    lastJob = id;
+    this.selected.set(id);
   }
 
   tool(id: string): ToolState | undefined {
@@ -273,6 +285,40 @@ export class ToolsPage {
 
   async buildBodies() {
     await this.start({ tool: 'bodyslide', action: 'batchBuild', params: { groups: this.groups().trim(), preset: this.preset().trim() } });
+  }
+
+  async updateLod() {
+    const params: Record<string, unknown> = {};
+    if (this.lodForce()) params['force'] = true;
+    if (this.lodMap()) params['mapLod'] = true;
+    if (this.lodSkipSeasons()) params['skipSeasons'] = true;
+    if (this.lodExclude().trim()) params['excludeWorlds'] = this.lodExclude().trim();
+    await this.start({ tool: 'lodlite', action: 'update', params });
+  }
+
+  /** How far a running tool is, if it says so. */
+  progress(r: ToolRun): { text: string; done: number; total: number } | null {
+    if (r.tool !== 'lodlite') return null;
+    const s = r.summary as LodBuildReport | null;
+    if (!s?.worlds) return { text: 'Looking for changes…', done: 0, total: 0 };
+    const current = Math.min(s.built + s.upToDate, s.worlds);
+    const text = s.built ? `Building ${s.current} (world ${current} of ${s.worlds}).` : `Checking world ${current} of ${s.worlds}.`;
+    return { text, done: Math.max(current - 1, 0), total: s.worlds };
+  }
+
+  async cancel(r: ToolRun) {
+    if (!confirm(`Stop ${this.toolName(r.tool)}?\n\nFinished worlds stay; the next run continues with the rest.`)) return;
+    try {
+      await (await this.backend.ready).toolRunCancel(r.id);
+    } catch (e) {
+      this.error.set((e as Error).message);
+    }
+    await this.reload();
+  }
+
+  /** Runs that wrote their output mod themselves have nothing to put back. */
+  canUndo(r: ToolRun): boolean {
+    return r.status === 'applied' && this.tool(r.tool)?.def.actions.find((a) => a.id === r.action)?.output !== 'outputMod';
   }
 
   private async act(f: (dir: string, profile: string) => Promise<ToolRun>) {
@@ -646,6 +692,12 @@ export class ToolsPage {
     if (r.tool === 'autobsa') {
       const n = r.files.filter((f) => f.change === 'deleted').length;
       return `Packed ${n} loose files of ${String(r.params['mod'] ?? '')} into archives${undone}`;
+    }
+    if (r.tool === 'lodlite') {
+      const s = r.summary as LodBuildReport | null;
+      if (!s?.built) return `LOD is up to date (${s?.upToDate ?? 0} worlds checked)`;
+      const bad = s.failedModels.length ? `; no LOD for ${s.failedModels.length} tree models` : '';
+      return `LOD built for ${s.built} of ${s.worlds} worlds${bad}`;
     }
     const added = r.files.filter((f) => f.change === 'new').length;
     const changed = r.files.filter((f) => f.change === 'modified').length;

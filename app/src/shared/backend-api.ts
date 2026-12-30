@@ -542,7 +542,7 @@ export interface ToolActionDef {
   automation: ToolAutomation;
   description: string;
   params: ToolParamDef[];
-  output: 'data' | 'outputFolder' | 'none';
+  output: 'data' | 'outputFolder' | 'outputMod' | 'none';
   outputMod: string | null;
   modifiesTargets: boolean;
 }
@@ -642,13 +642,25 @@ export interface ToolRun {
   startedAt: number;
   finishedAt: number | null;
   exitCode: number | null;
-  invocation: { program: string; args: string[]; cwd: string | null; steamAppId: number | null } | null;
+  invocation: { program: string; args: string[]; cwd: string | null; steamAppId: number | null; deployed: boolean } | null;
   outputMod: string | null;
   files: ToolRunFile[];
   logs: { name: string; path: string; lines: number; tail: string[] }[];
   summary: Record<string, unknown> | null;
   notes: string[];
   error: string | null;
+}
+
+/** `summary` of a lodlite run, also while it runs. */
+export interface LodBuildReport {
+  /** Worlds with LOD in the load order (0 = not known yet). */
+  worlds: number;
+  /** Worlds built, including the current one. */
+  built: number;
+  upToDate: number;
+  current: string | null;
+  /** Tree models no LOD could be made for. */
+  failedModels: string[];
 }
 
 export interface ToolRunRequest {
@@ -1660,6 +1672,8 @@ export type BackendApi = {
   /** Starts a tool action (built-in ones run at once); resolves when it was started. */
   toolRun(dir: string, profile: string, request: ToolRunRequest): Promise<ToolRun>;
   toolRuns(dir: string, limit: number): ToolRun[];
+  /** Stops a run that has no window of its own to close. */
+  toolRunCancel(id: string): void;
   toolRunApply(dir: string, profile: string, id: string): Promise<ToolRun>;
   toolRunRevert(dir: string, profile: string, id: string): Promise<ToolRun>;
   /** Plugins that change the same records as `plugin` with different content. */

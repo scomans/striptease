@@ -6,7 +6,7 @@
 //! The utility process starts the program itself (`striptease-launch tool … --upper
 //! <run>/upper`); this module prepares the run and evaluates it afterwards.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -16,6 +16,7 @@ use napi::bindgen_prelude::AsyncTask;
 use napi_derive::napi;
 use serde_json::{Value, json};
 use striptease_core::EntryState;
+use striptease_core::lock;
 use striptease_core::modlist::ModEntry;
 use striptease_game::GameVariant;
 use striptease_index::LoadedProfile;
@@ -24,7 +25,7 @@ use striptease_tools::command::{self, Context, Game};
 use striptease_tools::detect::{self, DetectedTool, ExeInput, ToolSource};
 use striptease_tools::records::{self, FormKey, PluginFile};
 use striptease_tools::run::{self, Destinations, Provider, RunDir, RunRecord, RunStatus};
-use striptease_tools::{Params, logs, setup, sidecar};
+use striptease_tools::{Params, lodlite, logs, setup, sidecar};
 
 use crate::edit::{EditResult, check_writable, commit, result};
 use crate::{Job, Json, Session, err, session};
@@ -558,8 +559,7 @@ pub fn tool_run_prepare(
     #[napi(ts_arg_type = "unknown")] params: Value,
     by: String,
 ) -> AsyncTask<Job<Json>> {
-    Job::new(move || {
-        let s = session(handle)?;
+    locked_job(handle, move |s| {
         let p = &s.profile;
         let def = catalog::tool(&tool).ok_or_else(|| err(format!("unknown tool '{tool}'")))?;
         let act = def
@@ -602,7 +602,24 @@ pub fn tool_run_prepare(
                 .ok_or_else(|| err(format!("the file of '{n}' is missing")))?;
             targets.push((pi.name.clone(), path));
         }
-        let mut notes = Vec::new();
+        let own_mod = act
+            .output_mod
+            .filter(|_| act.output == OutputPolicy::OutputMod);
+        if own_mod.is_some() && crate::variant(&p.instance) == GameVariant::SkyrimVR {
+            return Err(err(format!("{} does not support Skyrim VR", def.name)));
+        }
+        let folders = lodlite_setup(p);
+        if own_mod.is_some() && folders.skyrim_ini.is_none() {
+            // It names the game's archives; without them lodlite finds no world to build.
+            return Err(err(
+                "Skyrim.ini was not found; start the game once, so that it is created",
+            ));
+        }
+        let mut notes = if own_mod.is_some() {
+            lodlite_warnings(p)
+        } else {
+            Vec::new()
+        };
         let mut extra = Vec::new();
         if params_v.flag("withConflicts") && !targets.is_empty() {
             let t: Vec<PluginFile> = targets
@@ -612,7 +629,7 @@ pub fn tool_run_prepare(
                     path: path.clone(),
                 })
                 .collect();
-            let cands = conflict_candidates(&s, &inputs, &named);
+            let cands = conflict_candidates(s, &inputs, &named);
             let found = records::real_conflicts(&t, &cands).map_err(terr)?;
             notes.push(format!(
                 "{} plugins change the same records differently and were added",
@@ -626,11 +643,16 @@ pub fn tool_run_prepare(
                 .collect();
             extra = order;
         }
+        let new = match own_mod {
+            Some(name) => open_output_mod(handle, s, name)?,
+            None => None,
+        };
         let (run, id) = RunDir::create(&p.instance.data_dir()).map_err(terr)?;
         let ctx = Context {
             game: game(crate::variant(&p.instance)),
             data_dir: data_dir(p),
-            output_dir: run.output(),
+            output_dir: own_mod.map_or_else(|| run.output(), |name| p.instance.mod_path(name)),
+            setup: folders,
             wine_paths: cfg!(unix),
         };
         let inv = command::invocation(&install, act, &params_v, &extra, &ctx).map_err(terr)?;
@@ -645,7 +667,9 @@ pub fn tool_run_prepare(
         );
         rec.notes = notes;
         rec.output_mod = match act.output {
-            OutputPolicy::OutputFolder => act.output_mod.map(String::from),
+            OutputPolicy::OutputFolder | OutputPolicy::OutputMod => {
+                act.output_mod.map(String::from)
+            }
             _ => install
                 .output_mod_path
                 .as_ref()
@@ -665,12 +689,19 @@ pub fn tool_run_prepare(
         }
         rec.invocation = Some(inv.clone());
         run.save(&rec).map_err(terr)?;
-        Ok(Json(json!({
-            "id": id,
-            "invocation": inv,
-            "upper": run.upper(),
-            "record": rec,
-        })))
+        if own_mod.is_some() {
+            lock::set_tool_writing(&p.instance, Some(def.name));
+        }
+        Ok((
+            new,
+            json!({
+                "id": id,
+                "console": (!inv.deployed).then(|| run.console_log()),
+                "invocation": inv,
+                "upper": run.upper(),
+                "record": rec,
+            }),
+        ))
     })
 }
 
@@ -708,6 +739,21 @@ fn locked_job(
     })
 }
 
+/// The output mod of a run that wrote it itself.
+fn own_output_mod(rec: &RunRecord) -> Option<&'static str> {
+    let act = catalog::tool(&rec.tool)?.action(&rec.action)?;
+    act.output_mod
+        .filter(|_| act.output == OutputPolicy::OutputMod)
+}
+
+/// A record for the UI: a running tool whose console output we read reports how far it is.
+fn with_progress(run: &RunDir, mut rec: RunRecord) -> RunRecord {
+    if rec.status == RunStatus::Running {
+        rec.summary = summarize(run, &rec);
+    }
+    rec
+}
+
 /// Parsed result for runs whose logs we understand.
 fn summarize(run: &RunDir, rec: &RunRecord) -> Option<Value> {
     if rec.tool == "xedit" && rec.action == "quickAutoClean" {
@@ -729,7 +775,196 @@ fn summarize(run: &RunDir, rec: &RunRecord) -> Option<Value> {
             .any(|f| f.path.eq_ignore_ascii_case(plugin));
         return serde_json::to_value(s).ok();
     }
+    if rec.tool == lodlite::TOOL_ID {
+        return serde_json::to_value(lodlite::parse_output(&run.console_text())).ok();
+    }
     None
+}
+
+/// Creates the mod `name` for a tool's output unless the list has it: enabled at the
+/// highest priority here, disabled in the other profiles. Says whether it was created.
+fn ensure_output_mod(
+    p: &LoadedProfile,
+    entries: &mut Vec<ModEntry>,
+    name: &str,
+) -> napi::Result<bool> {
+    if entries.iter().any(|e| e.name.eq_ignore_ascii_case(name)) {
+        return Ok(false);
+    }
+    let inst = &p.instance;
+    let entry = |state| ModEntry {
+        name: name.to_string(),
+        state,
+        is_separator: false,
+        priority: 0,
+    };
+    striptease_core::profile::validate_name(name).map_err(err)?;
+    let dir = inst.mod_path(name);
+    fs::create_dir_all(&dir).map_err(err)?;
+    if !dir.join("meta.ini").is_file() {
+        fs::write(
+            dir.join("meta.ini"),
+            "[General]\r\nmodid=0\r\nversion=\r\nnewestVersion=\r\ncategory=0\r\ninstallationFile=\r\n\r\n[installedFiles]\r\nsize=0\r\n",
+        )
+        .map_err(err)?;
+    }
+    for other in inst.profiles().map_err(err)? {
+        if other == p.profile {
+            continue;
+        }
+        let mut list = inst.mod_list(&other).map_err(err)?;
+        if !list.iter().any(|e| e.name.eq_ignore_ascii_case(name)) {
+            list.push(entry(EntryState::Disabled));
+            inst.write_mod_list(&other, &list).map_err(err)?;
+        }
+    }
+    entries.push(entry(EntryState::Enabled));
+    Ok(true)
+}
+
+// ----- tools that keep their output mod up to date themselves (`OutputPolicy::OutputMod`) ------
+
+/// The folders lodlite reads.
+fn lodlite_setup(p: &LoadedProfile) -> lodlite::Setup {
+    let inst = &p.instance;
+    let profile_dir = inst.profile_dir(&p.profile);
+    let ini_dir = if inst.profile_settings(&p.profile).local_settings {
+        Some(profile_dir.clone())
+    } else {
+        crate::manage::ini_source(inst)
+    };
+    lodlite::Setup {
+        instance: inst.root.clone(),
+        profile: p.profile.clone(),
+        mods_dir: inst.mods_dir.clone(),
+        overwrite_dir: inst.overwrite_dir.clone(),
+        skyrim_ini: ini_dir
+            .map(|d| striptease_core::fsutil::join_case_insensitive(&d, "Skyrim.ini"))
+            .filter(|f| f.is_file()),
+        profile_dir,
+    }
+}
+
+/// What keeps lodlite's LOD from showing in the game as intended.
+fn lodlite_warnings(p: &LoadedProfile) -> Vec<String> {
+    let mut notes = Vec::new();
+    if provider(p)(lodlite::RUNTIME_DLL).is_none() {
+        notes.push(
+            "lodlite's SKSE plugin (lodlite.dll) is not installed or not enabled: city, large object and moving LOD will be missing in the game"
+                .to_string(),
+        );
+    }
+    let rivals: Vec<String> = plugin_files(p)
+        .into_iter()
+        .filter(|i| {
+            i.active
+                && lodlite::RIVAL_PLUGINS
+                    .iter()
+                    .any(|r| r.eq_ignore_ascii_case(&i.name))
+        })
+        .map(|i| i.name)
+        .collect();
+    if !rivals.is_empty() {
+        notes.push(format!(
+            "{} from another LOD generator is active; use only one of them",
+            rivals.join(", ")
+        ));
+    }
+    notes
+}
+
+/// Files of `name` that other mods override: that LOD does not reach the game.
+fn overridden_note(p: &LoadedProfile, name: &str) -> Option<String> {
+    let origins = p.tree.origins();
+    let mine = origins.by_name(name)?;
+    let mut by: BTreeMap<&str, usize> = BTreeMap::new();
+    for id in p.tree.files() {
+        let node = p.tree.node(id);
+        if node.providers().contains(&mine)
+            && let Some(w) = node.winner().filter(|&w| w != mine)
+        {
+            *by.entry(origins.name(w)).or_default() += 1;
+        }
+    }
+    let total: usize = by.values().sum();
+    (total > 0).then(|| {
+        let mods: Vec<&str> = by.keys().copied().collect();
+        format!(
+            "{total} files of '{name}' are overridden by {}: move '{name}' below them",
+            mods.join(", ")
+        )
+    })
+}
+
+/// Checks and prepares the output mod before the tool starts; a new snapshot when the mod
+/// was created.
+fn open_output_mod(
+    handle: u32,
+    s: &Arc<Session>,
+    name: &str,
+) -> napi::Result<Option<Arc<Session>>> {
+    check_writable(s)?;
+    let p = &s.profile;
+    let mut entries = p.entries();
+    if ensure_output_mod(p, &mut entries, name)? {
+        return commit(handle, s, entries, &[name]).map(Some);
+    }
+    let disabled = entries
+        .iter()
+        .any(|e| e.name.eq_ignore_ascii_case(name) && e.state == EntryState::Disabled);
+    if disabled {
+        return Err(err(format!(
+            "the mod '{name}' is disabled in this profile; enable it to update the LOD"
+        )));
+    }
+    fs::create_dir_all(p.instance.mod_path(name)).map_err(err)?;
+    Ok(None)
+}
+
+/// Half-written files of a build that was stopped.
+fn remove_partial_files(dir: &Path) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let path = e.path();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            remove_partial_files(&path);
+        } else if path.extension().is_some_and(|x| x == "tmp") {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+/// Ends a run that wrote its output mod itself: result, then a snapshot with the new files.
+fn finish_output_mod(
+    handle: u32,
+    s: &Arc<Session>,
+    run: &RunDir,
+    rec: &mut RunRecord,
+    name: &str,
+) -> napi::Result<Arc<Session>> {
+    if rec.error.is_none() && rec.exit_code != Some(0) {
+        rec.error = Some(lodlite::failure(&run.console_text()).unwrap_or_else(|| {
+            // It always says why it gives up.
+            format!(
+                "the program ended before it was done, without an error message (code {}); it was closed or crashed",
+                rec.exit_code.unwrap_or(-1)
+            )
+        }));
+    }
+    if rec.error.is_some() {
+        rec.status = RunStatus::Failed;
+        remove_partial_files(&s.profile.instance.mod_path(name));
+    } else {
+        rec.status = RunStatus::Applied;
+    }
+    // The files are in the mod already, whatever happens next.
+    run.save(rec).map_err(terr)?;
+    let new = commit(handle, s, s.profile.entries(), &[name])?;
+    if let Some(note) = overridden_note(&new.profile, name) {
+        rec.notes.push(note);
+        run.save(rec).map_err(terr)?;
+    }
+    Ok(new)
 }
 
 /// Applies a finished run: output mod (created when needed), files into their mods or
@@ -746,43 +981,13 @@ fn apply_run(
     let mut entries = p.entries();
     let mut refresh: Vec<String> = Vec::new();
     let out_dir = rec.output_mod.as_ref().map(|m| inst.mod_path(m));
-    if let (Some(name), Some(dir)) = (&rec.output_mod, &out_dir)
-        && !entries.iter().any(|e| e.name.eq_ignore_ascii_case(name))
+    if let Some(name) = &rec.output_mod
         && rec
             .files
             .iter()
             .any(|f| f.destination.as_deref() == Some(name) || f.origin.is_none())
+        && ensure_output_mod(p, &mut entries, name)?
     {
-        striptease_core::profile::validate_name(name).map_err(err)?;
-        fs::create_dir_all(dir).map_err(err)?;
-        if !dir.join("meta.ini").is_file() {
-            fs::write(
-                dir.join("meta.ini"),
-                "[General]\r\nmodid=0\r\nversion=\r\nnewestVersion=\r\ncategory=0\r\ninstallationFile=\r\n\r\n[installedFiles]\r\nsize=0\r\n",
-            )
-            .map_err(err)?;
-        }
-        for other in inst.profiles().map_err(err)? {
-            if other == p.profile {
-                continue;
-            }
-            let mut list = inst.mod_list(&other).map_err(err)?;
-            if !list.iter().any(|e| e.name.eq_ignore_ascii_case(name)) {
-                list.push(ModEntry {
-                    name: name.clone(),
-                    state: EntryState::Disabled,
-                    is_separator: false,
-                    priority: 0,
-                });
-                inst.write_mod_list(&other, &list).map_err(err)?;
-            }
-        }
-        entries.push(ModEntry {
-            name: name.clone(),
-            state: EntryState::Enabled,
-            is_separator: false,
-            priority: 0,
-        });
         rec.notes
             .push(format!("created the mod '{name}' at the highest priority"));
     }
@@ -817,6 +1022,8 @@ pub fn tool_run_finish(
     error: Option<String>,
 ) -> AsyncTask<Job<Json>> {
     locked_job(handle, move |s| {
+        // Whatever happens below: the program is gone, the instance may be edited again.
+        lock::set_tool_writing(&s.profile.instance, None);
         let run = RunDir::open(&s.profile.instance.data_dir(), &id).map_err(terr)?;
         let mut rec = run.load().map_err(terr)?;
         if !matches!(rec.status, RunStatus::Running | RunStatus::Prepared) {
@@ -827,6 +1034,10 @@ pub fn tool_run_finish(
         rec.error = error;
         run::collect(&run, &mut rec, &provider(&s.profile));
         rec.summary = summarize(&run, &rec);
+        if let Some(name) = own_output_mod(&rec) {
+            let new = finish_output_mod(handle, s, &run, &mut rec, name)?;
+            return Ok((Some(new), json!({ "record": rec })));
+        }
         let failed = rec.error.is_some() || exit_code.is_some_and(|c| c != 0);
         if failed && rec.files.is_empty() {
             rec.status = RunStatus::Failed;
@@ -893,21 +1104,34 @@ pub fn tool_run_revert(handle: u32, id: String) -> AsyncTask<Job<Json>> {
     })
 }
 
+/// The tool that writes into a mod of the instance right now: starting the game would mount
+/// folders that still change.
+#[napi(catch_unwind)]
+pub fn tool_writing(dir: String) -> napi::Result<Option<String>> {
+    let inst = striptease_core::Instance::open(&dir).map_err(err)?;
+    Ok(lock::tool_writing(&inst).map(|r| r.to_string()))
+}
+
 /// Runs of the instance, newest first.
 #[napi(catch_unwind, ts_return_type = "unknown")]
 pub fn tool_runs(dir: String, limit: u32) -> napi::Result<Json> {
     let inst = striptease_core::Instance::open(&dir).map_err(err)?;
-    Ok(Json(json!(run::list_runs(
-        &inst.data_dir(),
-        limit as usize
-    ))))
+    let runs: Vec<RunRecord> = run::list_runs(&inst.data_dir(), limit as usize)
+        .into_iter()
+        .map(|rec| match RunDir::open(&inst.data_dir(), &rec.id) {
+            Ok(run) => with_progress(&run, rec),
+            Err(_) => rec,
+        })
+        .collect();
+    Ok(Json(json!(runs)))
 }
 
 #[napi(catch_unwind, ts_return_type = "unknown")]
 pub fn tool_run(dir: String, id: String) -> napi::Result<Json> {
     let inst = striptease_core::Instance::open(&dir).map_err(err)?;
     let run = RunDir::open(&inst.data_dir(), &id).map_err(terr)?;
-    Ok(Json(json!(run.load().map_err(terr)?)))
+    let rec = run.load().map_err(terr)?;
+    Ok(Json(json!(with_progress(&run, rec))))
 }
 
 // ----- built-in actions -------------------------------------------------------------------

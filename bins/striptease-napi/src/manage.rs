@@ -12,7 +12,7 @@ use napi::bindgen_prelude::AsyncTask;
 use napi_derive::napi;
 use serde_json::{Value, json};
 use striptease_analysis::AnalysisOptions;
-use striptease_core::lock::{InstanceLock, mo2_running};
+use striptease_core::lock::{InstanceLock, read_only};
 use striptease_core::pluginlist::{
     LockedPlugin, MasterCheck, PinItem, PluginEntry, PluginPins, apply_pins,
     plugins_with_missing_masters, restorable_plugins,
@@ -671,7 +671,7 @@ pub(crate) fn game_install(instance: &Instance) -> Option<GameInstall> {
     striptease_game::install_for(&instance.game_path, &striptease_game::Env::from_system())
 }
 
-fn ini_source(instance: &Instance) -> Option<PathBuf> {
+pub(crate) fn ini_source(instance: &Instance) -> Option<PathBuf> {
     let env = striptease_game::Env::from_system();
     game_install(instance)?.my_games_dir(&env)
 }
@@ -680,7 +680,7 @@ fn ini_source(instance: &Instance) -> Option<PathBuf> {
 /// edits it.
 fn writable_instance(dir: &str) -> napi::Result<(Instance, InstanceLock)> {
     let inst = Instance::open(dir).map_err(err)?;
-    if let Some(r) = mo2_running(&inst) {
+    if let Some(r) = read_only(&inst) {
         return Err(err(r));
     }
     let lock = InstanceLock::acquire(&inst.data_dir()).map_err(err)?;

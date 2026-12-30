@@ -7,6 +7,11 @@
 //! - **Two app windows:** `.striptease/lock` holds the process id of the app process
 //!   that edits the instance. Another process only gets read access while that process
 //!   lives.
+//! - **A tool writes its output mod:** some tools read the whole instance and write into a
+//!   mod while they run (lodlite). An edit in between would mix old and new files in the
+//!   output, so the app does not edit the instance until they are done.
+//!
+//! [`read_only`] answers whether the first or the last holds right now.
 
 use std::collections::HashMap;
 use std::fs;
@@ -26,6 +31,8 @@ pub enum ReadOnly {
     Mo2Running { pid: u32, exe: String },
     /// Another S.T.R.I.P.T.E.A.S.E. process edits it.
     OtherApp { pid: u32 },
+    /// A tool started by this app reads the instance and writes into a mod.
+    ToolWriting { tool: String },
 }
 
 impl std::fmt::Display for ReadOnly {
@@ -38,6 +45,10 @@ impl std::fmt::Display for ReadOnly {
             ReadOnly::OtherApp { pid } => write!(
                 f,
                 "another S.T.R.I.P.T.E.A.S.E. window edits this instance (process {pid})"
+            ),
+            ReadOnly::ToolWriting { tool } => write!(
+                f,
+                "{tool} is working on this instance; wait until it is done."
             ),
         }
     }
@@ -120,7 +131,7 @@ static MO2_CACHE: LazyLock<Mutex<Mo2Cache>> = LazyLock::new(|| Mutex::new(HashMa
 
 /// Checks whether MO2 has the instance open. Results are cached for a second, so a burst
 /// of edits scans the process list once.
-pub fn mo2_running(instance: &Instance) -> Option<ReadOnly> {
+fn mo2_running(instance: &Instance) -> Option<ReadOnly> {
     let key = instance.root.clone();
     if let Ok(cache) = MO2_CACHE.lock()
         && let Some((at, r)) = cache.get(&key)
@@ -136,6 +147,34 @@ pub fn mo2_running(instance: &Instance) -> Option<ReadOnly> {
         cache.insert(key, (Instant::now(), r.clone()));
     }
     r
+}
+
+/// Tools writing into an instance (data folder → tool name).
+static WRITERS: LazyLock<Mutex<HashMap<PathBuf, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn writers() -> std::sync::MutexGuard<'static, HashMap<PathBuf, String>> {
+    WRITERS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Says which tool writes into the instance from now on; `None` when it is done.
+pub fn set_tool_writing(instance: &Instance, tool: Option<&str>) {
+    match tool {
+        Some(tool) => writers().insert(instance.data_dir(), tool.to_string()),
+        None => writers().remove(&instance.data_dir()),
+    };
+}
+
+/// The tool that writes into the instance right now.
+pub fn tool_writing(instance: &Instance) -> Option<ReadOnly> {
+    let tool = writers().get(&instance.data_dir()).cloned()?;
+    Some(ReadOnly::ToolWriting { tool })
+}
+
+/// Why nobody may edit the instance right now (another app process is found by
+/// [`InstanceLock::acquire`]).
+pub fn read_only(instance: &Instance) -> Option<ReadOnly> {
+    tool_writing(instance).or_else(|| mo2_running(instance))
 }
 
 /// Holders of `.striptease/lock` in this process (path → count).
@@ -190,6 +229,21 @@ impl Drop for InstanceLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_writing_tool_closes_the_instance_until_it_is_done() {
+        let dir = std::env::temp_dir().join(format!("striptease-writer-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ModOrganizer.ini"), "[General]\ngamePath=/game\n").unwrap();
+        let inst = Instance::open(&dir).unwrap();
+        assert!(tool_writing(&inst).is_none());
+        set_tool_writing(&inst, Some("lodlite"));
+        let why = read_only(&inst).unwrap().to_string();
+        assert!(why.starts_with("lodlite is working"), "{why}");
+        set_tool_writing(&inst, None);
+        assert!(tool_writing(&inst).is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn matches_mo2_under_wine() {

@@ -1432,7 +1432,8 @@ function buildServer(defaultInstance: string | undefined): McpServer {
         'unless they always allow exactly this run. Everything ' +
         "the tool writes lands in the run's own folder and is applied afterwards: changed files go back into the mod " +
         "they came from, new files to the executable's output mod or the overwrite folder, LOD output to its own mod. " +
-        'Every run can be reverted by the user. xEdit quickAutoClean reports removed ITMs/undeleted references. ' +
+        'lodlite/update writes straight into its output mod, takes up to half an hour the first time and blocks edits meanwhile. ' +
+        'Every other run can be reverted by the user. xEdit quickAutoClean reports removed ITMs/undeleted references. ' +
         'Waits up to waitSeconds; then call tool_run_status. Built-in actions (eslflag/flag, autobsa/pack) finish at once.',
       inputSchema: {
         instanceDir,

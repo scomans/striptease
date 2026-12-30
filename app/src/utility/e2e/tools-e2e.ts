@@ -174,6 +174,24 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, write
 import { dirname, join } from 'node:path';
 const a = process.argv.slice(2);
 const dir = a[1];
+if (a[0] === 'prefix-run') {
+  // lodlite: prints its progress and writes into its output mod, until stdin closes.
+  process.stdin.on('end', () => process.exit(143)).resume();
+  const value = (name) => a[a.indexOf(name) + 1];
+  const out = value('--out').replace(/^Z:/, '').replaceAll('\\\\', '/');
+  console.log('worlds with LOD: 2: Tamriel, Sovngarde');
+  console.log('--- Tamriel (no completed build record)');
+  writeFileSync(join(out, 'half.dds.tmp'), 'x');
+  while (existsSync(join(dir, 'hold-lod'))) await new Promise((r) => setTimeout(r, 50));
+  if (process.env.E2E_LOD === 'fail') {
+    console.log('error: no gamePath');
+    process.exit(2);
+  }
+  mkdirSync(join(out, 'meshes', 'terrain'), { recursive: true });
+  writeFileSync(join(out, 'meshes', 'terrain', 'tamriel.4.0.0.bto'), 'bto');
+  console.log('Sovngarde: up to date, same inputs as the last build; 0.0 s');
+  process.exit(0);
+}
 const upper = a[a.indexOf('--upper') + 1];
 const rest = a.slice(a.indexOf('--') + 1);
 const program = rest[0];
@@ -264,6 +282,67 @@ async function main() {
   check('revert', reverted.status === 'reverted', reverted);
   check('original plugin restored', Buffer.compare(read(join(mods, 'Patch', 'Patch.esp')) ?? Buffer.alloc(0), patch) === 0);
   check('new files removed again', !existsSync(join(dir, 'overwrite', 'SSEEdit Cache', 'x.refcache')));
+
+  // lodlite: works in its output mod, without the deployment; no edits meanwhile.
+  const lodExe = join(dir, 'tools', 'lodlite', 'lodlite_cli.exe');
+  write(lodExe, 'MZ');
+  const lodEntry = { ...entry, title: 'lodlite', binary: lodExe, arguments: '', outputMod: null };
+  native.saveExecutables(dir, profile, [...before, lodEntry]);
+  const hold = join(dir, 'hold-lod');
+  const updateLod = () => tools.startRun(dir, profile, { tool: 'lodlite', action: 'update', params: {} }, 'user');
+  const lodMod = join(mods, 'lodlite - Output');
+  const ownIni = join(dir, 'profiles', 'Default', 'settings.ini');
+  write(ownIni, '[General]\nLocalSettings=true\n');
+  check(
+    'no LOD run without Skyrim.ini',
+    await updateLod().then(
+      () => false,
+      (e: Error) => e.message.includes('Skyrim.ini'),
+    ),
+  );
+  check('refused run leaves the instance open', !native.writeStatus(ui.handle).readOnly);
+  write(join(dir, 'profiles', 'Default', 'Skyrim.ini'), '[Archive]\n');
+  write(hold, '');
+  const lod = await updateLod();
+  check(
+    'output mod created on top',
+    readFileSync(join(dir, 'profiles', 'Default', 'modlist.txt'), 'utf8').includes('+lodlite - Output\r\n+SKSE'),
+  );
+  check('runs without the deployment', lod.invocation?.deployed === false, lod.invocation);
+  check(
+    'warns about the missing SKSE plugin',
+    lod.notes.some((n) => n.includes('lodlite.dll')),
+    lod.notes,
+  );
+  check('instance closed for edits', native.writeStatus(ui.handle).readOnly && !!native.toolWriting(dir));
+  const until = Date.now() + 10_000;
+  const report = () => tools.runs(dir, 1)[0]?.summary as { built: number; worlds: number; current: string } | null;
+  while (!report()?.built && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+  check('progress while running', report()?.worlds === 2 && report()?.current === 'Tamriel', report());
+  rmSync(hold);
+  const lodDone = await tools.waitRun(dir, lod.id, 30_000);
+  check('LOD run applied', lodDone.status === 'applied' && existsSync(join(lodMod, 'meshes', 'terrain', 'tamriel.4.0.0.bto')), lodDone);
+  check('instance open for edits again', !native.writeStatus(ui.handle).readOnly);
+  check(
+    'LOD run cannot be reverted',
+    await tools.revertRun(dir, profile, lod.id).then(
+      () => false,
+      () => true,
+    ),
+  );
+  process.env.E2E_LOD = 'fail';
+  const lodFailed = await tools.waitRun(dir, (await updateLod()).id, 30_000);
+  delete process.env.E2E_LOD;
+  check('failed LOD run says why', lodFailed.status === 'failed' && !!lodFailed.error?.includes('no gamePath'), lodFailed.error);
+  check('half-written files removed', !existsSync(join(lodMod, 'half.dds.tmp')));
+  write(hold, '');
+  const lodStopped = await updateLod();
+  tools.cancelRun(lodStopped.id);
+  const stopped = await tools.waitRun(dir, lodStopped.id, 30_000);
+  check('LOD run stopped', stopped.status === 'failed' && stopped.error === 'stopped by the user', stopped);
+  check('open for edits after stopping', !native.writeStatus(ui.handle).readOnly);
+  rmSync(hold);
+  native.saveExecutables(dir, profile, before);
 
   // Built in: ESL flag.
   const esl = await tools.startRun(dir, profile, { tool: 'eslflag', action: 'flag', params: { plugin: 'Loose.esp' } }, 'user');
@@ -784,7 +863,7 @@ async function main() {
   const [ran] = await Promise.all([call('run_tool', args), answerNext('Run')]);
   check('run_tool approved and applied', ran.json['status'] === 'applied', ran.text.slice(0, 500));
   const lr = await call('list_tool_runs', { instanceDir: dir });
-  check('list_tool_runs', !lr.isError && Array.isArray(lr.json) && (lr.json as unknown as unknown[]).length === 4, lr.text.slice(0, 300));
+  check('list_tool_runs', !lr.isError && Array.isArray(lr.json) && (lr.json as unknown as unknown[]).length === 7, lr.text.slice(0, 300));
 
   // "Always": the same run starts without a question; any difference asks again.
   const ALWAYS = 'Always run with exactly these parameters';

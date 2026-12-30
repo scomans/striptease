@@ -134,7 +134,7 @@
   </div>
 }
 @if (session() && ws.writeStatus()?.readOnly) {
-  <div class="st-banner readonly">Read-only: {{ ws.writeStatus()?.reason }} Editing works again as soon as it is closed.</div>
+  <div class="st-banner readonly">Read-only: {{ ws.writeStatus()?.reason }} Editing works again afterwards.</div>
 }
 @if (session()) {
   @for (n of nexus.notices(); track n.at) {

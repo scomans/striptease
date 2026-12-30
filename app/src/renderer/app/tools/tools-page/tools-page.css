@@ -1,118 +1,101 @@
+/* The layout of the Run page: toolbar, then a list next to the selected entry. */
 :host {
-  display: block;
+  display: flex;
+  flex-direction: column;
   height: 100%;
-  overflow: auto;
+  min-height: 0;
 }
-.page {
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: var(--st-space-4);
+.msg {
+  margin: var(--st-space-2) var(--st-space-3) 0;
+}
+.msg.info {
+  background: color-mix(in srgb, var(--st-color-accent) 16%, transparent);
+}
+.msg.ok {
+  background: color-mix(in srgb, var(--st-color-success) 18%, transparent);
+}
+.msg.warn {
+  background: color-mix(in srgb, var(--st-color-warning) 18%, transparent);
+  color: var(--st-color-fg);
+}
+.body {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  align-items: start;
-  gap: var(--st-space-4);
-}
-.main {
-  display: flex;
-  flex-direction: column;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  /* Without this a short job stretches the only row; list and job scroll on their own. */
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--st-space-3);
-  min-width: 0;
+  padding: var(--st-space-3);
 }
-.jobs {
-  position: sticky;
-  top: var(--st-space-4);
+.list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
+  overflow: auto;
 }
 .job {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--st-space-2);
-  padding: 6px 10px;
-  border: 0;
+  padding: var(--st-space-2);
+  border: 1px solid var(--st-color-border);
   border-radius: var(--st-radius);
   background: none;
-  color: var(--st-color-fg-muted);
+  color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 .job:hover {
-  background: color-mix(in srgb, var(--st-color-fg) 6%, transparent);
-  color: var(--st-color-fg);
+  background: var(--st-color-row-hover);
 }
-.job.active {
-  background: color-mix(in srgb, var(--st-color-accent) 16%, transparent);
-  color: var(--st-color-fg);
+.job.selected {
+  border-color: var(--st-color-accent);
+  background: var(--st-color-selection);
 }
-.job-name {
+.job-main {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  visibility: hidden;
-}
-.dot.ready,
-.dot.builtin,
-.dot.missing {
-  visibility: visible;
-}
-.dot.ready {
-  background: var(--st-color-success);
-}
-.dot.builtin {
-  background: var(--st-color-accent);
-}
-.dot.missing {
-  background: color-mix(in srgb, var(--st-color-fg-muted) 50%, transparent);
-}
-.count {
-  flex: none;
-  min-width: 18px;
-  padding: 0 6px;
-  border-radius: 9px;
-  font-size: var(--st-font-size-small);
-  text-align: center;
-  background: color-mix(in srgb, var(--st-color-fg) 10%, transparent);
-}
-.card,
-.activity {
-  scroll-margin-top: var(--st-space-4);
-}
-header {
   display: flex;
-  align-items: flex-start;
-  gap: var(--st-space-3);
+  flex-direction: column;
 }
-header > div {
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-2);
+  min-width: 0;
+  overflow: auto;
+}
+.detail > :not(.scroll) {
+  flex: none;
+}
+.detail-head {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+  min-height: 28px;
+}
+.detail-head h2 {
   flex: 1;
 }
-h1 {
-  margin: 0 0 4px;
-  font-size: 1.4em;
-}
-h2 {
-  margin: 0;
-  font-size: 1.05em;
+h3 {
+  margin: var(--st-space-3) 0 0;
+  font-size: var(--st-font-size-small);
+  color: var(--st-color-fg-muted);
+  text-transform: uppercase;
 }
 p {
   margin: 0;
 }
-.running {
-  display: flex;
-  align-items: center;
-  gap: var(--st-space-3);
-  padding: var(--st-space-3);
-  border-radius: var(--st-radius-large);
-  background: color-mix(in srgb, var(--st-color-accent) 16%, transparent);
+.st-badge.ready {
+  background: color-mix(in srgb, var(--st-color-success) 20%, transparent);
+  color: var(--st-color-success);
+}
+.st-badge.todo {
+  background: var(--st-color-accent);
+  color: var(--st-color-accent-fg);
 }
 .spinner {
   flex: none;
@@ -130,10 +113,6 @@ p {
 }
 .st-banner.ok {
   background: color-mix(in srgb, var(--st-color-success) 16%, transparent);
-}
-h3 {
-  margin: var(--st-space-2) 0 0;
-  font-size: 0.95em;
 }
 .gear {
   padding: 2px 6px;
@@ -207,49 +186,6 @@ h3 {
   display: flex;
   gap: 4px;
 }
-.st-banner.warn {
-  background: color-mix(in srgb, var(--st-color-warning) 18%, transparent);
-}
-.grid {
-  display: flex;
-  flex-direction: column;
-  gap: var(--st-space-3);
-}
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--st-space-2);
-  padding: var(--st-space-3);
-  border: 1px solid var(--st-color-border);
-  border-radius: var(--st-radius-large);
-  background: var(--st-color-surface);
-}
-.card-head {
-  display: flex;
-  align-items: center;
-  gap: var(--st-space-2);
-}
-.card-head h2 {
-  flex: 1;
-}
-.pill {
-  padding: 1px 8px;
-  border-radius: 10px;
-  font-size: var(--st-font-size-small);
-  white-space: nowrap;
-}
-.pill.ready {
-  background: color-mix(in srgb, var(--st-color-success) 20%, transparent);
-  color: var(--st-color-success);
-}
-.pill.missing {
-  background: var(--st-color-surface-2);
-  color: var(--st-color-fg-muted);
-}
-.pill.builtin {
-  background: color-mix(in srgb, var(--st-color-info) 20%, transparent);
-  color: var(--st-color-info);
-}
 .items,
 .steps {
   margin: 0;
@@ -293,8 +229,10 @@ h3 {
   font-size: var(--st-font-size-small);
   background: var(--st-color-surface-2);
 }
+/* Takes the height that is left, so only the list scrolls and its button stays in view. */
 .items.scroll {
-  max-height: 260px;
+  flex: 0 1 auto;
+  min-height: 160px;
   overflow: auto;
   padding-right: var(--st-space-2);
 }
@@ -310,8 +248,6 @@ h3 {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--st-space-2);
-  margin-top: auto;
-  padding-top: 4px;
 }
 .fields {
   display: grid;
@@ -331,6 +267,18 @@ h3 {
   font-size: var(--st-font-size-small);
   color: var(--st-color-fg-muted);
 }
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--st-space-1) var(--st-space-3);
+  padding: var(--st-space-1) 0;
+  font-size: var(--st-font-size-small);
+}
+.info progress {
+  display: block;
+  width: min(360px, 100%);
+  margin-top: 4px;
+}
 .missing-box {
   display: flex;
   flex-direction: column;
@@ -348,19 +296,42 @@ h3 {
 .small {
   font-size: var(--st-font-size-small);
 }
+/* Belongs to all jobs, like "Started from here" on the Run page. */
 .activity {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  border-top: 1px solid var(--st-color-border);
+  padding: var(--st-space-2) var(--st-space-3);
+  background: var(--st-color-surface);
 }
-.activity h2 {
-  margin-bottom: var(--st-space-2);
+.activity h3 {
+  margin: 0 0 var(--st-space-1);
+}
+.activity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.activity .entry {
+  min-height: 32px;
+  padding-block: 1px;
+}
+/* One line: what happened, then when. */
+.activity .entry-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--st-space-3);
+}
+.activity .entry + h3 {
+  margin-top: var(--st-space-3);
 }
 .entry {
   display: flex;
   align-items: center;
   gap: var(--st-space-2);
-  padding: var(--st-space-2);
+  padding: var(--st-space-1) var(--st-space-2);
   border-radius: var(--st-radius);
 }
 .entry:hover {
@@ -415,4 +386,20 @@ pre {
   max-height: 240px;
   overflow: auto;
   margin: 4px 0;
+}
+/* Narrow window: the job goes below the list, and the page scrolls as a whole. */
+@media (max-width: 780px) {
+  .body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    align-content: start;
+    overflow: auto;
+  }
+  .list,
+  .detail {
+    overflow: visible;
+  }
+  .items.scroll {
+    max-height: 60vh;
+  }
 }

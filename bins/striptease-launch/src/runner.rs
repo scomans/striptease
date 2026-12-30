@@ -26,6 +26,25 @@ pub struct RunPlan {
     pub env: Vec<(String, String)>,
 }
 
+/// How Proton starts the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// Like Steam starts a game (through Proton's `steam.exe`, which drops the output of
+    /// console programs).
+    Program,
+    /// A console program whose output is read: directly in the prefix.
+    Console,
+}
+
+impl Start {
+    fn proton_verb(self) -> &'static str {
+        match self {
+            Start::Program => "run",
+            Start::Console => "runinprefix",
+        }
+    }
+}
+
 fn which(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
@@ -97,6 +116,7 @@ fn wine_plan(wine: &Path, prefix: Option<&Path>, exe: &Path, args: &[String]) ->
 }
 
 fn umu_plan(
+    start: Start,
     umu: &Path,
     proton: &Path,
     prefix: &Path,
@@ -109,7 +129,7 @@ fn umu_plan(
         exe.to_string_lossy().into_owned(),
     ];
     program.extend(args.iter().cloned());
-    RunPlan {
+    let mut plan = RunPlan {
         program,
         env: vec![
             ("WINEPREFIX".into(), prefix.to_string_lossy().into_owned()),
@@ -117,7 +137,12 @@ fn umu_plan(
             ("GAMEID".into(), format!("umu-{appid}")),
             ("STORE".into(), "none".into()),
         ],
+    };
+    if start == Start::Console {
+        plan.env
+            .push(("PROTON_VERB".into(), start.proton_verb().into()));
     }
+    plan
 }
 
 /// What Steam passes so Proton maps the game's library to drive `S:`. Steam writes the
@@ -147,6 +172,7 @@ fn game_drive_env(game: &Path, compat: &Path) -> Vec<(String, String)> {
 /// How to run `exe` for this game install. `steam_app_id` overrides the app id passed
 /// to Proton (e.g. tools that need their own).
 pub fn plan(
+    start: Start,
     install: &GameInstall,
     exe: &Path,
     args: &[String],
@@ -158,14 +184,14 @@ pub fn plan(
         Runner::Proton { prefix } => {
             let proton = proton_for(install.variant.steam_app_id())?;
             if let Some(umu) = which("umu-run") {
-                return Ok(umu_plan(&umu, &proton, prefix, appid, exe, args));
+                return Ok(umu_plan(start, &umu, &proton, prefix, appid, exe, args));
             }
             let compat = prefix
                 .parent()
                 .context("Proton prefix has no compatdata folder")?;
             let mut program = vec![
                 proton.join("proton").to_string_lossy().into_owned(),
-                "run".into(),
+                start.proton_verb().into(),
                 exe.to_string_lossy().into_owned(),
             ];
             program.extend(args.iter().cloned());
@@ -206,7 +232,7 @@ pub fn plan(
                         .context("Proton path has no folder")?
                         .to_path_buf()
                 };
-                Ok(umu_plan(&umu, &proton, prefix, appid, exe, args))
+                Ok(umu_plan(start, &umu, &proton, prefix, appid, exe, args))
             } else {
                 Ok(wine_plan(wine, Some(prefix), exe, args))
             }
@@ -236,7 +262,7 @@ pub fn plan(
             if wine.join("proton").is_file() {
                 let prefix = prefix.as_deref().context("no prefix configured")?;
                 let umu = which("umu-run").context("Proton needs umu-run on the PATH here")?;
-                return Ok(umu_plan(&umu, &wine, prefix, appid, exe, args));
+                return Ok(umu_plan(start, &umu, &wine, prefix, appid, exe, args));
             }
             Ok(wine_plan(&wine, prefix.as_deref(), exe, args))
         }
@@ -321,6 +347,7 @@ mod tests {
             },
         };
         let p = plan(
+            Start::Program,
             &install,
             Path::new("/tools/SSEEdit.exe"),
             &["-quickautoclean".into()],

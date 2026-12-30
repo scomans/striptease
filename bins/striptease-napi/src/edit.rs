@@ -21,11 +21,12 @@ use napi::bindgen_prelude::AsyncTask;
 use napi_derive::napi;
 use serde_json::{Value, json};
 use striptease_core::layout::{Outline, SepLayout, qsettings_key};
-use striptease_core::lock::mo2_running;
 use striptease_core::pluginlist::PluginEntry;
 use striptease_core::qtini::QtIni;
 use striptease_core::{EntryState, ModEntry};
 use striptease_index::LoadedProfile;
+
+use striptease_core::lock::read_only;
 
 use crate::analysis;
 use crate::shared::{COLLAPSED_KEY, Focus, pins_path, rename_config};
@@ -150,7 +151,7 @@ pub struct WriteStatus {
 }
 
 pub(crate) fn check_writable(s: &Session) -> napi::Result<()> {
-    if let Some(r) = mo2_running(&s.profile.instance) {
+    if let Some(r) = read_only(&s.profile.instance) {
         return Err(err(r));
     }
     s.shared.hold_instance_lock(&s.profile.instance.data_dir())

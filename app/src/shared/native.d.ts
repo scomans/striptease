@@ -1630,6 +1630,12 @@ export declare function toolsConfigure(helperDirs: Array<string>): void
 /** Known tools (catalog with automation levels) and the installed ones. */
 export declare function toolsList(handle: number): unknown
 
+/**
+ * The tool that writes into a mod of the instance right now: starting the game would mount
+ * folders that still change.
+ */
+export declare function toolWriting(dir: string): string | null
+
 /** Children of a folder in the virtual `Data` tree (`""` = root). */
 export declare function treeChildren(handle: number, path: string): Array<TreeEntry>
 

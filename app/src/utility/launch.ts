@@ -14,7 +14,8 @@ import { native } from './native';
 import { launcherPath, stateDir } from './paths';
 import { edited, mcpSession } from './sessions';
 
-const running = new Map<number, LaunchInfo>();
+/** By process id; `dir` is the instance the program was started for. */
+const running = new Map<number, { dir: string; info: LaunchInfo }>();
 
 /** Splits an MO2 argument string (double quotes group, no escapes). */
 export function splitArgs(s: string): string[] {
@@ -54,6 +55,8 @@ export function launch(dir: string, profile: string, title: string): LaunchInfo 
   const exe = list.find((e) => e.title === title);
   if (!exe) throw new Error(`no executable named "${title}"`);
   if (!exe.exists) throw new Error(`${exe.binary} does not exist`);
+  const writing = native.toolWriting(dir);
+  if (writing) throw new Error(writing);
   const bin = launcherPath();
   if (!existsSync(bin)) throw new Error(`striptease-launch not found (${bin})`);
 
@@ -76,7 +79,7 @@ export function launch(dir: string, profile: string, title: string): LaunchInfo 
   closeSync(fd);
   const info: LaunchInfo = { pid: child.pid ?? 0, title, profile, log, startedAt: Date.now(), exitCode: null };
   const pluginsBefore = activePlugins(dir, profile);
-  running.set(info.pid, info);
+  running.set(info.pid, { dir, info });
   child.on('exit', (code) => {
     info.exitCode = code ?? -1;
     setTimeout(() => running.delete(info.pid), 10 * 60_000).unref();
@@ -132,7 +135,13 @@ async function applyOverwriteRules(dir: string, profile: string, info: LaunchInf
   }
 }
 
+/** The title of a program that still runs with the instance's mods. */
+export function runningProgram(dir: string): string | undefined {
+  const key = events.instanceKey(dir);
+  return [...running.values()].find((r) => r.info.exitCode === null && events.instanceKey(r.dir) === key)?.info.title;
+}
+
 /** Programs started in this app session (exited ones stay listed for a while). */
 export function launches(): LaunchInfo[] {
-  return [...running.values()].sort((a, b) => b.startedAt - a.startedAt);
+  return [...running.values()].map((r) => r.info).sort((a, b) => b.startedAt - a.startedAt);
 }

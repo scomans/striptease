@@ -2,7 +2,7 @@ use std::fs;
 use std::io::Write as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
@@ -15,6 +15,8 @@ use striptease_index::{OpenOptions, open_profile};
 mod runner;
 #[path = "steam.rs"]
 mod steam;
+
+use runner::Start;
 
 pub fn main() -> ExitCode {
     match run_main() {
@@ -95,6 +97,8 @@ pub struct Opts {
     pub steam_app_id: Option<u32>,
     /// CPU list (`taskset -c` format) the program is bound to.
     pub affinity: Option<String>,
+    /// `prefix-run`: a console program: its output is wanted, and it ends when stdin closes.
+    pub console: bool,
     pub program: Vec<String>,
 }
 
@@ -109,6 +113,7 @@ impl Opts {
                 }
                 "--upper" => o.upper = Some(it.next().context("--upper needs a value")?.into()),
                 "--full" => o.full = true,
+                "--console" => o.console = true,
                 "--cwd" => o.cwd = Some(it.next().context("--cwd needs a value")?.into()),
                 "--steam-app-id" => {
                     o.steam_app_id = Some(
@@ -373,7 +378,13 @@ fn prefix_run(args: &[String]) -> Result<ExitCode> {
     let install =
         striptease_game::install_for(&instance.game_path, &striptease_game::Env::from_system())
             .context("the game install of this instance was not found")?;
+    let start = if opts.console {
+        Start::Console
+    } else {
+        Start::Program
+    };
     let plan = runner::plan(
+        start,
         &install,
         std::path::Path::new(exe),
         exe_args,
@@ -384,14 +395,31 @@ fn prefix_run(args: &[String]) -> Result<ExitCode> {
         plan.program, plan.env
     ));
     let (program, rest) = plan.program.split_first().context("empty run plan")?;
-    let status = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(rest)
-        .envs(plan.env.iter().map(|(k, v)| (k, v)))
-        .status()
-        .with_context(|| format!("starting {program}"))?;
+        .envs(plan.env.iter().map(|(k, v)| (k, v)));
+    let status = match start {
+        Start::Program => command.status(),
+        Start::Console => run_while_stdin_open(command),
+    }
+    .with_context(|| format!("starting {program}"))?;
     Ok(ExitCode::from(
         status.code().unwrap_or(1).clamp(0, 255) as u8
     ))
+}
+
+/// Runs a program nobody sees: it ends when our stdin closes, because the app stops it or
+/// is gone itself. Proton starts several processes, so all of them (one group) are ended.
+fn run_while_stdin_open(mut command: Command) -> std::io::Result<std::process::ExitStatus> {
+    let mut child = command.stdin(Stdio::null()).process_group(0).spawn()?;
+    let group = child.id() as libc::pid_t;
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        // SAFETY: plain syscall; the group is our child's.
+        unsafe { libc::kill(-group, libc::SIGTERM) };
+    });
+    child.wait()
 }
 
 fn tool(args: &[String]) -> Result<ExitCode> {
@@ -408,7 +436,7 @@ fn tool(args: &[String]) -> Result<ExitCode> {
     let in_overlay =
         |p: &std::path::Path| striptease_index::virtual_path(&prepared.instance, &prepared.tree, p);
     let exe = in_overlay(std::path::Path::new(exe));
-    let plan = runner::plan(install, &exe, exe_args, opts.steam_app_id)?;
+    let plan = runner::plan(Start::Program, install, &exe, exe_args, opts.steam_app_id)?;
     log(&format!(
         "tool (profile '{}'): {:?} env {:?}",
         prepared.profile, plan.program, plan.env
