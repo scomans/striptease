@@ -92,6 +92,16 @@ see it in full size.
       <b>Changes</b>: what the AI proposes waits for your approval
     </td>
   </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/collections.png"><img src="docs/screenshots/collections.png" alt="Collections"></a><br>
+      <b>Collections</b> (beta): installed Nexus collections, and the mods that still need you
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/collection-preview.png"><img src="docs/screenshots/collection-preview.png" alt="Collection preview"></a><br>
+      <b>Collection preview</b>: size and optional mods before anything is downloaded
+    </td>
+  </tr>
 </table>
 
 ## Install
