@@ -69,6 +69,7 @@
     <p class="bad small" role="alert">{{ e }}</p>
   }
   <p class="muted small">The collection gets its own profile with its own INI files and saves. Your other profiles stay as they are.</p>
+  <p class="muted small"><span class="st-badge">beta</span> Collections are new: back up your instance first.</p>
   <div class="buttons">
     <button class="st-button ghost" (click)="ref.close()">Cancel</button>
     <button class="st-button primary" [disabled]="!!error()" (click)="ok()">Install</button>
