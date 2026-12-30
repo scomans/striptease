@@ -47,6 +47,7 @@ import { Installer, type Placement } from '../../downloads/installer';
 import { ReconstructResultDialog } from '../../downloads/reconstruct-result-dialog/reconstruct-result-dialog';
 import type { DetailsTab } from '../mod-details/mod-details';
 import { type DropTarget, INDENT, ModListDrag } from '../mod-list-drag';
+import { ModListView } from '../mod-list-view';
 import type { ModInfoData, ModInfoResult } from '../mod-info-dialog/mod-info-dialog';
 import { ModUpdates } from '../mod-updates';
 import { JumpDialog } from '../jump-dialog/jump-dialog';
@@ -160,6 +161,8 @@ export class ModListPage implements AfterViewInit, MeasuredList {
   private readonly destroyRef = inject(DestroyRef);
   readonly ws = inject(Workspace);
   private readonly pages = inject(Pages);
+  /** Survives the page: filters, sorting and focus mode of the session. */
+  private readonly view = inject(ModListView);
   private readonly probe = inject(SelftestProbe);
   readonly installer = inject(Installer);
   readonly updater = inject(ModUpdates);
@@ -206,7 +209,7 @@ export class ModListPage implements AfterViewInit, MeasuredList {
   });
   readonly columnMenu = signal<{ x: number; y: number } | null>(null);
   readonly categories = signal<CategoryRow[]>([]);
-  readonly categoryFilter = signal<number | null>(null);
+  readonly categoryFilter = this.view.category;
   /** Categories as an indented list for the filter dropdown. */
   readonly categoryOptions = computed(() => {
     const rows = this.categories();
@@ -240,19 +243,19 @@ export class ModListPage implements AfterViewInit, MeasuredList {
   private readonly list = viewChild.required(VirtualList);
   readonly count = signal(0);
   readonly rows = signal<(ModRow | undefined)[]>([]);
-  readonly filter = signal('');
-  readonly flags = signal(0);
+  readonly filter = this.view.filter;
+  readonly flags = this.view.flags;
   /** Quick filter popup, opened above its button (the filter bar is at the bottom). */
   readonly filterMenu = signal<{ x: number; bottom: number } | null>(null);
   readonly activeChips = computed(() => CHIPS.filter((c) => (this.flags() & c.flag) !== 0));
-  readonly sort = signal<{ key: ModSortKey; desc: boolean }>({ key: 'priority', desc: false });
+  readonly sort = this.view.sort;
   /** Selected full-list indices. */
   readonly selection = signal<ReadonlySet<number>>(new Set());
   private anchor = 0;
   readonly pins = signal<ModRow[]>([]);
   /** MO2 Improved's pins for this profile, offered once. */
   readonly pinOffer = signal<string[]>([]);
-  readonly focusCount = signal(0);
+  readonly focusCount = this.view.focusCount;
   /** Row drags, download drags and desktop drops. */
   readonly dnd = new ModListDrag({
     scrollElement: () => this.list().scrollElement,
@@ -332,8 +335,7 @@ export class ModListPage implements AfterViewInit, MeasuredList {
       const flags = this.showFlags();
       if (flags === undefined) return;
       untracked(() => {
-        this.flags.set(Number(flags));
-        void this.applyFilter();
+        void this.showOnly(Number(flags));
       });
     });
     // Jump requests from other pages (e.g. the SKSE report).
@@ -421,6 +423,26 @@ export class ModListPage implements AfterViewInit, MeasuredList {
   setFilter(text: string) {
     this.filter.set(text);
     void this.applyFilter();
+  }
+
+  /** Shows all mods with any of the flags, whatever was filtered before. */
+  private async showOnly(flags: number) {
+    await this.replaceFilters(flags);
+    await this.applyFilter();
+  }
+
+  /** Leaves only the flags as filter; text and flags still have to be sent to the backend. */
+  private async replaceFilters(flags: number) {
+    const focused = this.focusCount() > 0;
+    const categorized = this.categoryFilter() !== null;
+    this.filter.set('');
+    this.flags.set(flags);
+    this.focusCount.set(0);
+    this.categoryFilter.set(null);
+    const client = await this.api();
+    const h = this.session().handle;
+    if (focused) await client.setFocus(h, []);
+    if (categorized) await client.setCategoryFilter(h, null);
   }
 
   /** Applies text and flags in the backend; `toTop` scrolls back to the first row. */
@@ -749,12 +771,7 @@ export class ModListPage implements AfterViewInit, MeasuredList {
     const h = this.session().handle;
     let pos = await client.revealMod(h, index);
     if (pos === null) {
-      if (this.focusCount()) {
-        await client.setFocus(h, []);
-        this.focusCount.set(0);
-      }
-      this.filter.set('');
-      this.flags.set(0);
+      await this.replaceFilters(0);
       await client.setModFilter(h, '', 0);
       pos = await client.revealMod(h, index);
     }

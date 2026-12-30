@@ -274,12 +274,25 @@
       <label class="filter">
         <span class="st-icon" style="--icon: var(--st-icon-search)"></span>
         <input
+          #filterInput
           class="st-input"
           data-st-filter
+          aria-label="Filter mods"
           placeholder="Filter: name, tag, note, plugin"
           [value]="filter()"
           (input)="setFilter($any($event.target).value)"
         />
+        @if (filter()) {
+          <button
+            class="st-button ghost filter-clear"
+            type="button"
+            title="Clear the filter text"
+            aria-label="Clear the filter text"
+            (click)="setFilter(''); filterInput.focus()"
+          >
+            ✕
+          </button>
+        }
       </label>
       <select
         class="st-select category"
