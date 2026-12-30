@@ -167,6 +167,58 @@ export declare function changeSetWithdraw(handle: number, id: number, by: string
 
 export declare function closeSession(handle: number): void
 
+/** What the newest revision of an installed collection changes. Nothing is installed. */
+export declare function collectionChanges(handle: number, slug: string): Promise<unknown>
+
+/**
+ * How much of a collection's own archive is downloaded (`collectionStart`,
+ * `collectionChanges`), or `null`.
+ */
+export declare function collectionFetchProgress(): { done: number; total: number } | null
+
+/** What a link to a collection leads to, without installing anything. */
+export declare function collectionPreview(handle: number, url: string): Promise<unknown>
+
+/**
+ * Removes a collection: its mods go to the trash, in every profile, except the user's own,
+ * and its LOOT rules and INI values are taken back. The profile stays; its name is returned.
+ */
+export declare function collectionRemove(handle: number, slug: string): Promise<string>
+
+/**
+ * Downloads and installs in the background what is still missing, and tries again what did
+ * not work. The session must be the one of the collection's profile.
+ */
+export declare function collectionRun(handle: number, slug: string, masterlist?: string | undefined | null, prelude?: string | undefined | null): Promise<void>
+
+/** The installed collections and how far they are. */
+export declare function collections(handle: number): Promise<unknown>
+
+/**
+ * Settles an open entry: the user has installed it as `mod_name`, or leaves it out. `own`:
+ * the mod was there before and stays when the collection goes.
+ */
+export declare function collectionSettle(handle: number, slug: string, entry: number, modName?: string | undefined | null, own?: boolean | undefined | null): Promise<void>
+
+/**
+ * Downloads a collection's manifest and prepares its installation in a new profile.
+ * `without`: file ids of the optional mods to leave out. The mods are installed by
+ * `collectionRun`, once the profile is open.
+ */
+export declare function collectionStart(handle: number, slug: string, revision: number, profile: string, without: Array<number>): Promise<void>
+
+/**
+ * Stops the installation after the current mod. `enough`: finishes it without the files
+ * that are not downloaded yet instead.
+ */
+export declare function collectionStop(handle: number, slug: string, enough: boolean): void
+
+/**
+ * Moves an installed collection on to `revision`, as shown by `collectionChanges`, without
+ * the changes in `declined`. The mods are installed by `collectionRun` afterwards.
+ */
+export declare function collectionUpdate(handle: number, slug: string, revision: number, declined: Array<string>): Promise<void>
+
 /**
  * Configuration files of a mod, of the overwrite folder (`Overwrite`) or, without a name, the
  * INI files of the profile (JSON `[{ path, size, usedFrom }]`). `usedFrom` names the mod

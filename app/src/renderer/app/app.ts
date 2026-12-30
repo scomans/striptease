@@ -6,6 +6,7 @@ import {
   DestroyRef,
   type ElementRef,
   HostListener,
+  Injector,
   computed,
   effect,
   inject,
@@ -175,6 +176,15 @@ export class App {
       onCleanup(() => ro.disconnect());
     });
     this.nexus.start();
+    this.ws.openProfile = (profile) => this.switchProfile(profile);
+    // A link to a collection from the browser; what handles it loads on first use.
+    const injector = inject(Injector);
+    effect(() => {
+      const url = this.nexus.collectionLink();
+      if (!url || !this.session()) return;
+      this.nexus.collectionLink.set('');
+      void import('./collections/collections').then((m) => injector.get(m.Collections).openLink(url));
+    });
     // Watches the AI state from now on.
     inject(AiNotifications);
     // The selected AI CLI: its name in labels, its mark (styles.css) before AI buttons.

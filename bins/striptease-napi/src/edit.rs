@@ -20,11 +20,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use napi::bindgen_prelude::AsyncTask;
 use napi_derive::napi;
 use serde_json::{Value, json};
+use striptease_collections::Store;
 use striptease_core::layout::{Outline, SepLayout, qsettings_key};
 use striptease_core::pluginlist::PluginEntry;
 use striptease_core::qtini::QtIni;
 use striptease_core::{EntryState, ModEntry};
 use striptease_index::LoadedProfile;
+use striptease_installer::install::trash_place;
 
 use striptease_core::lock::read_only;
 
@@ -351,8 +353,15 @@ pub(crate) fn new_mod_folder(s: &Session, title: &str) -> napi::Result<PathBuf> 
 /// Adds a new mod to the other profiles (disabled) and returns its entry for this one:
 /// enabled, for the end of the list (the highest priority).
 pub(crate) fn list_new_mod(s: &Session, title: &str) -> napi::Result<ModEntry> {
-    let entry = |state| ModEntry {
-        name: title.to_string(),
+    let mut entries = list_new_mods(s, &[title.to_string()])?;
+    Ok(entries.remove(0))
+}
+
+/// [`list_new_mod`] for several mods, writing every list once. Mods another profile lists
+/// already stay as they are there.
+pub(crate) fn list_new_mods(s: &Session, titles: &[String]) -> napi::Result<Vec<ModEntry>> {
+    let entry = |title: &String, state| ModEntry {
+        name: title.clone(),
         state,
         is_separator: false,
         priority: 0,
@@ -363,10 +372,13 @@ pub(crate) fn list_new_mod(s: &Session, title: &str) -> napi::Result<ModEntry> {
             continue;
         }
         let mut list = inst.mod_list(&p).map_err(err)?;
-        list.push(entry(EntryState::Disabled));
+        let known: HashSet<String> = list.iter().map(|e| e.name.clone()).collect();
+        let new = titles.iter().filter(|t| !known.contains(*t));
+        list.extend(new.map(|t| entry(t, EntryState::Disabled)));
         inst.write_mod_list(&p, &list).map_err(err)?;
     }
-    Ok(entry(EntryState::Enabled))
+    let enabled = titles.iter().map(|t| entry(t, EntryState::Enabled));
+    Ok(enabled.collect())
 }
 
 /// Moves mods into the trash folder and takes them out of every profile.
@@ -374,13 +386,9 @@ pub(crate) fn trash_mods(handle: u32, s: &Session, names: &[String]) -> napi::Re
     let inst = &s.profile.instance;
     let trash = inst.data_dir().join("trash").join("mods");
     fs::create_dir_all(&trash).map_err(err)?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
     for name in names {
         let src = inst.mod_path(name);
-        if src.exists() && fs::rename(&src, trash.join(format!("{name}-{stamp}"))).is_err() {
+        if src.exists() && fs::rename(&src, trash_place(&trash, name)).is_err() {
             return Err(err(format!(
                 "could not move {} to the trash folder",
                 src.display()
@@ -708,6 +716,7 @@ pub fn rename_mod(handle: u32, index: u32, new_name: String) -> AsyncTask<Job<Ed
                 kb.rename_mod(&m.name, &new).map_err(err)?;
             }
             rename_config(&data_dir, &m.name, &new);
+            Store::follow_mod(&data_dir, &m.name, &new).map_err(err)?;
         }
         let mut entries = s.profile.entries();
         entries[i].name.clone_from(&new);

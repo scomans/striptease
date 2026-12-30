@@ -12,6 +12,7 @@ use napi::bindgen_prelude::AsyncTask;
 use napi_derive::napi;
 use serde_json::{Value, json};
 use striptease_analysis::AnalysisOptions;
+use striptease_collections::Store;
 use striptease_core::lock::{InstanceLock, read_only};
 use striptease_core::pluginlist::{
     LockedPlugin, MasterCheck, PinItem, PluginEntry, PluginPins, apply_pins,
@@ -444,7 +445,7 @@ pub fn loot_sort_plugins(
             .map(|p| (p.entry.name.clone(), p.entry.active))
             .collect();
         let sorted =
-            striptease_analysis::loot_sort(&s.profile, &a, &opts, Some(&input)).map_err(err)?;
+            striptease_analysis::loot_sort(&s.profile, a.variant, &opts, &input).map_err(err)?;
         let current: Vec<String> = order.iter().map(|p| p.entry.name.clone()).collect();
         // The game loads implicit plugins (main files, Skyrim.ccc) in its own fixed
         // order; LOOT may suggest another one, which would not take effect.
@@ -569,7 +570,7 @@ pub fn add_plugins(
                 .iter()
                 .map(|p| (p.entry.name.clone(), p.entry.active))
                 .collect();
-            match striptease_analysis::loot_sort(&s.profile, &a, &opts, Some(&input)) {
+            match striptease_analysis::loot_sort(&s.profile, a.variant, &opts, &input) {
                 Ok(sorted) => {
                     let current: Vec<String> = order.iter().map(|p| p.entry.name.clone()).collect();
                     let merged = place_new(&current, &sorted, &new);
@@ -747,7 +748,10 @@ pub fn copy_profile(dir: String, from: String, to: String) -> napi::Result<()> {
 #[napi(catch_unwind)]
 pub fn rename_profile(dir: String, from: String, to: String) -> napi::Result<()> {
     let (mut inst, _lock) = writable_instance(&dir)?;
-    inst.rename_profile(&from, &to).map_err(err)
+    let data_dir = inst.data_dir();
+    Store::check_profile_idle(&data_dir, &from).map_err(err)?;
+    inst.rename_profile(&from, &to).map_err(err)?;
+    Store::follow_profile(&data_dir, &from, &to).map_err(err)
 }
 
 /// Moves a profile to `.striptease/trash/profiles/`. Returns the new location.

@@ -79,6 +79,12 @@ pub struct Archive {
 }
 
 impl Archive {
+    /// The name of the archive's own file.
+    pub fn file_name(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
+
     /// All members (files and folders), in listing order. Crate-internal: other crates
     /// ask the questions below instead.
     pub(crate) fn entries(&self) -> &[Entry] {

@@ -19,6 +19,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use ureq::Agent;
 
+use crate::collection::{self, CollectionRevision};
 use crate::rate::RateLimiter;
 use crate::{NexusError, Result};
 
@@ -325,6 +326,39 @@ pub struct DownloadLink {
     pub uri: String,
 }
 
+/// One link or several, depending on the account.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Links {
+    Many { download_links: Vec<DownloadLink> },
+    One { download_link: Link },
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Link {
+    Full(DownloadLink),
+    Address(String),
+}
+
+impl From<Links> for Vec<DownloadLink> {
+    fn from(l: Links) -> Self {
+        match l {
+            Links::Many { download_links } => download_links,
+            Links::One {
+                download_link: Link::Full(l),
+            } => vec![l],
+            Links::One {
+                download_link: Link::Address(uri),
+            } => vec![DownloadLink {
+                name: String::new(),
+                short_name: String::new(),
+                uri,
+            }],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatedMod {
@@ -349,6 +383,12 @@ pub struct Md5Hit {
 struct Message {
     #[serde(default)]
     message: String,
+}
+
+enum Body<'a> {
+    None,
+    Form(&'a [(&'a str, &'a str)]),
+    Json(&'a serde_json::Value),
 }
 
 // ----- client ----------------------------------------------------------------------------
@@ -388,37 +428,30 @@ impl NexusClient {
         &self.limiter
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}/v1/{path}", self.cfg.base_url.trim_end_matches('/'))
-    }
-
-    fn send<T: DeserializeOwned>(
-        &self,
-        method: &str,
-        path: &str,
-        form: Option<&[(&str, &str)]>,
-        manual: bool,
-    ) -> Result<T> {
+    /// `path` starts with the API version. The key goes to this address, so nothing a server
+    /// sent may change the host.
+    fn send<T: DeserializeOwned>(&self, path: &str, body: Body<'_>, manual: bool) -> Result<T> {
         let _permit = self.limiter.acquire(manual)?;
-        let url = self.url(path);
-        let add = |r: ureq::RequestBuilder<ureq::typestate::WithoutBody>| {
-            r.header("apikey", &self.key)
+        let url = format!("{}/{path}", self.cfg.base_url.trim_end_matches('/'));
+        let post = || {
+            self.agent
+                .post(&url)
+                .header("apikey", &self.key)
                 .header("Application-Name", &self.cfg.app_name)
                 .header("Application-Version", &self.cfg.app_version)
                 .header("Accept", "application/json")
         };
-        let res = match method {
-            "POST" => {
-                let r = self
-                    .agent
-                    .post(&url)
-                    .header("apikey", &self.key)
-                    .header("Application-Name", &self.cfg.app_name)
-                    .header("Application-Version", &self.cfg.app_version)
-                    .header("Accept", "application/json");
-                r.send_form(form.unwrap_or_default().iter().copied())
-            }
-            _ => add(self.agent.get(&url)).call(),
+        let res = match body {
+            Body::Form(form) => post().send_form(form.iter().copied()),
+            Body::Json(json) => post().send_json(json),
+            Body::None => self
+                .agent
+                .get(&url)
+                .header("apikey", &self.key)
+                .header("Application-Name", &self.cfg.app_name)
+                .header("Application-Version", &self.cfg.app_version)
+                .header("Accept", "application/json")
+                .call(),
         };
         let mut res = res.map_err(|e| NexusError::Http(e.to_string()))?;
         let headers = res.headers().clone();
@@ -466,7 +499,7 @@ impl NexusClient {
     }
 
     fn get<T: DeserializeOwned>(&self, path: &str, manual: bool) -> Result<T> {
-        self.send("GET", path, None, manual)
+        self.send(&format!("v1/{path}"), Body::None, manual)
     }
 
     /// Checks the key and returns the account (name, premium).
@@ -563,9 +596,8 @@ impl NexusClient {
             message: String,
         }
         let a: Answer = self.send(
-            "POST",
-            &format!("games/{game}/mods/{mod_id}/{action}.json"),
-            Some(&[("version", version)]),
+            &format!("v1/games/{game}/mods/{mod_id}/{action}.json"),
+            Body::Form(&[("version", version)]),
             true,
         )?;
         Ok(if a.status.is_empty() {
@@ -573,6 +605,19 @@ impl NexusClient {
         } else {
             a.status
         })
+    }
+
+    /// A published revision of a collection with its files (`revision`: the newest one if
+    /// `None`), in one request however many mods it has.
+    pub fn collection(&self, slug: &str, revision: Option<i64>) -> Result<CollectionRevision> {
+        let body = collection::request(slug, revision);
+        collection::answer(self.send("v2/graphql", Body::Json(&body), true)?)
+    }
+
+    /// CDN links for the archive of a collection revision (manifest, patches, bundled mods).
+    pub fn collection_links(&self, r: &CollectionRevision) -> Result<Vec<DownloadLink>> {
+        let answer: Links = self.send(r.archive_path()?, Body::None, true)?;
+        Ok(answer.into())
     }
 }
 
@@ -613,5 +658,19 @@ mod tests {
         assert_eq!(f.files[0].size(), Some(2048));
         assert_eq!(f.files[0].version, "");
         assert_eq!(f.file_updates[0].new_file_id, 5);
+    }
+
+    #[test]
+    fn reads_one_or_several_links() {
+        let l = |v: serde_json::Value| Vec::from(serde_json::from_value::<Links>(v).unwrap());
+        assert_eq!(
+            l(serde_json::json!({ "download_links": [{ "URI": "a" }, { "URI": "b" }] })).len(),
+            2
+        );
+        assert_eq!(
+            l(serde_json::json!({ "download_link": { "URI": "a" } }))[0].uri,
+            "a"
+        );
+        assert_eq!(l(serde_json::json!({ "download_link": "a" }))[0].uri, "a");
     }
 }

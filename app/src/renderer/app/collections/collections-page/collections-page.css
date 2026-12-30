@@ -1,0 +1,101 @@
+:host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.link {
+  flex: 1;
+  max-width: 560px;
+}
+.st-banner.info {
+  background: var(--st-color-surface-2);
+}
+.list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--st-space-3);
+  padding: var(--st-space-3);
+  overflow: auto;
+}
+article {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: var(--st-space-2);
+  padding: var(--st-space-3);
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--st-space-1) var(--st-space-2);
+}
+h2 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+p {
+  margin: 0;
+}
+a {
+  color: var(--st-color-accent);
+  overflow-wrap: anywhere;
+}
+ul {
+  margin: var(--st-space-1) 0;
+  padding-left: var(--st-space-4);
+}
+.scroll {
+  max-height: 40vh;
+  overflow: auto;
+}
+.open {
+  padding: 0;
+  list-style: none;
+}
+.open li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--st-space-2);
+  padding: var(--st-space-1) 0;
+  border-top: 1px solid var(--st-color-border);
+}
+.what {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.note::first-letter {
+  text-transform: uppercase;
+}
+.text {
+  max-height: 16em;
+  overflow: auto;
+  white-space: pre-line;
+}
+summary {
+  cursor: pointer;
+}
+.mod {
+  all: unset;
+  color: var(--st-color-accent);
+  cursor: pointer;
+}
+.mod:focus-visible {
+  outline: 1px solid var(--st-color-accent);
+}
+.bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--st-color-surface-2);
+  overflow: hidden;
+}
+.bar div {
+  height: 100%;
+  background: var(--st-color-accent);
+  transition: width 0.3s;
+}

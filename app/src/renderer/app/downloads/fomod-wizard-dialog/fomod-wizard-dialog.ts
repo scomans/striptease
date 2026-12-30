@@ -210,6 +210,7 @@ export class FomodWizardDialog {
         mo2Improved: 'MO2 Improved',
         rememberChoices: 'Remember Installation Choices',
         manual: 'a manual mark',
+        collection: 'a collection',
       }[s] ?? s
     );
   }

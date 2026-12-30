@@ -30,6 +30,52 @@ pub struct NxmLink {
     pub user_id: Option<i64>,
 }
 
+/// A collection, optionally one of its revisions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionLink {
+    pub game: String,
+    pub slug: String,
+    /// The newest one if `None`.
+    pub revision: Option<i64>,
+}
+
+impl CollectionLink {
+    /// `nxm://<game>/collections/<slug>/revisions/<n>`, or the address of a collection's page.
+    /// `None`: a link to something else.
+    pub fn parse(url: &str) -> Option<Self> {
+        let url = url.trim();
+        let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
+        let path = rest.split(['?', '#']).next().unwrap_or_default();
+        let mut parts = path.split('/').filter(|p| !p.is_empty()).peekable();
+        if !scheme.eq_ignore_ascii_case("nxm") {
+            let host = parts.next()?.to_ascii_lowercase();
+            if !NEXUS_HOSTS.contains(&host.as_str()) {
+                return None;
+            }
+            parts.next_if_eq(&"games");
+        }
+        let game = parts.next()?.to_ascii_lowercase();
+        parts.next_if_eq(&"collections")?;
+        let slug = parts.next()?.to_string();
+        if ![&game, &slug]
+            .iter()
+            .all(|p| p.chars().all(|c| c.is_ascii_alphanumeric()))
+        {
+            return None;
+        }
+        let revision = match parts.next_if_eq(&"revisions") {
+            Some(_) => parts.next()?.parse().ok().filter(|r| *r > 0),
+            None => None,
+        };
+        Some(CollectionLink {
+            game,
+            slug,
+            revision,
+        })
+    }
+}
+
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -62,11 +108,6 @@ impl NxmLink {
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
         let [game, kind, mod_id, files, file_id] = parts[..] else {
-            if parts.get(1) == Some(&"collections") {
-                return Err(NexusError::Invalid(
-                    "collections are not supported, only single mod files".into(),
-                ));
-            }
             return Err(bad());
         };
         if !kind.eq_ignore_ascii_case("mods") || !files.eq_ignore_ascii_case("files") {
@@ -118,6 +159,8 @@ pub fn mod_page_url(game: &str, mod_id: i64) -> String {
     format!("https://www.nexusmods.com/{game}/mods/{mod_id}")
 }
 
+const NEXUS_HOSTS: &[&str] = &["nexusmods.com", "www.nexusmods.com", "next.nexusmods.com"];
+
 /// Game domain and mod id of a mod page address, also in the form with `/games/` and
 /// with a tab, query or fragment behind the id.
 pub fn parse_mod_page_url(url: &str) -> Result<(String, i64)> {
@@ -130,10 +173,7 @@ pub fn parse_mod_page_url(url: &str) -> Result<(String, i64)> {
     let path = rest.split(['?', '#']).next().unwrap_or_default();
     let mut parts = path.split('/').filter(|p| !p.is_empty()).peekable();
     let host = parts.next().unwrap_or_default().to_ascii_lowercase();
-    if !matches!(
-        host.as_str(),
-        "nexusmods.com" | "www.nexusmods.com" | "next.nexusmods.com"
-    ) {
+    if !NEXUS_HOSTS.contains(&host.as_str()) {
         return Err(bad());
     }
     parts.next_if_eq(&"games");
@@ -602,9 +642,39 @@ mod tests {
         ] {
             assert!(NxmLink::parse(bad).is_err(), "{bad}");
         }
-        let e =
-            NxmLink::parse("nxm://skyrimspecialedition/collections/abc/revisions/3").unwrap_err();
-        assert!(e.to_string().contains("collections"));
+        assert!(NxmLink::parse("nxm://skyrimspecialedition/collections/abc/revisions/3").is_err());
+    }
+
+    #[test]
+    fn parses_collection_links() {
+        let l = |url: &str| CollectionLink::parse(url).map(|l| (l.game, l.slug, l.revision));
+        let sse = |r| Some(("skyrimspecialedition".to_string(), "qdurkx".to_string(), r));
+        assert_eq!(
+            l("nxm://skyrimspecialedition/collections/qdurkx/revisions/120"),
+            sse(Some(120))
+        );
+        assert_eq!(
+            l("https://www.nexusmods.com/games/skyrimspecialedition/collections/qdurkx"),
+            sse(None)
+        );
+        assert_eq!(
+            l(
+                "https://next.nexusmods.com/skyrimspecialedition/collections/qdurkx/revisions/7?tab=mods"
+            ),
+            sse(Some(7))
+        );
+        assert_eq!(
+            l("nexusmods.com/games/skyrimspecialedition/collections/qdurkx/mods"),
+            sse(None)
+        );
+        for bad in [
+            "https://evil.test/games/skyrimspecialedition/collections/qdurkx",
+            "https://www.nexusmods.com/skyrimspecialedition/mods/12",
+            "nxm://skyrimspecialedition/mods/1/files/2",
+            "nxm://skyrimspecialedition/collections/a\"b",
+        ] {
+            assert_eq!(l(bad), None, "{bad}");
+        }
     }
 
     #[test]

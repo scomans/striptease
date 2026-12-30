@@ -1,0 +1,44 @@
+h1 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+p {
+  margin: 0;
+}
+.summary {
+  max-height: 8em;
+  overflow: auto;
+  white-space: pre-line;
+}
+.head,
+.profile,
+.optional label {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+}
+.profile .st-input {
+  flex: 1;
+}
+.optional {
+  max-height: 30vh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.yours ul {
+  margin: var(--st-space-1) 0 0;
+  padding-left: var(--st-space-4);
+}
+.small {
+  font-size: var(--st-font-size-small);
+}
+.bad {
+  color: var(--st-color-danger);
+}
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--st-space-2);
+}

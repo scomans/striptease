@@ -1,0 +1,18 @@
+[package]
+name = "striptease-collections"
+description = "Nexus Mods collections: the manifest, the mod order from its rules, binary patches, and what an update changes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+striptease-core.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Pure Rust (libbz2-rs-sys), already used by the zip reader.
+bzip2 = "0.6"
+
+[dev-dependencies]
+tempfile = "3"

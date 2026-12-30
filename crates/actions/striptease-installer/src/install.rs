@@ -126,6 +126,19 @@ pub fn move_merge(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Where a mod goes in the trash folder: `<name>-<second>`, the next free second if the mod
+/// has just been there.
+pub fn trash_place(trash: &Path, name: &str) -> PathBuf {
+    let mut second = stamp() / 1000;
+    loop {
+        let p = trash.join(format!("{name}-{second}"));
+        if !p.exists() {
+            return p;
+        }
+        second += 1;
+    }
+}
+
 /// Paths of a mod folder that must survive a replace (MO2's metadata).
 const KEEP_ON_REPLACE: &[&str] = &["meta.ini"];
 
@@ -187,15 +200,7 @@ pub fn install(req: Request<'_>) -> Result<Outcome, InstallError> {
             (Mode::Replace, true) => {
                 let trash = req.data_dir.join("trash").join("mods");
                 fs::create_dir_all(&trash).map_err(InstallError::io(&trash))?;
-                // The next free second: the mod may have been replaced just before.
-                let mut second = stamp() / 1000;
-                let old = loop {
-                    let p = trash.join(format!("{}-{second}", req.name));
-                    if !p.exists() {
-                        break p;
-                    }
-                    second += 1;
-                };
+                let old = trash_place(&trash, req.name);
                 fs::rename(&target, &old).map_err(InstallError::io(&target))?;
                 for k in KEEP_ON_REPLACE {
                     if old.join(k).is_file() && !staging.join(k).exists() {

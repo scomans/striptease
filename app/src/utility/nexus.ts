@@ -39,6 +39,8 @@ export interface NxmEvent {
   at: number;
   id?: number;
   error?: string;
+  /** The link of a collection: the UI shows what is in it before anything happens. */
+  collection?: boolean;
 }
 
 const pending: string[] = [];
@@ -47,7 +49,8 @@ const events: NxmEvent[] = [];
 function handle(url: string, session: number): void {
   const ev: NxmEvent = { url, at: Date.now() };
   try {
-    ev.id = (native.nxmHandle(session, url) as { id: number }).id;
+    if (/^nxm:\/\/[^/]+\/collections\//i.test(url)) ev.collection = true;
+    else ev.id = (native.nxmHandle(session, url) as { id: number }).id;
   } catch (e) {
     ev.error = e instanceof Error ? e.message : String(e);
   }

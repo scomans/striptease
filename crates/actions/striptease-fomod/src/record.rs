@@ -27,6 +27,8 @@ pub enum RecordSource {
     Mo2Improved,
     /// MO2 plugin "Remember Installation Choices".
     RememberChoices,
+    /// The curator's choices in a Nexus collection.
+    Collection,
     /// Marked as a FOMOD install by hand, without choices.
     Manual,
 }
@@ -79,6 +81,10 @@ pub struct Record {
     /// Groups the reconstruction could not decide ("step / group").
     #[serde(default)]
     pub uncertain: Vec<String>,
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
 }
 
 impl Record {
@@ -215,6 +221,30 @@ impl Record {
         out
     }
 
+    /// Chosen options `cfg` does not have (any more).
+    pub fn unknown_options(&self, cfg: &ModuleConfig) -> Vec<String> {
+        let groups = || {
+            cfg.steps
+                .iter()
+                .flat_map(|s| s.groups.iter().map(move |g| (s, g)))
+        };
+        let has = |rs: &RecordStep, rg: &RecordGroup, option: &str| {
+            groups().any(|(s, g)| {
+                self.group_for(&s.name, &g.name) == Some(rg)
+                    && (rs.name.is_empty() || same(&rs.name, &s.name) || same(&rg.name, &g.name))
+                    && g.plugins.iter().any(|p| same(&p.name, option))
+            })
+        };
+        let mut out = Vec::new();
+        for s in &self.steps {
+            for g in &s.groups {
+                let gone = g.chosen.iter().filter(|c| !has(s, g, c));
+                out.extend(gone.map(|c| format!("{} › {} › {c}", s.name, g.name)));
+            }
+        }
+        out
+    }
+
     /// Per option of `cfg`: was it chosen in this record? (`None` for groups the record
     /// does not know.)
     pub fn previous(&self, cfg: &ModuleConfig) -> HashMap<(usize, usize, usize), bool> {
@@ -287,6 +317,31 @@ pub fn from_fomod_plus(json: &str) -> Option<Record> {
             .collect(),
         ..Default::default()
     })
+}
+
+/// A Nexus collection's `choices`: `{ type: "fomod", options: [{ name, groups: [{ name,
+/// choices: [{ name, idx }] }] }] }`. `None` when there are none.
+pub fn from_collection(choices: &serde_json::Value) -> Option<Record> {
+    let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+    let name = |v: &serde_json::Value| v["name"].as_str().unwrap_or_default().to_string();
+    let r = Record {
+        source: RecordSource::Collection,
+        steps: list(&choices["options"])
+            .iter()
+            .map(|s| RecordStep {
+                name: name(s),
+                groups: list(&s["groups"])
+                    .iter()
+                    .map(|g| RecordGroup {
+                        name: name(g),
+                        chosen: list(&g["choices"]).iter().map(name).collect(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    r.has_choices().then_some(r)
 }
 
 /// Choices as lists of `[page, group, option, checked]` (MO2 Improved's format and the

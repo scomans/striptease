@@ -19,15 +19,17 @@ use serde_json::{Value, json};
 use striptease_installer::download::{DownloadMeta, KindCache, is_archive};
 use striptease_installer::tags::{Tag, TagStore};
 use striptease_knowledge::{Knowledge, NexusCache, NexusPart};
-use striptease_nexus::api::{ClientConfig, download_agent};
+use striptease_nexus::api::{ClientConfig, DownloadLink, download_agent};
 use striptease_nexus::keystore::{KeyringStore, MemoryStore, SecretStore};
 use striptease_nexus::meta::{
     DownloadInfo, ModNexusFields, endorsed_value, iso_time, set_download_hidden, write_mod_fields,
 };
 use striptease_nexus::queue::{Item, Manager, NewDownload, Resolved, Resolver};
+use striptease_nexus::transfer::Progress;
 use striptease_nexus::update::{self, Risk};
 use striptease_nexus::{
-    Account, FileList, ModInfo, NexusClient, NexusError, NxmLink, RateLimiter, game_domain, nxm,
+    Account, CollectionRevision, FileList, ModInfo, NexusClient, NexusError, NxmLink, RateLimiter,
+    game_domain, game_short_name, nxm,
 };
 
 use crate::edit::{check_writable, reload_meta};
@@ -97,7 +99,7 @@ fn client() -> napi::Result<NexusClient> {
     nexus_client().map_err(err)
 }
 
-fn manager() -> napi::Result<Manager> {
+pub(crate) fn manager() -> napi::Result<Manager> {
     read_state()?
         .manager
         .clone()
@@ -109,6 +111,54 @@ fn is_premium() -> bool {
         .account
         .as_ref()
         .is_some_and(|a| a.is_premium)
+}
+
+/// The address on the CDN the user prefers, or on the first one.
+fn preferred(links: Vec<DownloadLink>) -> Option<String> {
+    let cdn = read_state_raw().cdn.clone();
+    let wanted = |l: &&DownloadLink| !cdn.is_empty() && l.short_name.eq_ignore_ascii_case(&cdn);
+    let link = links.iter().find(wanted).or(links.first())?;
+    Some(link.uri.clone())
+}
+
+/// A revision of a collection (`None`: the newest).
+pub(crate) fn collection(slug: &str, revision: Option<i64>) -> napi::Result<CollectionRevision> {
+    client()?.collection(slug, revision).map_err(err)
+}
+
+/// Downloads the archive of a collection revision to `to`, continuing what is there.
+pub(crate) fn fetch_collection(
+    revision: &CollectionRevision,
+    to: &Path,
+    progress: &Progress,
+) -> napi::Result<()> {
+    let links = client()?.collection_links(revision).map_err(err)?;
+    let url = preferred(links).ok_or_else(|| err("Nexus has no download for this collection"))?;
+    let agent = download_agent(&read_state()?.cfg);
+    striptease_nexus::transfer::fetch(&agent, &url, to, progress).map_err(err)?;
+    Ok(())
+}
+
+/// Queues a file of a collection. `file_name`: its name on Nexus, if `info` is complete.
+pub(crate) fn queue_member(
+    dir: &Path,
+    game: &str,
+    info: DownloadInfo,
+    file_name: Option<String>,
+) -> napi::Result<u64> {
+    Ok(manager()?.add(NewDownload {
+        dir: dir.to_path_buf(),
+        game: game.to_string(),
+        nxm: None,
+        purpose: "collection".into(),
+        page_url: nxm::file_page_url(game, info.mod_id, info.file_id),
+        // Collections also have mods from the pages of other games.
+        info: DownloadInfo {
+            game_name: game_short_name(game),
+            ..info
+        },
+        listed_name: file_name,
+    }))
 }
 
 /// Resolves queued downloads with the API (premium) or the NXM key (free).
@@ -127,6 +177,18 @@ impl Resolver for ApiResolver {
             ));
         }
         let (mod_id, file_id) = (item.info.mod_id, item.info.file_id);
+        let link = || {
+            let links = c.download_links(&item.game, mod_id, file_id, nxm)?;
+            preferred(links).ok_or_else(|| NexusError::Json("no download link".into()))
+        };
+        // Everything about it is known: one request instead of three.
+        if let Some(name) = &item.listed_name {
+            return Ok(Resolved {
+                url: link()?,
+                file_name: name.clone(),
+                info: item.info.clone(),
+            });
+        }
         let f = c.file_info(&item.game, mod_id, file_id)?;
         let mut info = item.info.clone();
         if (info.mod_name.is_empty() || info.category == 0)
@@ -136,7 +198,7 @@ impl Resolver for ApiResolver {
             info.category = m.category_id;
         }
         if info.game_name.is_empty() {
-            info.game_name = "SkyrimSE".into();
+            info.game_name = game_short_name(&item.game);
         }
         info.name = f.name.clone();
         info.version = if f.version.is_empty() {
@@ -145,15 +207,8 @@ impl Resolver for ApiResolver {
             f.version.clone()
         };
         info.file_category = f.category_id;
-        let links = c.download_links(&item.game, mod_id, file_id, nxm)?;
-        let cdn = read_state_raw().cdn.clone();
-        let link = links
-            .iter()
-            .find(|l| !cdn.is_empty() && l.short_name.eq_ignore_ascii_case(&cdn))
-            .or(links.first())
-            .ok_or_else(|| NexusError::Json("no download link".into()))?;
         Ok(Resolved {
-            url: link.uri.clone(),
+            url: link()?,
             file_name: if f.file_name.is_empty() {
                 format!("{}-{mod_id}-{file_id}.7z", info.name)
             } else {
@@ -304,7 +359,7 @@ pub fn nexus_set_download_options(cdn: String, parallel: u32) -> napi::Result<()
 // ----- mods -------------------------------------------------------------------------------
 
 /// Nexus game domain of the session's instance.
-fn game_of(s: &Session) -> napi::Result<&'static str> {
+pub(crate) fn game_of(s: &Session) -> napi::Result<&'static str> {
     game_domain(&s.profile.instance.game_name)
         .or_else(|| {
             s.profile
@@ -1376,6 +1431,7 @@ fn queue_file(
         nxm,
         purpose: purpose.to_string(),
         page_url: nxm::file_page_url(game, mod_id, file_id),
+        listed_name: None,
     }))
 }
 

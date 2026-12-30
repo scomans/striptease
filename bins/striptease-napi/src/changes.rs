@@ -397,11 +397,7 @@ fn sim_plugins(
                     .map(|p| (p.entry.name.clone(), p.entry.active))
                     .collect();
                 let sorted = striptease_analysis::loot_sort_with(
-                    &s.profile,
-                    a,
-                    opts,
-                    Some(&input),
-                    userlist,
+                    &s.profile, a.variant, opts, &input, userlist,
                 )
                 .map_err(|e| err(format!("LOOT sort failed: {e}")))?;
                 let implicit: HashSet<String> = order

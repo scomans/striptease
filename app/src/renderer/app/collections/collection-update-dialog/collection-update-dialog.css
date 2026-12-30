@@ -1,0 +1,24 @@
+h1 {
+  margin: 0;
+  font-size: var(--st-font-size-large);
+}
+p {
+  margin: 0;
+}
+section .small {
+  margin-left: var(--st-space-2);
+}
+ul {
+  margin: var(--st-space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+label,
+.buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--st-space-2);
+}
+.small {
+  font-size: var(--st-font-size-small);
+}

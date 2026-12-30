@@ -17,6 +17,7 @@ members = [
     "crates/actions/striptease-installer",
     "crates/actions/striptease-changes",
     "crates/actions/striptease-nexus",
+    "crates/actions/striptease-collections",
     "crates/actions/striptease-tools",
     "crates/data/striptease-formats",
 
@@ -56,6 +57,7 @@ striptease-fomod = { path = "crates/actions/striptease-fomod" }
 striptease-installer = { path = "crates/actions/striptease-installer" }
 striptease-changes = { path = "crates/actions/striptease-changes" }
 striptease-nexus = { path = "crates/actions/striptease-nexus" }
+striptease-collections = { path = "crates/actions/striptease-collections" }
 striptease-tools = { path = "crates/actions/striptease-tools" }
 striptease-formats = { path = "crates/data/striptease-formats" }
 

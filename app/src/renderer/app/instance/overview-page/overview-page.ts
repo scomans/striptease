@@ -53,6 +53,7 @@ const EXPLORE: { page: Page; label: string; hint: string }[] = [
   { page: 'world', label: 'World', hint: 'Heatmap of the map' },
   { page: 'logs', label: 'Logs', hint: 'Crash and SKSE logs' },
   { page: 'updates', label: 'Updates', hint: 'Nexus and GitHub' },
+  { page: 'collections', label: 'Collections', hint: 'Mod lists from Nexus' },
   { page: 'tools', label: 'Tools', hint: 'Patchers, cleaners' },
   { page: 'changes', label: 'Changes', hint: 'Proposals and undo' },
 ];

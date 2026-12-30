@@ -1,12 +1,12 @@
 // A stored (uncompressed) zip for the end-to-end tests.
 import { crc32 } from 'node:zlib';
 
-export function zip(files: Record<string, string>): Buffer {
+export function zip(files: Record<string, string | Buffer>): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
   for (const [name, text] of Object.entries(files)) {
-    const data = Buffer.from(text);
+    const data = typeof text === 'string' ? Buffer.from(text) : text;
     const n = Buffer.from(name);
     const crc = crc32(data);
     const local = Buffer.alloc(30);

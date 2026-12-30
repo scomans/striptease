@@ -51,7 +51,7 @@ type ConfigCache = HashMap<PathBuf, ((u64, i64), Arc<ModuleConfig>)>;
 static CONFIGS: LazyLock<Mutex<ConfigCache>> = LazyLock::new(Default::default);
 
 /// What was read from an archive for its installer.
-struct InstallerFiles {
+pub(crate) struct InstallerFiles {
     files: FomodFiles,
     /// Images read later, by entry. Locked while reading, so that a second request waits
     /// instead of unpacking the archive again.
@@ -81,7 +81,7 @@ static READING: LazyLock<Mutex<HashMap<String, Arc<ReadProgress>>>> =
     LazyLock::new(Default::default);
 
 /// The installer of an archive. `file` names the read for `archive_read_progress`.
-fn load_package(
+pub(crate) fn load_package(
     archive: &Archive,
     layout: &Layout,
     file: &str,
@@ -238,7 +238,7 @@ fn set_fomod_name(s: &Session, name: &str, on: bool) -> napi::Result<()> {
 
 /// Answers installer conditions from the profile: the virtual `Data` tree (without the
 /// mod being (re)installed) and `plugins.txt`.
-struct TreeContext {
+pub(crate) struct TreeContext {
     profile: Arc<LoadedProfile>,
     exclude: Option<u32>,
     /// Lowercased plugin name → enabled.
@@ -247,7 +247,7 @@ struct TreeContext {
 }
 
 impl TreeContext {
-    fn new(s: &Session, exclude_mod: Option<&str>) -> Self {
+    pub(crate) fn new(s: &Session, exclude_mod: Option<&str>) -> Self {
         let profile = s.profile.clone();
         let exclude = exclude_mod.and_then(|n| {
             profile
@@ -596,7 +596,6 @@ pub fn inspect_archive(handle: u32, file: String) -> AsyncTask<Job<Json>> {
 
 struct Wizard {
     handle: u32,
-    path: PathBuf,
     archive: Archive,
     pkg: FomodPackage,
     ctx: TreeContext,
@@ -720,7 +719,6 @@ pub fn fomod_open(handle: u32, file: String, mod_name: Option<String>) -> AsyncT
             id,
             Arc::new(Wizard {
                 handle,
-                path,
                 archive,
                 pkg,
                 ctx,
@@ -928,6 +926,142 @@ fn game_short_name(s: &Session) -> String {
         .to_string()
 }
 
+/// The files of `archive` with `root` as the mod's root (see [`InstallOptions`]).
+fn plan_root(archive: &Archive, root: &str, game_folder: bool) -> Vec<(String, usize)> {
+    let root = root.trim_matches('/');
+    if game_folder {
+        plan::game_folder(archive, root)
+    } else {
+        plan::simple(archive, root)
+    }
+}
+
+/// The files an archive installs when nobody chooses anything.
+pub(crate) fn plan_layout(
+    archive: &Archive,
+    layout: &Layout,
+) -> napi::Result<Vec<(String, usize)>> {
+    Ok(match layout {
+        Layout::Game { root } => plan_root(archive, root, true),
+        Layout::Simple { root } | Layout::Unknown { root } | Layout::Fomod { root, .. } => {
+            plan_root(archive, root, false)
+        }
+        Layout::ReShade => {
+            return Err(err(
+                "a mod has to be built from ReShade's setup program first",
+            ));
+        }
+        Layout::Bain { .. } | Layout::Empty => plan_root(archive, "", false),
+    })
+}
+
+/// An archive's files on their way into a mod folder.
+pub(crate) struct Placement<'a> {
+    pub archive: &'a Archive,
+    /// Mod-relative destination → archive entry index.
+    pub files: Vec<(String, usize)>,
+    pub name: &'a str,
+    pub mode: Mode,
+    /// The installer that chose the files, and what was chosen in it.
+    pub fomod: Option<(&'a Record, &'a FomodPackage)>,
+}
+
+/// Unpacks a mod with its metadata and records where it came from. The mod lists are not
+/// touched. An archive from outside is kept in the downloads folder, except those the app
+/// keeps in its own folder.
+pub(crate) fn place(s: &Session, p: Placement<'_>) -> napi::Result<install::Outcome> {
+    let Placement {
+        archive,
+        files,
+        name,
+        mode,
+        fomod,
+    } = p;
+    if files.is_empty() {
+        return Err(err("nothing to install: no files were selected"));
+    }
+
+    let inst = &s.profile.instance;
+    let data_dir = inst.data_dir();
+    let path = &archive.path;
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let outcome = install::install(install::Request {
+        archive,
+        files,
+        mods_dir: &inst.mods_dir,
+        name,
+        mode,
+        data_dir: &data_dir,
+    })
+    .map_err(err)?;
+
+    let mut meta = DownloadMeta::read(path);
+    // No Nexus id next to the archive: read id and version from a Nexus archive name
+    // (PLAN Phase 9, AutoMeta), so update checks work for it.
+    if meta.as_ref().is_none_or(|m| m.mod_id <= 0)
+        && let Some(a) = striptease_nexus::meta::parse_archive_name(&file_name)
+    {
+        let m = meta.get_or_insert_with(DownloadMeta::default);
+        m.mod_id = a.mod_id;
+        if m.version.is_empty() {
+            m.version = a.version;
+        }
+        if m.repository.is_empty() {
+            m.repository = "Nexus".into();
+        }
+    }
+    let category = meta.as_ref().filter(|m| m.category > 0).and_then(|m| {
+        install::nexus_category_map(&inst.root)
+            .get(&m.category)
+            .copied()
+    });
+    install::write_meta(
+        &outcome.mod_dir,
+        &file_name,
+        meta.as_ref(),
+        &game_short_name(s),
+        category,
+    )
+    .map_err(err)?;
+    if in_downloads(s, path) {
+        if meta_path(path).is_file() {
+            let _ = mark_installed(path);
+        }
+        // "Install later" and other clearing tags come off once installed.
+        TagStore::finish_install(&data_dir, &file_name);
+    } else if !path.starts_with(&data_dir) {
+        // Like MO2: an archive dropped from outside is kept in the downloads folder, so
+        // reinstalling and reconstructing find it (records name the file only).
+        // Not fatal: the mod is installed either way.
+        let _ = copy_to_downloads(&s.profile.instance.downloads_dir, path, &file_name);
+    }
+    let mut kb = Knowledge::open(&data_dir).map_err(err)?;
+    let _ = kb.set_archive(
+        name,
+        &ArchiveInfo {
+            name: file_name,
+            size: download::size_mtime(path).map(|(s, _)| s as i64),
+            hash: None,
+            nexus_mod_id: meta.as_ref().map(|m| m.mod_id).filter(|&i| i > 0),
+            nexus_file_id: meta.as_ref().map(|m| m.file_id).filter(|&i| i > 0),
+        },
+    );
+    match fomod {
+        Some((record, pkg)) => remember(s, &mut kb, name, record, pkg)?,
+        // A non-FOMOD install replaces a FOMOD one: the old choices no longer apply.
+        None if mode == Mode::Replace => {
+            let _ = kb.clear_fomod(name);
+            let _ = fs::remove_dir_all(config_dir(&data_dir, name));
+            set_fomod_name(s, name, false)?;
+        }
+        None => {}
+    }
+    Ok(outcome)
+}
+
 fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<InstallResult> {
     check_writable(s)?;
     let inst = &s.profile.instance;
@@ -969,18 +1103,14 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
         return Err(err("the installer belongs to another session"));
     }
     let opened;
-    let (archive, path): (&Archive, PathBuf) = match &wiz {
-        Some(w) => (&w.archive, w.path.clone()),
+    let archive: &Archive = match &wiz {
+        Some(w) => &w.archive,
         None => {
-            let p = archive_path(s, &o.file);
-            opened = Archive::open(&p).map_err(err)?;
-            (&opened, p)
+            opened = Archive::open(archive_path(s, &o.file)).map_err(err)?;
+            &opened
         }
     };
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let file_name = archive.file_name();
     let mut record: Option<Record> = None;
     let mut missing = Vec::new();
     let files = match &wiz {
@@ -1001,32 +1131,14 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
             if let Some(p) = o.packages.as_ref().filter(|p| !p.is_empty()) {
                 plan::bain(archive, p)
             } else {
-                let (root, game_folder) = match o.data_root.clone() {
-                    Some(r) => (r, o.game_folder.unwrap_or(false)),
-                    None => match archive.layout() {
-                        Layout::Game { root } => (root, true),
-                        Layout::Simple { root }
-                        | Layout::Unknown { root }
-                        | Layout::Fomod { root, .. } => (root, false),
-                        Layout::ReShade => {
-                            return Err(err(
-                                "a mod has to be built from ReShade's setup program first",
-                            ));
-                        }
-                        Layout::Bain { .. } | Layout::Empty => (String::new(), false),
-                    },
-                };
-                let root = root.trim_matches('/');
-                if game_folder {
-                    plan::game_folder(archive, root)
-                } else {
-                    plan::simple(archive, root)
+                match o.data_root.as_deref() {
+                    Some(r) => plan_root(archive, r, o.game_folder.unwrap_or(false)),
+                    None => plan_layout(archive, &archive.layout())?,
                 }
             }
         }
     };
 
-    let mut kb = Knowledge::open(&data_dir).map_err(err)?;
     if o.save_only.unwrap_or(false) {
         let (Some(r), Some(w)) = (&record, &wiz) else {
             return Err(err("nothing to save"));
@@ -1034,6 +1146,7 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
         if existing.is_none() {
             return Err(err(format!("there is no mod named '{title}'")));
         }
+        let mut kb = Knowledge::open(&data_dir).map_err(err)?;
         remember(s, &mut kb, &name, r, &w.pkg)?;
         analysis::refresh_flags(&*session(handle)?)?;
         let s = session(handle)?;
@@ -1048,81 +1161,16 @@ fn do_install(handle: u32, s: &Arc<Session>, o: InstallOptions) -> napi::Result<
             trashed: None,
         });
     }
-    if files.is_empty() {
-        return Err(err("nothing to install: no files were selected"));
-    }
-
-    let outcome = install::install(install::Request {
-        archive,
-        files,
-        mods_dir: &inst.mods_dir,
-        name: &name,
-        mode,
-        data_dir: &data_dir,
-    })
-    .map_err(err)?;
-
-    let mut meta = DownloadMeta::read(&path);
-    // No Nexus id next to the archive: read id and version from a Nexus archive name
-    // (PLAN Phase 9, AutoMeta), so update checks work for it.
-    if meta.as_ref().is_none_or(|m| m.mod_id <= 0)
-        && let Some(a) = striptease_nexus::meta::parse_archive_name(&file_name)
-    {
-        let m = meta.get_or_insert_with(DownloadMeta::default);
-        m.mod_id = a.mod_id;
-        if m.version.is_empty() {
-            m.version = a.version;
-        }
-        if m.repository.is_empty() {
-            m.repository = "Nexus".into();
-        }
-    }
-    let category = meta.as_ref().filter(|m| m.category > 0).and_then(|m| {
-        install::nexus_category_map(&inst.root)
-            .get(&m.category)
-            .copied()
-    });
-    install::write_meta(
-        &outcome.mod_dir,
-        &file_name,
-        meta.as_ref(),
-        &game_short_name(s),
-        category,
-    )
-    .map_err(err)?;
-    if in_downloads(s, &path) {
-        if meta_path(&path).is_file() {
-            let _ = mark_installed(&path);
-        }
-        // "Install later" and other clearing tags come off once installed.
-        TagStore::finish_install(&data_dir, &file_name);
-    } else {
-        // Like MO2: an archive dropped from outside is kept in the downloads folder, so
-        // reinstalling and reconstructing find it (records name the file only).
-        // Not fatal: the mod is installed either way.
-        let _ = copy_to_downloads(&s.profile.instance.downloads_dir, &path, &file_name);
-    }
-    let _ = kb.set_archive(
-        &name,
-        &ArchiveInfo {
-            name: file_name.clone(),
-            size: download::size_mtime(&path).map(|(s, _)| s as i64),
-            hash: None,
-            nexus_mod_id: meta.as_ref().map(|m| m.mod_id).filter(|&i| i > 0),
-            nexus_file_id: meta.as_ref().map(|m| m.file_id).filter(|&i| i > 0),
+    let outcome = place(
+        s,
+        Placement {
+            archive,
+            files,
+            name: &name,
+            mode,
+            fomod: record.as_ref().zip(wiz.as_ref().map(|w| &w.pkg)),
         },
-    );
-    match (&record, &wiz) {
-        (Some(r), Some(w)) => remember(s, &mut kb, &name, r, &w.pkg)?,
-        // A non-FOMOD install replaces a FOMOD one: the old choices no longer apply.
-        _ if mode == Mode::Replace => {
-            let _ = kb.clear_fomod(&name);
-            let _ = fs::remove_dir_all(config_dir(&data_dir, &name));
-            set_fomod_name(s, &name, false)?;
-        }
-        _ => {}
-    }
-    drop(kb);
+    )?;
     if let Some(id) = o.wizard {
         WIZARDS.lock().map_err(err)?.remove(&id);
     }
@@ -1322,7 +1370,7 @@ pub fn fomod_save_choices(
             ));
         }
         r.version = w.pkg.version();
-        r.archive = file_name_of(&w.path.to_string_lossy()).to_string();
+        r.archive = w.archive.file_name();
         let mut kb = Knowledge::open(&s.profile.instance.data_dir()).map_err(err)?;
         remember(&s, &mut kb, &mod_name, &r, &w.pkg)?;
         drop(kb);
@@ -1760,7 +1808,6 @@ pub(crate) fn install_update(handle: u32, mod_name: &str, file: &str) -> napi::R
                 id,
                 Arc::new(Wizard {
                     handle,
-                    path: path.clone(),
                     archive,
                     pkg,
                     ctx,

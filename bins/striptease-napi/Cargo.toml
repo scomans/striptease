@@ -30,6 +30,7 @@ striptease-plugins.workspace = true
 striptease-fomod.workspace = true
 striptease-installer.workspace = true
 striptease-changes.workspace = true
+striptease-collections.workspace = true
 striptease-nexus.workspace = true
 striptease-tools.workspace = true
 striptease-skse.workspace = true

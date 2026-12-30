@@ -21,6 +21,7 @@ with an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
 - **Installer**: archive and FOMOD installation with a wizard, BAIN detection, files for the
   game folder (preloaders, ENB, SKSE) deployed at launch, ReShade as a mod, downloads panel.
 - **Nexus Mods**: update checks, NXM links, download queue, endorsements, tool installs.
+- **Nexus collections (beta)**: installed into a profile of their own, with preview, updates and removal.
 - **Analysis**: SKSE plugin compatibility, crash log and freeze reports, SKSE plugin logs, damaged NIF/DDS check,
   load order watch, per-mod findings.
 - **Tools**: adapters for xEdit, Synthesis, Pandora, BodySlide, DynDOLOD, xLODGen, lodlite (alpha)
@@ -123,6 +124,7 @@ releases at start and offers to update itself.
 | `crates/actions/striptease-installer`, `striptease-fomod` | Archive and FOMOD installation                                                      |
 | `crates/actions/striptease-changes`                       | Change sets, snapshots, undo                                                        |
 | `crates/actions/striptease-nexus`                         | Nexus API client, NXM links, download queue                                         |
+| `crates/actions/striptease-collections`                   | Nexus collections: manifest, mod order, patches, update comparison                  |
 | `bins/striptease-napi`                                    | Node addon used by the Electron app                                                 |
 | `bins/striptease-mcp`                                     | MCP server                                                                          |
 | `bins/striptease-launch`                                  | Linux launcher and Steam compatibility tool                                         |

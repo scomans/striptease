@@ -33,16 +33,22 @@ pub fn simple(archive: &Archive, root: &str) -> Vec<(String, usize)> {
         .collect()
 }
 
-/// Everything below `root`, which is laid out like the game folder: its `Data` folder
-/// becomes the mod's top, the rest goes into the mod's `Root/` folder (Root Builder
-/// layout), whose files are put next to the game's executable at launch.
+/// Where a file of the game folder is in a mod: what is in its `Data` folder at the mod's
+/// top, the rest in the mod's `Root/` folder (Root Builder layout), whose files are put next
+/// to the game's executable at launch.
+pub fn game_path(path: &str) -> String {
+    match below(path, "Data") {
+        Some(rest) => rest.to_string(),
+        None if below(path, "Root").is_some() => path.to_string(),
+        None => format!("Root/{path}"),
+    }
+}
+
+/// Everything below `root`, which is laid out like the game folder (see [`game_path`]).
 pub fn game_folder(archive: &Archive, root: &str) -> Vec<(String, usize)> {
     simple(archive, root)
         .into_iter()
-        .map(|(dest, i)| match below(&dest, "Data") {
-            Some(rest) => (rest.to_string(), i),
-            None => (format!("Root/{dest}"), i),
-        })
+        .map(|(dest, i)| (game_path(&dest), i))
         .collect()
 }
 

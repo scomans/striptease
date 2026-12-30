@@ -57,6 +57,7 @@ import type {
   ToolsInfo,
   LogFileInfo,
 } from '../shared/backend-api';
+import type { CollectionChanges, CollectionPreview, CollectionView } from '../shared/collections';
 import { serve, type Endpoint } from '../shared/rpc';
 import * as fomodSuggest from './ai/fomod-suggest';
 import * as overwriteSuggest from './ai/overwrite-suggest';
@@ -311,6 +312,22 @@ const api: BackendApi = {
   nxmRegister: () => native.nxmRegister(nxmCommand()),
   nxmUnregister: (previous) => native.nxmUnregister(previous ?? undefined),
   nxmEvents: (since) => nxmEvents(since),
+  collectionPreview: async (h, url) => (await native.collectionPreview(h, url)) as CollectionPreview,
+  collectionStart: async (h, slug, revision, profile, without) => {
+    await native.collectionStart(h, slug, revision, profile, without);
+    editedInstance(sessionInfo(h).instanceDir);
+  },
+  collectionFetchProgress: () => native.collectionFetchProgress(),
+  collections: async (h) => (await native.collections(h)) as CollectionView[],
+  collectionRun: (h, slug) => {
+    const files = masterlistFiles(isVr(sessionInfo(h)));
+    return native.collectionRun(h, slug, files.masterlist, files.prelude);
+  },
+  collectionStop: (h, slug, enough) => native.collectionStop(h, slug, enough),
+  collectionSettle: (h, slug, entry, modName, own) => native.collectionSettle(h, slug, entry, modName ?? undefined, own),
+  collectionChanges: async (h, slug) => (await native.collectionChanges(h, slug)) as CollectionChanges,
+  collectionUpdate: async (h, slug, revision, declined) => edited(h, await native.collectionUpdate(h, slug, revision, declined)),
+  collectionRemove: async (h, slug) => edited(h, await native.collectionRemove(h, slug)),
   downloadTags: (h) => native.downloadTags(h) as DownloadTagsInfo,
   downloadTagSave: (h, tag) => native.downloadTagSave(h, tag),
   downloadTagRemove: (h, id) => native.downloadTagRemove(h, id),

@@ -1,0 +1,76 @@
+<div class="st-dialog" role="dialog" aria-labelledby="cs-title">
+  <h1 id="cs-title">{{ revision.name }}</h1>
+  <p class="muted">
+    by {{ revision.author }} · revision {{ revision.revision }}
+    @if (revision.gameVersions.length) {
+      · made for game version {{ revision.gameVersions.join(', ') }}
+    }
+    @if (revision.adult) {
+      · adult content
+    }
+  </p>
+  @if (revision.summary) {
+    <p class="summary">{{ revision.summary }}</p>
+  }
+  <p>
+    <strong>{{ required + wanted().size }} mods from Nexus, {{ size(bytes()) }}</strong>
+    @if (data.preview.bytesHere) {
+      <span class="muted"> · {{ size(data.preview.bytesHere) }} of the collection's files are in your downloads folder already</span>
+    }
+  </p>
+  @if (optional.length) {
+    <section>
+      <div class="head">
+        <strong>Optional mods</strong>
+        <span class="st-spacer"></span>
+        <button class="st-button ghost" (click)="wantAll(true)">All</button>
+        <button class="st-button ghost" (click)="wantAll(false)">None</button>
+      </div>
+      <ul class="optional">
+        @for (f of optional; track f.info.fileId) {
+          <li>
+            <label>
+              <input type="checkbox" [checked]="wanted().has(f.info.fileId)" (change)="want(f.info.fileId, $any($event.target).checked)" />
+              <span>{{ f.info.modName || f.info.name }}</span>
+              <span class="muted small">{{ size(f.size) }}</span>
+            </label>
+          </li>
+        }
+      </ul>
+    </section>
+  }
+  @if (revision.external.length || !data.premium) {
+    <section class="yours">
+      <strong>What you have to do yourself</strong>
+      <ul>
+        @if (!data.premium) {
+          <li>Without Nexus Premium, click “Mod Manager Download” on the page of each mod. You get a list of the pages.</li>
+        }
+        @if (revision.external.length) {
+          <li>
+            Download {{ revision.external.length === 1 ? 'a file' : revision.external.length + ' files' }} from other sites:
+            {{ revision.external.join(', ') }}
+          </li>
+        }
+      </ul>
+    </section>
+  }
+  <label class="profile">
+    <span>New profile</span>
+    <input
+      class="st-input"
+      [value]="profile()"
+      [attr.aria-invalid]="!!error()"
+      (input)="profile.set($any($event.target).value)"
+      (keydown.enter)="ok()"
+    />
+  </label>
+  @if (error(); as e) {
+    <p class="bad small" role="alert">{{ e }}</p>
+  }
+  <p class="muted small">The collection gets its own profile with its own INI files and saves. Your other profiles stay as they are.</p>
+  <div class="buttons">
+    <button class="st-button ghost" (click)="ref.close()">Cancel</button>
+    <button class="st-button primary" [disabled]="!!error()" (click)="ok()">Install</button>
+  </div>
+</div>

@@ -23,7 +23,7 @@ use striptease_installer::{Archive, Layout, plan};
 use crate::data::walk_rel;
 use crate::edit::{check_new_mod, check_writable};
 use crate::install::{archive_path, in_downloads, install_new, install_update, is_plugin_file};
-use crate::nexus::store_version;
+use crate::sources::nexus::store_version;
 use crate::{Session, err, session};
 
 /// Files named in the warning about files an install removes.

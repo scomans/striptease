@@ -16,6 +16,7 @@ const PAGE_ROUTES: Record<Page, Pick<Route, 'component' | 'loadComponent'>> = {
   world: { loadComponent: () => import('./plugins/world-page/world-page').then((m) => m.WorldPage) },
   logs: { loadComponent: () => import('./data/logs-page/logs-page').then((m) => m.LogsPage) },
   updates: { loadComponent: () => import('./mods/updates-page/updates-page').then((m) => m.UpdatesPage) },
+  collections: { loadComponent: () => import('./collections/collections-page/collections-page').then((m) => m.CollectionsPage) },
   executables: { loadComponent: () => import('./tools/executables-page/executables-page').then((m) => m.ExecutablesPage) },
   tools: { loadComponent: () => import('./tools/tools-page/tools-page').then((m) => m.ToolsPage) },
   overwrite: { loadComponent: () => import('./instance/overwrite-page/overwrite-page').then((m) => m.OverwritePage) },

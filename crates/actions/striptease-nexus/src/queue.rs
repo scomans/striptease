@@ -68,6 +68,9 @@ pub struct Item {
     /// Nexus page to open for a manual download.
     #[serde(default)]
     pub page_url: String,
+    /// Archive name on Nexus, if whoever queued it knew it: `info` is complete then.
+    #[serde(default)]
+    pub listed_name: Option<String>,
 }
 
 /// An item with its live transfer rate.
@@ -98,6 +101,8 @@ pub struct NewDownload {
     pub nxm: Option<(String, i64)>,
     pub purpose: String,
     pub page_url: String,
+    /// See [`Item::listed_name`].
+    pub listed_name: Option<String>,
 }
 
 struct Slot {
@@ -315,6 +320,7 @@ impl Manager {
                 finished_at: None,
                 purpose: d.purpose,
                 page_url: d.page_url,
+                listed_name: d.listed_name,
             },
             progress: Arc::default(),
             discard: false,

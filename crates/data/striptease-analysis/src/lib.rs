@@ -297,16 +297,16 @@ static LOOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Sorts the active plugins with LOOT. Returns the new order of the active plugins
 /// (names); inactive plugins are not part of it.
 ///
-/// `order` (all plugins, current load order) replaces the analysis' order where the
-/// profile changed since the analysis; LOOT breaks ties by the current order.
+/// `order`: all plugins in the current load order and whether they are active; LOOT breaks
+/// ties by it.
 pub fn loot_sort(
     p: &LoadedProfile,
-    a: &ProfileAnalysis,
+    variant: GameVariant,
     opts: &AnalysisOptions,
-    order: Option<&[(String, bool)]>,
+    order: &[(String, bool)],
 ) -> Result<Vec<String>, String> {
     let userlist = userlist_path(&p.instance);
-    loot_sort_with(p, a, opts, order, Some(&userlist))
+    loot_sort_with(p, variant, opts, order, Some(&userlist))
 }
 
 /// The instance's LOOT userlist (rules of the user and of AI change sets, PLAN 4.6.4).
@@ -352,30 +352,21 @@ pub fn loot_groups(
 /// rules sort with a candidate userlist before it is written.
 pub fn loot_sort_with(
     p: &LoadedProfile,
-    a: &ProfileAnalysis,
+    variant: GameVariant,
     opts: &AnalysisOptions,
-    order: Option<&[(String, bool)]>,
+    order: &[(String, bool)],
     userlist: Option<&Path>,
 ) -> Result<Vec<String>, String> {
     let masterlist = opts
         .masterlist
         .as_deref()
         .ok_or("no masterlist; download it on the Overview page first")?;
-    let inputs = plugin_inputs(p, a.variant);
+    let inputs = plugin_inputs(p, variant);
     let paths: HashMap<String, PathBuf> = inputs
         .iter()
         .filter_map(|i| Some((i.name.to_lowercase(), i.path.clone()?)))
         .collect();
-    let current: Vec<(String, bool)> = match order {
-        Some(o) => o.to_vec(),
-        None => a
-            .plugins
-            .plugins
-            .iter()
-            .map(|info| (info.name.clone(), info.active))
-            .collect(),
-    };
-    let active: Vec<(String, PathBuf)> = current
+    let active: Vec<(String, PathBuf)> = order
         .iter()
         .filter(|(_, active)| *active)
         .filter_map(|(name, _)| Some((name.clone(), paths.get(&name.to_lowercase())?.clone())))
@@ -391,13 +382,12 @@ pub fn loot_sort_with(
     let shadow_dir = p.instance.data_dir().join("loot");
     striptease_loot::sort(&LootInput {
         shadow_dir: &shadow_dir,
-        early_plugins: a
-            .variant
+        early_plugins: variant
             .main_plugins()
             .iter()
             .map(|s| s.to_string())
             .collect(),
-        vr: a.variant == GameVariant::SkyrimVR,
+        vr: variant == GameVariant::SkyrimVR,
         game_path: &p.instance.game_path,
         game_files: game_files(p),
         data_paths,

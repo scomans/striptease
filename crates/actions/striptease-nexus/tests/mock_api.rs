@@ -409,6 +409,7 @@ fn request(dir: &std::path::Path, nxm: Option<(String, i64)>) -> NewDownload {
         nxm,
         purpose: "test".into(),
         page_url: String::new(),
+        listed_name: None,
     }
 }
 

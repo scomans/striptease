@@ -1,0 +1,181 @@
+<div class="st-toolbar">
+  <input
+    class="st-input link"
+    placeholder="Link of a collection on Nexus Mods"
+    aria-label="Link of a collection on Nexus Mods"
+    [value]="link()"
+    (input)="link.set($any($event.target).value)"
+    (keydown.enter)="open()"
+  />
+  <button class="st-button primary" [disabled]="!link().trim() || !!collections.busy()" (click)="open()">Open collection…</button>
+  <span class="muted" role="status">{{ collections.busy() }}</span>
+</div>
+@if (nexus.status() && !nexus.status()?.hasKey) {
+  <div class="st-banner">
+    Connect your Nexus account (personal API key) to install collections.
+    <button class="st-button" (click)="openSettings()">Settings…</button>
+  </div>
+}
+@if (collections.message(); as m) {
+  <div class="st-banner info" role="status">
+    {{ m }} <span class="st-spacer"></span><button class="st-button ghost" (click)="collections.message.set('')">Dismiss</button>
+  </div>
+}
+<div class="list">
+  @for (c of collections.list(); track c.slug) {
+    <article class="st-card">
+      <header>
+        <h2>{{ c.name }}</h2>
+        <span class="muted">by {{ c.author }} · revision {{ c.revision }} · profile {{ c.profile }}</span>
+        <span class="st-spacer"></span>
+        @if (c.live.running) {
+          <button class="st-button" [disabled]="!!collections.busy()" (click)="collections.stop(c, false)">Pause</button>
+        } @else {
+          @if (!c.damaged && (!c.finished || c.open)) {
+            <button class="st-button primary" [disabled]="!!collections.busy()" (click)="collections.install(c)">
+              {{ c.finished ? 'Try again' : 'Continue' }}
+            </button>
+          }
+          @if (!c.damaged && c.finished && !c.open) {
+            <button
+              class="st-button"
+              title="Set the order, plugins, INI values and LOOT rules of the collection again. What you changed yourself stays."
+              [disabled]="!!collections.busy()"
+              (click)="collections.install(c)"
+            >
+              Apply again
+            </button>
+          }
+          @if (!c.damaged && c.finished) {
+            <button class="st-button" [disabled]="!!collections.busy()" (click)="collections.update(c)">Check for update</button>
+          }
+          <button class="st-button ghost" [disabled]="!!collections.busy()" (click)="collections.remove(c)">Remove…</button>
+        }
+      </header>
+      <p class="muted">
+        {{ c.done }} mods installed
+        @if (c.pending) {
+          · {{ c.pending }} to go
+        }
+        @if (c.open) {
+          · {{ c.open }} need you
+        }
+        @if (c.skipped) {
+          · {{ c.skipped }} left out
+        }
+        @if (c.hiddenFiles) {
+          · {{ c.hiddenFiles }} file(s) hidden so that the right mod wins
+        }
+      </p>
+      @if (c.damaged; as why) {
+        <div class="st-banner error" role="alert">The files of this collection cannot be read, so it can only be removed: {{ why }}</div>
+      }
+      @if (c.live.running) {
+        <div class="bar" role="progressbar" aria-label="Installed mods" [attr.aria-valuenow]="percent(c)">
+          <div [style.width.%]="percent(c)"></div>
+        </div>
+        <p role="status">
+          {{ c.live.step }}
+          @if (c.live.downloads) {
+            <span class="muted">
+              · {{ c.live.downloads }} downloads, {{ size(c.live.bytes) }} of {{ size(c.live.total) }}, {{ size(c.live.speed) }}/s
+            </span>
+          }
+        </p>
+        @if (c.live.clicks.length) {
+          <section>
+            <strong>Click “Mod Manager Download” on these pages ({{ c.live.clicks.length }})</strong>
+            <ul class="scroll">
+              @for (k of c.live.clicks; track k.url) {
+                <li>
+                  <a [href]="k.url" target="_blank" rel="noopener">{{ k.name }}</a>
+                </li>
+              }
+            </ul>
+            <button class="st-button ghost" [disabled]="!!collections.busy()" (click)="collections.stop(c, true)">
+              Go on without these files
+            </button>
+          </section>
+        }
+      }
+      @if (c.live.error; as e) {
+        <div class="st-banner error" role="alert">
+          {{ e }}
+          @if (ws.session()?.profile !== c.profile) {
+            <span class="st-spacer"></span>
+            <button class="st-button" [disabled]="!!collections.busy()" (click)="collections.enter(c.profile)">Switch to profile</button>
+          }
+        </div>
+      }
+      @if (!c.live.running && openEntries(c).length) {
+        <section>
+          <strong>These mods need you</strong>
+          <ul class="open">
+            @for (e of openEntries(c); track e.entry) {
+              <li>
+                <div class="what">
+                  <strong>{{ e.name }}</strong>
+                  <span class="note">{{ e.note }}</span>
+                  @if (e.instructions) {
+                    <span class="muted text">{{ e.instructions }}</span>
+                  }
+                  @if (page(e); as url) {
+                    <a [href]="url" target="_blank" rel="noopener">{{ url }}</a>
+                  }
+                  @if (e.source !== 'nexus' && e.source !== 'bundle') {
+                    <span class="muted">Save the file in the downloads folder, then click “Try again”.</span>
+                  }
+                </div>
+                @if (e.source === 'nexus') {
+                  <button
+                    class="st-button"
+                    title="Install the download with the install dialogs"
+                    [disabled]="!!collections.busy()"
+                    (click)="collections.choose(c, e)"
+                  >
+                    Install…
+                  </button>
+                }
+                <button
+                  class="st-button ghost"
+                  title="You have installed it yourself: say which mod it is"
+                  [disabled]="!!collections.busy()"
+                  (click)="collections.assign(c, e)"
+                >
+                  Already installed…
+                </button>
+                <button class="st-button ghost" [disabled]="!!collections.busy()" (click)="collections.leaveOut(c, e)">Leave out</button>
+              </li>
+            }
+          </ul>
+        </section>
+      }
+      @if (c.instructions) {
+        <details>
+          <summary>Notes of the author</summary>
+          <p class="text">{{ c.instructions }}</p>
+        </details>
+      }
+      @if (notes(c).length || problems(c).length) {
+        <details>
+          <summary>Not exactly as in the collection ({{ notes(c).length + problems(c).length }})</summary>
+          <ul class="scroll">
+            @for (e of notes(c); track e.entry) {
+              <li>
+                <button class="mod" (click)="pages.showMod(e.mod)">{{ e.mod }}</button>: {{ e.note }}
+              </li>
+            }
+            @for (p of problems(c); track $index) {
+              <li>{{ p }}</li>
+            }
+          </ul>
+        </details>
+      }
+    </article>
+  } @empty {
+    <p class="muted empty">
+      No collections yet. Paste the link of a collection above, or click “Add to mod manager” on its page on Nexus Mods. It is installed
+      into a profile of its own.
+    </p>
+  }
+</div>

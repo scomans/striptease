@@ -500,6 +500,21 @@ fn choosing_nothing_differs_from_a_removed_option() {
 }
 
 #[test]
+fn takes_over_the_choices_of_a_collection() {
+    let v = serde_json::json!({ "type": "fomod", "options": [
+        { "name": "Main", "groups": [
+            { "name": "Texture Resolution", "choices": [{ "name": "2K", "idx": 0 }] },
+            { "name": "Extras", "choices": [{ "name": "Alt Meshes", "idx": 1 }, { "name": "Gone", "idx": 7 }] },
+        ] },
+    ] });
+    let r = record::from_collection(&v).unwrap();
+    assert_eq!(r.source, RecordSource::Collection);
+    assert_eq!(r.steps[0].groups[1].chosen, ["Alt Meshes", "Gone"]);
+    assert_eq!(r.unknown_options(&cfg()), ["Main › Extras › Gone"]);
+    assert!(record::from_collection(&serde_json::Value::Null).is_none());
+}
+
+#[test]
 fn choices_repeat_only_while_the_offer_is_unchanged() {
     let c = cfg();
     let setup = Setup::new(&["JKs Skyrim.esp"]);

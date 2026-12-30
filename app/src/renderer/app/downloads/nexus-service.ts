@@ -43,6 +43,8 @@ export class Nexus {
   /** Set when a link queued a download: the mod list opens its downloads panel and
    *  clears it (and the matching notice, which only shows while the list is not open). */
   readonly revealDownloads = signal(false);
+  /** A link to a collection from the browser ('' = none); whoever opens it clears it. */
+  readonly collectionLink = signal('');
   /** Bumped when a download finished (the downloads list reloads). */
   readonly finishedSeq = signal(0);
 
@@ -96,7 +98,9 @@ export class Nexus {
     const events = await api.nxmEvents(this.nxmSince);
     if (events.length) {
       this.nxmSince = Math.max(...events.map((e) => e.at));
-      const queued = events.filter((e) => !e.error);
+      const collection = events.findLast((e) => e.collection);
+      if (collection) this.collectionLink.set(collection.url);
+      const queued = events.filter((e) => !e.error && !e.collection);
       // One notice for the queued ones (shown only until the downloads panel is open).
       const notices: NexusNotice[] = events.filter((e) => e.error).map((e) => ({ at: e.at, text: `Nexus link: ${e.error}`, error: true }));
       if (queued.length) {

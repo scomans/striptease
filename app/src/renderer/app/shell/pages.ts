@@ -19,6 +19,7 @@ export type Page =
   | 'world'
   | 'logs'
   | 'updates'
+  | 'collections'
   | 'executables'
   | 'tools'
   | 'overwrite'
@@ -36,6 +37,7 @@ export const PAGES: { id: Page; label: string }[] = [
   { id: 'world', label: 'World' },
   { id: 'logs', label: 'Logs' },
   { id: 'updates', label: 'Updates' },
+  { id: 'collections', label: 'Collections' },
   { id: 'executables', label: 'Run' },
   { id: 'tools', label: 'Tools' },
   { id: 'overwrite', label: 'Overwrite' },

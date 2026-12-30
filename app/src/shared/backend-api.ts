@@ -2,6 +2,7 @@
 //
 // Row and result types come from the generated `native.d.ts` (napi-rs), so Rust stays
 // the single definition. Only JSON-shaped results of the MCP helpers are described here.
+import type { CollectionChanges, CollectionPreview, CollectionView } from './collections';
 import type * as N from './native';
 
 export type {
@@ -898,7 +899,7 @@ export interface ArchiveInspection {
 
 export type FomodGroupKind = 'SelectExactlyOne' | 'SelectAtMostOne' | 'SelectAtLeastOne' | 'SelectAll' | 'SelectAny';
 export type FomodPluginType = 'Required' | 'Recommended' | 'Optional' | 'CouldBeUsable' | 'NotUsable';
-export type FomodRecordSource = 'installer' | 'reconstructed' | 'fomodPlus' | 'mo2Improved' | 'rememberChoices' | 'manual';
+export type FomodRecordSource = 'installer' | 'reconstructed' | 'fomodPlus' | 'mo2Improved' | 'rememberChoices' | 'manual' | 'collection';
 
 export interface FomodView {
   id: number;
@@ -1790,7 +1791,28 @@ export type BackendApi = {
   /** Returns the previous handler (kept to restore it). */
   nxmRegister(): string | null;
   nxmUnregister(previous: string | null): void;
-  nxmEvents(since: number): { url: string; at: number; id?: number; error?: string }[];
+  /** `collection`: a link to a collection, for the UI to open. */
+  nxmEvents(since: number): { url: string; at: number; id?: number; error?: string; collection?: boolean }[];
+  collectionPreview(handle: number, url: string): Promise<CollectionPreview>;
+  /** Prepares a collection in a new profile; `without`: file ids of optional mods to leave out. */
+  collectionStart(handle: number, slug: string, revision: number, profile: string, without: number[]): Promise<void>;
+  /** Download of a collection's own archive (`collectionStart`, `collectionChanges`). */
+  collectionFetchProgress(): { done: number; total: number } | null;
+  collections(handle: number): Promise<CollectionView[]>;
+  /** Installs what is missing in the background; the profile must be the collection's. */
+  collectionRun(handle: number, slug: string): Promise<void>;
+  /** `enough`: finish without the files that are not downloaded yet. */
+  collectionStop(handle: number, slug: string, enough: boolean): void;
+  /**
+   * The user installed an open mod as `modName`, or (null) leaves it out. `own`: the mod was there before, so it stays
+   * when the collection is removed.
+   */
+  collectionSettle(handle: number, slug: string, entry: number, modName: string | null, own: boolean): Promise<void>;
+  collectionChanges(handle: number, slug: string): Promise<CollectionChanges>;
+  /** Goes on to `revision` without the changes in `declined`; `collectionRun` installs it. */
+  collectionUpdate(handle: number, slug: string, revision: number, declined: string[]): Promise<void>;
+  /** Moves its mods to the trash; returns its profile. */
+  collectionRemove(handle: number, slug: string): Promise<string>;
   downloadTags(handle: number): DownloadTagsInfo;
   downloadTagSave(handle: number, tag: Partial<DownloadTag> & { name: string }): string;
   downloadTagRemove(handle: number, id: string): void;

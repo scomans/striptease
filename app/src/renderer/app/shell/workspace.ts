@@ -61,6 +61,9 @@ export class Workspace {
   private statusTimer?: ReturnType<typeof setInterval>;
   private tabTimer?: ReturnType<typeof setInterval>;
 
+  /** Opens another profile of the instance; the app shell, which opens sessions, sets it. */
+  openProfile: (profile: string) => Promise<void> = () => Promise.resolve();
+
   /** Bookkeeping after an edit: counts, reload signal and a deferred fresh analysis. */
   afterEdit(r?: EditResult, delayMs = 1500): void {
     const s = this.session();

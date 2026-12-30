@@ -2836,6 +2836,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "striptease-collections"
+version = "0.0.1"
+dependencies = [
+ "bzip2",
+ "serde",
+ "serde_json",
+ "striptease-core",
+ "tempfile",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "striptease-core"
 version = "0.0.1"
 dependencies = [
@@ -2978,6 +2990,7 @@ dependencies = [
  "sha2",
  "striptease-analysis",
  "striptease-changes",
+ "striptease-collections",
  "striptease-core",
  "striptease-deploy",
  "striptease-fomod",

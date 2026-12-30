@@ -1,0 +1,37 @@
+<div class="st-dialog" role="dialog" aria-labelledby="cu-title">
+  <h1 id="cu-title">{{ data.collection.name }}: revision {{ data.collection.revision }} → {{ data.found.revision }}</h1>
+  @for (g of groups; track g.action) {
+    <section>
+      <strong>{{ g.title }} ({{ g.changes.length }})</strong>
+      @if (g.hint) {
+        <span class="muted small">{{ g.hint }}</span>
+      }
+      <ul>
+        @for (c of g.changes; track c.key) {
+          <li>
+            <label>
+              <input type="checkbox" [checked]="!declined().has(c.key)" (change)="take(c, $any($event.target).checked)" />
+              <span>{{ c.name }}</span>
+              <span class="muted small">{{ versions(c) }}</span>
+              @if (c.optional) {
+                <span class="st-badge">optional</span>
+              }
+            </label>
+          </li>
+        }
+      </ul>
+    </section>
+  } @empty {
+    <p>No mod changes, only the order or the settings.</p>
+  }
+  <p class="muted small">
+    {{ kept }} mods stay as they are. Mods you moved, plugins you moved and INI values you changed keep your setting. Old versions go to the
+    trash folder.
+  </p>
+  <div class="buttons">
+    <span class="muted">Up to {{ size(bytes()) }} to download</span>
+    <span class="st-spacer"></span>
+    <button class="st-button ghost" (click)="ref.close()">Cancel</button>
+    <button class="st-button primary" (click)="ok()">Update</button>
+  </div>
+</div>

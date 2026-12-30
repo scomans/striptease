@@ -11,6 +11,7 @@ const SOURCES: Record<string, string> = {
   mo2Improved: 'Taken over from MO2 Improved',
   rememberChoices: 'Taken over from Remember Installation Choices',
   manual: 'Marked as FOMOD install by hand',
+  collection: 'Chosen by the author of a collection',
 };
 
 @Component({
