@@ -17,21 +17,21 @@ with an Electron/Angular UI and a Rust backend, for **Windows and Linux**.
 ## Features
 
 - **Mods and plugins**: editable mod and plugin lists, profiles, separators, conflict tree,
-  overwrite rules, pinned plugins, ESL doctor, LOOT sorting and user rules.
+  hidden files, overwrite rules, pinned plugins, ESL doctor, LOOT sorting and user rules.
 - **Installer**: archive and FOMOD installation with a wizard, BAIN detection, files for the
-  game folder (preloaders, ENB) deployed at launch, downloads panel.
+  game folder (preloaders, ENB, SKSE) deployed at launch, ReShade as a mod, downloads panel.
 - **Nexus Mods**: update checks, NXM links, download queue, endorsements, tool installs.
-- **Analysis**: SKSE plugin compatibility, crash log and freeze reports, damaged NIF/DDS check,
+- **Analysis**: SKSE plugin compatibility, crash log and freeze reports, SKSE plugin logs, damaged NIF/DDS check,
   load order watch, per-mod findings.
-- **Tools**: adapters for xEdit, Pandora, xLODGen and others, run in their own overlay with
-  record conflict and log evaluation; Mutagen helper for field-level record diffs.
+- **Tools**: adapters for xEdit, Synthesis, Pandora, BodySlide, DynDOLOD, xLODGen, lodlite (alpha)
+  and others, run in their own overlay with record conflict and log evaluation; Mutagen helper for field-level record diffs.
 - **AI**: change sets proposed by the AI and approved by you, mod summaries, categories and
-  tags, FOMOD choices, crash and log analysis, an embedded (and detachable) terminal with your own AI CLI
+  tags, FOMOD choices with reasons, config file edits, crash and log analysis, game starts, an embedded (and detachable) terminal with your own AI CLI
   (Claude Code by default; Codex, Gemini CLI and opencode also work).
 
 ## Screenshots
 
-A real setup with about 1,400 active mods, 1,380 plugins and 175,000 files. Click an image to
+A real setup with about 1,300 active mods, 1,400 plugins and 150,000 files. Click an image to
 see it in full size.
 
 <table>
@@ -42,7 +42,7 @@ see it in full size.
     </td>
     <td width="33%" valign="top">
       <a href="docs/screenshots/mods.png"><img src="docs/screenshots/mods.png" alt="Mods"></a><br>
-      <b>Mods</b>: conflict arrows, FOMOD marks, categories; details of the selected mod
+      <b>Mods</b>: conflict arrows, FOMOD marks, categories, versions
     </td>
     <td width="33%" valign="top">
       <a href="docs/screenshots/plugins.png"><img src="docs/screenshots/plugins.png" alt="Plugins"></a><br>
@@ -52,7 +52,7 @@ see it in full size.
   <tr>
     <td width="33%" valign="top">
       <a href="docs/screenshots/skse.png"><img src="docs/screenshots/skse.png" alt="SKSE"></a><br>
-      <b>SKSE</b>: which SKSE plugins will not load on the installed game, and why
+      <b>SKSE</b>: which SKSE plugins will not load, on the installed game or another version
     </td>
     <td width="33%" valign="top">
       <a href="docs/screenshots/world.png"><img src="docs/screenshots/world.png" alt="World"></a><br>
@@ -66,7 +66,7 @@ see it in full size.
   <tr>
     <td width="33%" valign="top">
       <a href="docs/screenshots/tools.png"><img src="docs/screenshots/tools.png" alt="Tools"></a><br>
-      <b>Tools</b>: Synthesis, LOD generation, BodySlide, each in its own overlay
+      <b>Tools</b>: patches, LOD, bodies, animations, cleaning; recent runs can be undone
     </td>
     <td width="33%" valign="top">
       <a href="docs/screenshots/run.png"><img src="docs/screenshots/run.png" alt="Run"></a><br>
@@ -75,6 +75,20 @@ see it in full size.
     <td width="33%" valign="top">
       <a href="docs/screenshots/archives.png"><img src="docs/screenshots/archives.png" alt="Archives"></a><br>
       <b>Archives</b>: every BSA with its load state and owning mod; searchable contents
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/mod-info.png"><img src="docs/screenshots/mod-info.png" alt="Mod information"></a><br>
+      <b>Mod information</b>: what it overwrites and what overwrites it, files, INIs, images
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/overwrite.png"><img src="docs/screenshots/overwrite.png" alt="Overwrite"></a><br>
+      <b>Overwrite</b>: rules sort what the game and tools write into the right mods
+    </td>
+    <td width="33%" valign="top">
+      <a href="docs/screenshots/changes.png"><img src="docs/screenshots/changes.png" alt="Changes"></a><br>
+      <b>Changes</b>: what the AI proposes waits for your approval
     </td>
   </tr>
 </table>

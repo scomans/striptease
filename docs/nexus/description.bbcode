@@ -27,7 +27,9 @@ It is built for large setups: it was developed and measured on a real load order
 [size=3][color=#b98aff][b]✦ Mods and plugins[/b][/color][/size]
 [list]
 [*]Editable mod and plugin lists, profiles, nested separators
-[*]Conflict tree with winning and losing files, overwrite rules
+[*]Conflict tree with winning and losing files; hide single files or whole folders of a mod
+[*]Mod information with file tree, INI editor, image preview, conflicts and Nexus data
+[*][b]Overwrite rules[/b]: sort what the game and tools write into the right mods, or mark it as logs
 [*][b]LOOT[/b] sorting and user rules, pinned plugins
 [*]ESL doctor: which plugins can be flagged light, ESL slot counter
 [*]Missing and late masters, with a warning before the game would crash
@@ -35,16 +37,18 @@ It is built for large setups: it was developed and measured on a real load order
 
 [size=3][color=#b98aff][b]✦ Installer and Nexus Mods[/b][/color][/size]
 [list]
-[*]Archive and [b]FOMOD[/b] installation with a wizard, BAIN detection
+[*]Archive and [b]FOMOD[/b] installation with a wizard, BAIN detection; reinstall with your last choices in one click
+[*]Preloaders, ENB and SKSE as mods: files for the game folder appear there at launch, the folder itself stays unchanged
+[*][b]ReShade[/b] as a mod: drop its setup program onto the mod list and choose shaders and presets, also on Linux
 [*]NXM links ("Mod Manager Download"), download queue and downloads panel
-[*]Update checks for Nexus and GitHub, [b]rated by risk[/b]
+[*]Update checks for Nexus and GitHub, [b]rated by risk[/b]; update several mods in a row, with their patches recognized
 [*]Endorsements, tool installs
 [/list]
 
 [size=3][color=#b98aff][b]✦ Analysis[/b][/color][/size]
 [list]
-[*][b]SKSE plugin compatibility[/b]: which DLLs will not load on your game version, and why
-[*]Crash log and freeze reports
+[*][b]SKSE plugin compatibility[/b]: which DLLs will not load on your game version or another one, and why
+[*]Crash log and freeze reports, and the logs of SKSE plugins in one place
 [*]Damaged NIF and DDS files
 [*]Load order watch and per-mod findings
 [*][b]World heatmap[/b]: how many mods change each cell of the map
@@ -53,7 +57,9 @@ It is built for large setups: it was developed and measured on a real load order
 
 [size=3][color=#b98aff][b]✦ Tools[/b][/color][/size]
 [list]
-[*]Adapters for xEdit, Pandora, xLODGen, Synthesis, BodySlide and others
+[*]Adapters for xEdit, Synthesis, Pandora, Nemesis, BodySlide, DynDOLOD, xLODGen and others; tools installed as mods are found
+[*]LOD with [b]DynDOLOD and xLODGen[/b], or with [url=https://github.com/YoucefNabil/lodlite]lodlite[/url] (alpha), which later builds only what changed
+[*]Clean dirty plugins, free plugin slots and pack loose files into archives
 [*]Every tool runs in its own overlay, with its output captured into a mod
 [*]Record conflicts and tool logs are evaluated for you
 [*]Field-level record diffs through a Mutagen helper
@@ -68,11 +74,15 @@ The AI features are [b]optional[/b]. The manager works fully without them.
 If you have an AI command line tool installed, S.T.R.I.P.T.E.A.S.E. runs it in an embedded terminal and gives it access to your setup over [b]MCP[/b]. Supported are [b]Claude Code[/b] (the default), [b]Codex[/b], [b]Gemini CLI[/b] and [b]opencode[/b]. You use your own account with them; the manager itself does not call any AI service.
 
 [list]
-[*][b]The AI asks first.[/b] Every change it wants to make arrives as a [b]change set[/b] that you review and approve. Every applied change set can be undone.
+[*][b]The AI asks first.[/b] Every change it wants to make arrives as a [b]change set[/b] that you review and approve. Every applied change set can be undone. It also asks before it starts a tool or the game.
 [*]Sort new mods into the right separator, and check them for mods they replace or conflict with
 [*]Summaries, categories and tags for your mods
-[*]Help with FOMOD choices
+[*]Pick installer options, also for several mods at once, with a [b]reason for each option[/b]
+[*]Edit configuration files: you see the full diff first, and your [b]config mod[/b] keeps the settings when the original mod is updated
+[*]Install mods from a file, read Nexus pages by link, and suggest overwrite rules
+[*]Start the game to reproduce a crash or check a fix
 [*]Crash log and tool log analysis in plain language
+[*]Every task gets its own terminal tab, and the terminal can move to a window of its own
 [/list]
 
 [center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/nexus/header-screenshots.png[/img][/center]
@@ -83,16 +93,25 @@ If you have an AI command line tool installed, S.T.R.I.P.T.E.A.S.E. runs it in a
 [b]Overview[/b]: what needs attention, with counts that link to the pages
 
 [url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/mods.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/mods.png[/img][/url]
-[b]Mods[/b]: conflict arrows, FOMOD marks, categories, details of the selected mod
+[b]Mods[/b]: conflict arrows, FOMOD marks, categories, versions
+
+[url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/mod-info.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/mod-info.png[/img][/url]
+[b]Mod information[/b]: what a mod overwrites and what overwrites it, files, INIs, images
 
 [url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/plugins.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/plugins.png[/img][/url]
 [b]Plugins[/b]: load order, record conflicts, ESL slots, missing masters, LOOT
 
 [url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/skse.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/skse.png[/img][/url]
-[b]SKSE[/b]: which SKSE plugins will not load on the installed game, and why
+[b]SKSE[/b]: which SKSE plugins will not load, on the installed game or another version
 
 [url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/world.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/world.png[/img][/url]
-[b]World[/b]: heatmap of how many mods change each cell[/center]
+[b]World[/b]: heatmap of how many mods change each cell
+
+[url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/tools.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/tools.png[/img][/url]
+[b]Tools[/b]: patches, LOD, bodies, animations and cleaning; recent runs can be undone
+
+[url=https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/changes.png][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/screenshots/changes.png[/img][/url]
+[b]Changes[/b]: what the AI proposes waits for your approval[/center]
 
 [center][img]https://raw.githubusercontent.com/scomans/striptease/main/docs/nexus/header-installation.png[/img][/center]
 
